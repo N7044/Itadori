@@ -1,0 +1,53 @@
+authorization:
+  acknowledged: true
+
+scope:
+  allowed_hosts:
+    - xdcrpc.com
+  allowed_schemes:
+    - https
+  allowed_ports_by_scheme:
+    https:
+      - 443
+
+lab:
+  enabled: false
+  allow_loopback: false
+
+limits:
+  timeout_seconds: 10.0
+  connect_timeout_seconds: 5.0
+  requests_per_second: 5.0
+  burst: 5
+
+checks:
+  headers:
+    enabled: true
+  cookies:
+    enabled: true
+  cors:
+    enabled: true
+  open_redirect:
+    enabled: true
+  sensitive_paths:
+    enabled: true
+  tls_certificate:
+    enabled: true
+
+crawler:
+  enabled: false
+
+storage:
+  directory: ./data
+  database: ./data/scans.sqlite3
+
+reporting:
+  severity_threshold: informational
+  formats:
+    - json
+    - html
+    - md
+    - txt
+
+targets:
+  - https://xdcrpc.com/

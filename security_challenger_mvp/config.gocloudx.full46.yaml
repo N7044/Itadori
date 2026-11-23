@@ -1,0 +1,227 @@
+authorization:
+  acknowledged: true
+
+scope:
+  allowed_hosts:
+    - gocloudx.com
+    - www.gocloudx.com
+  allowed_schemes:
+    - https
+  allowed_ports_by_scheme:
+    https:
+      - 443
+
+lab:
+  enabled: false
+  allow_loopback: false
+
+limits:
+  timeout_seconds: 15.0
+  connect_timeout_seconds: 5.0
+  max_response_bytes: 2097152
+  max_header_bytes: 65536
+  max_redirects: 5
+  requests_per_second: 10.0
+  burst: 10
+
+kill_chain:
+  max_phase: exploitation_confirmation
+
+checks:
+  # ---- Reconnaissance (14) ----
+  fingerprint_tech:
+    enabled: true
+    use_builtin_dataset: true
+  waf_fingerprint:
+    enabled: true
+  js_dependency_scan:
+    enabled: true
+  dns_email_security:
+    enabled: true
+  subdomain_takeover:
+    enabled: true
+    enumerate_subdomains: true
+  tls_certificate:
+    enabled: true
+  sensitive_paths:
+    enabled: true
+  http_methods:
+    enabled: true
+  jwt_analysis:
+    enabled: true
+  secrets:
+    enabled: true
+    use_builtin: true
+    strict: true
+  prober:
+    enabled: true
+    favicon: true
+    redirect_chain: true
+    timing: true
+    cdn: true
+    tls_probe: true
+    timing_samples: 2
+  dependency_audit:
+    enabled: true
+    probe_remote: true
+    max_dependencies: 200
+  port_scan:
+    enabled: true
+    ports: [443]
+    max_ports: 64
+    connect_timeout_seconds: 1.5
+  cloud_config:
+    enabled: true
+    enumerate_buckets: false
+    probe_metadata: false
+
+  # ---- Delivery (10) ----
+  headers:
+    enabled: true
+    accepted_absent: []
+  cookies:
+    enabled: true
+  cors:
+    enabled: true
+  open_redirect:
+    enabled: true
+    parameters: [next, url, redirect, return, returnUrl]
+  graphql_introspection:
+    enabled: true
+  cache_poisoning_headers:
+    enabled: true
+  rule_engine:
+    enabled: true
+    use_builtin: true
+    strict: true
+    max_rule_requests: 10
+  host_header_injection:
+    enabled: true
+    parameters: []
+  csrf:
+    enabled: true
+    parameters: []
+  session_security:
+    enabled: true
+    sample_count: 2
+
+  # ---- Exploitation confirmation (22) ----
+  xss:
+    enabled: true
+    parameters: [q, search, query]
+    stored_check_enabled: false
+  sqli:
+    enabled: true
+    parameters: [id, q, query]
+    boolean_pair_enabled: true
+    timing_probe_enabled: true
+    timing_delay_seconds: 2.0
+  ssrf:
+    enabled: true
+    parameters: [webhook_url, image_url, callback, url]
+    timeout_seconds: 2.0
+    callback_host: 127.0.0.1
+  ssti:
+    enabled: true
+    parameters: [q, search, query, name, template]
+  lfi:
+    enabled: true
+    parameters: [file, path, page, include, template]
+  crlf_injection:
+    enabled: true
+    parameters: [q, search, redirect, url, next]
+  jwt_security:
+    enabled: true
+    parameters: [token, jwt, access_token, id_token]
+  nosqli:
+    enabled: true
+    parameters: [q, search, query, id]
+  xxe:
+    enabled: true
+    parameters: []
+  cmdi:
+    enabled: true
+    parameters: [q, cmd, host, ip, ping]
+  xpath_injection:
+    enabled: true
+    parameters: [q, search, query, id]
+  idor:
+    enabled: true
+    parameters: [id, user, account, order]
+  websocket_injection:
+    enabled: true
+    endpoints: []
+  grpc_security:
+    enabled: true
+  iast_correlation:
+    enabled: true
+    probe_paths: ["/"]
+  request_smuggling:
+    enabled: true
+  race_condition:
+    enabled: true
+    path: null
+    method: POST
+    requests: 5
+    expect_single_success: false
+  cache_deception:
+    enabled: true
+  reset_poisoning:
+    enabled: true
+    username_value: test@example.com
+  dom_xss:
+    enabled: true
+    parameters: []
+    probe_hash: true
+  multi_account_idor:
+    enabled: true
+    path: null
+    account_a_headers: {}
+    account_b_headers: {}
+  llm_security:
+    enabled: true
+    endpoints: []
+    canary_probe: true
+    leakage_probe: true
+
+crawler:
+  enabled: true
+  max_pages: 30
+  max_depth: 2
+  same_host_only: true
+  strategy: breadth-first
+  filter_similar: true
+  promotion_threshold: 5
+  content_similarity: true
+  known_files: true
+  js_mining: true
+  collect_forms: true
+  extension_filter: [css, png, jpg, jpeg, gif, svg, ico, woff, woff2, ttf]
+
+storage:
+  directory: ./data
+  database: ./data/scans.sqlite3
+
+reporting:
+  severity_threshold: informational
+  formats:
+    - json
+    - html
+    - sarif
+    - markdown
+    - txt
+    - pdf
+
+verification:
+  refute_votes_enabled: true
+  retries: 1
+  backoff_seconds: 0.5
+
+ai:
+  enabled: false
+
+intel:
+  enabled: false
+
+targets:
+  - https://gocloudx.com/

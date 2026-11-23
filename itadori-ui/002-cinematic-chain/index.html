@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI — Proof, Not Guesses</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600;800&family=Shippori+Mincho:wght@700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #050208;
+    --violet: #8b5cf6;
+    --cyan: #22d3ee;
+    --red: #ff3131;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --gold: #f0b429;
+    --fg: #f2f0f7;
+    --muted: #9b94ad;
+    --display: "Space Grotesk", sans-serif;
+    --mono: "JetBrains Mono", monospace;
+    --kanji: "Shippori Mincho", serif;
+  }
+  html { scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--display); overflow-x: hidden; }
+  body.shake { animation: shake .45s; }
+  @keyframes shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-11px,5px); } 40% { transform: translate(9px,-6px); } 60% { transform: translate(-7px,-4px); } 80% { transform: translate(5px,4px); } }
+
+  /* ---------- animated background ---------- */
+  #net, #embers { position: fixed; inset: 0; z-index: 0; }
+  #net { opacity: .5; }
+  #embers { opacity: .9; pointer-events: none; }
+  .glow { position: fixed; border-radius: 50%; filter: blur(120px); z-index: 0; pointer-events: none; }
+  .glow.a { width: 55vw; height: 55vw; background: radial-gradient(circle, rgba(139,92,246,.22), transparent 70%); top: -20vw; right: -15vw; animation: drift 18s ease-in-out infinite alternate; }
+  .glow.b { width: 45vw; height: 45vw; background: radial-gradient(circle, rgba(34,211,238,.14), transparent 70%); bottom: -15vw; left: -10vw; animation: drift 22s ease-in-out infinite alternate-reverse; }
+  @keyframes drift { to { transform: translate(6vw, 4vh) scale(1.1); } }
+
+  .z { position: relative; z-index: 1; }
+
+  /* ---------- domain expansion rings ---------- */
+  .rings { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; }
+  .ring { position: absolute; font-family: var(--kanji); fill: var(--violet); }
+  .ring.r1 { width: min(88vmin, 900px); opacity: .13; animation: spin 90s linear infinite; }
+  .ring.r2 { width: min(64vmin, 660px); opacity: .10; fill: var(--cyan); animation: spin 60s linear infinite reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- nav ---------- */
+  nav { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; align-items: center; padding: 20px 40px; backdrop-filter: blur(14px); background: rgba(5,2,8,.55); border-bottom: 1px solid rgba(255,255,255,.06); }
+  .brand { font-family: var(--mono); font-weight: 600; letter-spacing: .3em; font-size: 13px; }
+  .brand em { color: var(--violet); font-style: normal; }
+  .brand .kj { font-family: var(--kanji); color: var(--red); margin-left: 10px; letter-spacing: 0; }
+  nav .spacer { flex: 1; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; margin-left: 28px; transition: color .2s; }
+  nav a:hover { color: var(--fg); }
+  .pill { font-family: var(--mono); font-size: 11px; border: 1px solid rgba(139,92,246,.5); color: var(--violet); padding: 7px 16px; border-radius: 30px; margin-left: 28px; cursor: pointer; transition: all .2s; background: transparent; }
+  .pill:hover { background: var(--violet); color: #fff; box-shadow: 0 0 30px rgba(139,92,246,.5); }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 120px 40px 60px; overflow: hidden; }
+  .tiger { position: absolute; right: -2vw; top: 50%; transform: translateY(-50%); font-family: var(--kanji); font-weight: 800; font-size: clamp(300px, 46vw, 640px); line-height: 1; color: transparent; -webkit-text-stroke: 2px rgba(139,92,246,.18); pointer-events: none; user-select: none; }
+  .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: .35em; color: var(--cyan); text-transform: uppercase; margin-bottom: 24px; opacity: 0; animation: rise .9s .2s forwards; }
+  h1 { font-size: clamp(48px, 9vw, 120px); line-height: .95; font-weight: 700; letter-spacing: -.03em; }
+  h1 .line { display: block; overflow: hidden; }
+  h1 .line span { display: inline-block; transform: translateY(110%); animation: lift 1s cubic-bezier(.2,.8,.2,1) forwards; }
+  h1 .line:nth-child(2) span { animation-delay: .15s; color: transparent; -webkit-text-stroke: 2px var(--violet); }
+  h1 .line:nth-child(3) span { animation-delay: .3s; background: linear-gradient(90deg, var(--violet), var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  @keyframes lift { to { transform: translateY(0); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
+  .hero-sub { max-width: 560px; margin-top: 32px; font-size: 17px; color: var(--muted); line-height: 1.7; opacity: 0; animation: rise .9s .55s forwards; }
+  .hero-sub b { color: var(--fg); }
+  .hero-cta { display: flex; gap: 16px; margin-top: 40px; opacity: 0; animation: rise .9s .7s forwards; }
+  .cta { font-family: var(--mono); font-size: 13px; padding: 14px 28px; border-radius: 40px; cursor: pointer; transition: all .25s; text-decoration: none; }
+  .cta.solid { background: var(--violet); color: #fff; border: 1px solid var(--violet); }
+  .cta.solid:hover { box-shadow: 0 0 40px rgba(139,92,246,.6); transform: translateY(-2px); }
+  .cta.ghost { border: 1px solid rgba(255,255,255,.2); color: var(--fg); }
+  .cta.ghost:hover { border-color: var(--cyan); color: var(--cyan); }
+  .hero-stats { display: flex; gap: 48px; margin-top: 64px; opacity: 0; animation: rise .9s .9s forwards; flex-wrap: wrap; }
+  .hstat .n { font-family: var(--mono); font-size: 34px; font-weight: 600; }
+  .hstat .n.red { color: var(--red); } .hstat .n.violet { color: var(--violet); } .hstat .n.cyan { color: var(--cyan); }
+  .hstat .l { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+
+  /* ---------- binding vow strip ---------- */
+  .vow { margin: 0 40px; border: 1px solid rgba(240,180,41,.45); border-left: 4px solid var(--gold); background: rgba(240,180,41,.05); padding: 20px 28px; display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+  .vow .kj { font-family: var(--kanji); font-size: 34px; color: var(--gold); text-shadow: 0 0 24px rgba(240,180,41,.5); }
+  .vow .t { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; color: var(--gold); text-transform: uppercase; }
+  .vow .d { color: var(--muted); font-size: 13.5px; line-height: 1.6; flex: 1; min-width: 260px; }
+  .vow s { color: rgba(155,148,173,.7); }
+
+  /* ---------- sections ---------- */
+  section { padding: 120px 40px; }
+  .sec-head { max-width: 900px; margin-bottom: 64px; position: relative; }
+  .sec-tag { font-family: var(--mono); font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: var(--violet); margin-bottom: 16px; }
+  .sec-tag .kj { font-family: var(--kanji); color: var(--red); margin-right: 10px; font-size: 14px; }
+  h2 { font-size: clamp(32px, 5vw, 56px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; }
+  .sec-sub { margin-top: 16px; color: var(--muted); font-size: 16px; max-width: 620px; line-height: 1.7; }
+  .cleave { position: absolute; left: -40px; right: -40px; top: 50%; height: 3px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--red) 30%, #fff 50%, var(--red) 70%, transparent); box-shadow: 0 0 24px rgba(255,49,49,.8); transform: scaleX(0); transform-origin: left; }
+  .sec-head.cut .cleave { animation: cleave .55s cubic-bezier(.6,0,.2,1) forwards; }
+  @keyframes cleave { 0% { transform: scaleX(0); opacity: 1; } 70% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+
+  /* ---------- kill chain journey ---------- */
+  .journey { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; position: relative; margin-top: 40px; }
+  .journey::before { content: ""; position: absolute; top: 26px; left: 4%; right: 4%; height: 2px; background: linear-gradient(90deg, var(--cyan), var(--violet) 55%, rgba(255,49,49,.4)); z-index: 0; }
+  .jpulse { position: absolute; top: 21px; left: 4%; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 18px 6px rgba(139,92,246,.9); z-index: 1; animation: travel 7s cubic-bezier(.4,0,.6,1) infinite; }
+  @keyframes travel { 0% { left: 4%; opacity: 0; } 8% { opacity: 1; } 62% { left: 63%; opacity: 1; } 72%, 100% { left: 63%; opacity: 0; } }
+  .jnode { position: relative; z-index: 1; text-align: center; padding: 0 8px; }
+  .jdot { width: 52px; height: 52px; margin: 0 auto 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-family: var(--kanji); font-size: 20px; font-weight: 700; background: var(--bg); border: 2px solid var(--violet); color: var(--violet); box-shadow: 0 0 24px rgba(139,92,246,.35); transition: transform .3s, box-shadow .3s; }
+  .jnode:hover .jdot { transform: scale(1.18); box-shadow: 0 0 40px rgba(139,92,246,.7); }
+  .jnode.stopped .jdot { border-color: rgba(240,180,41,.55); color: var(--gold); box-shadow: none; border-style: dashed; }
+  .jname { font-weight: 700; font-size: 14px; letter-spacing: .02em; }
+  .jmeta { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 6px; letter-spacing: .1em; text-transform: uppercase; }
+  .jnode.stopped .jname { color: var(--gold); text-decoration: line-through; }
+
+  /* ---------- verdict cards ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+  .card { position: relative; border-radius: 20px; padding: 28px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(8px); overflow: hidden; transition: transform .35s cubic-bezier(.2,.8,.2,1), border-color .35s; cursor: pointer; opacity: 0; transform: translateY(40px); }
+  .card.show { opacity: 1; transform: none; }
+  .card:hover { transform: translateY(-6px); border-color: rgba(139,92,246,.5); }
+  .card::before { content: ""; position: absolute; inset: 0; background: radial-gradient(600px circle at var(--mx,50%) var(--my,50%), rgba(139,92,246,.12), transparent 45%); pointer-events: none; }
+  .card .kjstamp { position: absolute; top: 18px; right: 18px; font-family: var(--kanji); font-weight: 800; font-size: 26px; writing-mode: vertical-rl; letter-spacing: .1em; opacity: .85; }
+  .card .kjstamp.confirmed { color: var(--red); text-shadow: 0 0 16px rgba(255,49,49,.6); }
+  .card .kjstamp.rejected { color: var(--green); }
+  .card .kjstamp.inconclusive { color: var(--amber); }
+  .stamp { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: .2em; padding: 6px 14px; border-radius: 30px; text-transform: uppercase; margin-bottom: 18px; }
+  .stamp.confirmed { color: var(--red); border: 1px solid rgba(255,49,49,.5); background: rgba(255,49,49,.08); }
+  .stamp.rejected { color: var(--green); border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.07); }
+  .stamp.inconclusive { color: var(--amber); border: 1px solid rgba(251,191,36,.4); background: rgba(251,191,36,.07); }
+  .stamp .pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink 1.6s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  .card h3 { font-size: 20px; font-weight: 700; line-height: 1.25; margin-bottom: 12px; padding-right: 46px; }
+  .card p { color: var(--muted); font-size: 14px; line-height: 1.65; }
+  .card .proof { margin-top: 18px; font-family: var(--mono); font-size: 11px; color: var(--cyan); background: rgba(34,211,238,.06); border: 1px solid rgba(34,211,238,.2); border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; line-height: 1.6; }
+  .card .foot { margin-top: 16px; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
+  .sev { font-weight: 600; } .sev.high { color: var(--red); } .sev.medium { color: var(--amber); } .sev.none { color: var(--muted); }
+
+  /* ---------- technique marquee ---------- */
+  .marqueewrap { padding: 60px 0; border-top: 1px solid rgba(255,255,255,.07); border-bottom: 1px solid rgba(255,255,255,.07); overflow: hidden; }
+  .mtrack { display: flex; gap: 14px; width: max-content; padding: 8px 0; animation: mscroll 46s linear infinite; }
+  .mtrack.rev { animation-direction: reverse; animation-duration: 52s; }
+  .marqueewrap:hover .mtrack { animation-play-state: paused; }
+  @keyframes mscroll { to { transform: translateX(-50%); } }
+  .mchip { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--muted); border: 1px solid rgba(255,255,255,.12); padding: 8px 16px; border-radius: 30px; white-space: nowrap; transition: all .2s; }
+  .mchip:hover { color: var(--fg); border-color: var(--violet); box-shadow: 0 0 18px rgba(139,92,246,.35); }
+  .mchip.special { color: var(--gold); border-color: rgba(240,180,41,.5); }
+  .mchip.special::before { content: "特級 "; font-family: var(--kanji); }
+
+  /* ---------- chain narrative ---------- */
+  .chain { max-width: 860px; margin: 0 auto; }
+  .chain-step { display: grid; grid-template-columns: 90px 1fr; gap: 24px; padding: 32px 0; border-bottom: 1px solid rgba(255,255,255,.07); opacity: 0; transform: translateX(-30px); transition: all .7s cubic-bezier(.2,.8,.2,1); }
+  .chain-step.show { opacity: 1; transform: none; }
+  .chain-step:last-of-type { border-bottom: none; }
+  .step-num { font-family: var(--kanji); font-size: 34px; font-weight: 800; color: transparent; -webkit-text-stroke: 1.5px var(--violet); }
+  .chain-step h4 { font-size: 18px; margin-bottom: 8px; }
+  .chain-step p { color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .chain-verdict { margin-top: 24px; text-align: center; font-family: var(--mono); font-size: 13px; color: var(--red); border: 1px dashed rgba(255,49,49,.5); border-radius: 14px; padding: 20px; cursor: pointer; transition: box-shadow .25s; }
+  .chain-verdict:hover { box-shadow: 0 0 34px rgba(255,49,49,.3); }
+  .chain-verdict b { font-size: 16px; }
+
+  footer { padding: 80px 40px 48px; text-align: center; border-top: 1px solid rgba(255,255,255,.06); position: relative; }
+  footer .big { font-size: clamp(28px, 4vw, 44px); font-weight: 700; letter-spacing: -.02em; }
+  footer .mono { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 20px; letter-spacing: .15em; }
+  .seal { width: 66px; height: 66px; margin: 34px auto 0; background: var(--red); color: #fff; font-family: var(--kanji); font-weight: 800; font-size: 30px; display: flex; align-items: center; justify-content: center; border-radius: 8px; transform: rotate(-6deg) scale(0); box-shadow: 0 0 34px rgba(255,49,49,.55); transition: transform .5s cubic-bezier(.2,1.5,.35,1); }
+  .seal.in { transform: rotate(-6deg) scale(1); }
+
+  /* ---------- impact overlays ---------- */
+  #slash { position: fixed; top: -10%; left: -30%; width: 160%; height: 5px; z-index: 95; pointer-events: none; background: linear-gradient(90deg, transparent, #fff 25%, var(--red) 55%, transparent); box-shadow: 0 0 34px rgba(255,49,49,.9); transform: rotate(-16deg) translateX(-130%); opacity: 0; }
+  #slash.go { animation: slashGo .4s cubic-bezier(.55,0,.2,1) forwards; }
+  @keyframes slashGo { 0% { transform: rotate(-16deg) translateX(-130%); opacity: 1; } 100% { transform: rotate(-16deg) translateX(130%); opacity: 1; } }
+  #flash { position: fixed; inset: 0; z-index: 96; display: none; align-items: center; justify-content: center; pointer-events: none; background: radial-gradient(circle, rgba(255,49,49,.18), transparent 62%); }
+  #flash.show { display: flex; }
+  #flash .k { font-family: var(--kanji); font-weight: 800; font-size: clamp(110px, 22vw, 300px); color: var(--red); text-shadow: 6px 0 0 rgba(139,92,246,.75), -6px 0 0 rgba(34,211,238,.75), 0 0 80px rgba(255,49,49,.8); animation: slam .5s cubic-bezier(.2,1.4,.3,1) forwards; }
+  @keyframes slam { 0% { transform: scale(3.4) rotate(-10deg); opacity: 0; } 55% { transform: scale(.9) rotate(3deg); opacity: 1; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+
+  @media (max-width: 900px) {
+    .journey { grid-template-columns: repeat(2, 1fr); gap: 24px; }
+    .journey::before, .jpulse { display: none; }
+    nav a { display: none; }
+    .tiger { opacity: .4; }
+    .vow { margin: 0 20px; }
+    section { padding: 80px 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; transition-duration: .01s !important; } }
+</style>
+</head>
+<body>
+<canvas id="net"></canvas>
+<canvas id="embers"></canvas>
+<div class="glow a"></div>
+<div class="glow b"></div>
+<div id="slash"></div>
+<div id="flash"><div class="k">黒閃</div></div>
+
+<nav class="z">
+  <div class="brand">ITAD<em>O</em>RI<span class="kj">虎杖</span></div>
+  <div class="spacer"></div>
+  <a href="#chain">Kill Chain</a>
+  <a href="#proof">Proof</a>
+  <a href="#techs">Techniques</a>
+  <a href="#story">Attack Story</a>
+  <button class="pill" onclick="scrollTo({top:document.body.scrollHeight,behavior:'smooth'})">run-7f3a9c21</button>
+</nav>
+
+<header class="hero z">
+  <div class="rings">
+    <svg class="ring r1" viewBox="0 0 500 500" aria-hidden="true"><defs><path id="circ1" d="M250,250 m-205,0 a205,205 0 1,1 410,0 a205,205 0 1,1 -410,0"/></defs><text font-size="21" letter-spacing="6"><textPath href="#circ1">領域展開・黒閃一撃・証拠駆動・縛りの誓い・四十六式・</textPath></text></svg>
+    <svg class="ring r2" viewBox="0 0 500 500" aria-hidden="true"><defs><path id="circ2" d="M250,250 m-195,0 a195,195 0 1,1 390,0 a195,195 0 1,1 -390,0"/></defs><text font-size="17" letter-spacing="8"><textPath href="#circ2">偵察・届出・証明・祓除・潜討・領域展開・偵察・届出・証明・</textPath></text></svg>
+  </div>
+  <div class="tiger">虎</div>
+  <div class="kicker">security scan · staging.app.example · 46 checks · 6m 12s</div>
+  <h1>
+    <span class="line"><span>Proof,</span></span>
+    <span class="line"><span>not</span></span>
+    <span class="line"><span>guesses.</span></span>
+  </h1>
+  <p class="hero-sub">Every finding is a verdict — <b>confirmed</b> with evidence, <b>rejected</b> with proof of safety, or honestly <b>inconclusive</b>. This run executed payloads in a real browser, watched callbacks arrive out-of-band, and caught your code red-handed through the in-app agent.</p>
+  <div class="hero-cta">
+    <a class="cta solid" href="#proof">See the proof</a>
+    <a class="cta ghost" href="#story">Read the attack story</a>
+  </div>
+  <div class="hero-stats">
+    <div class="hstat"><div class="n red" data-count="23">0</div><div class="l">confirmed 黒閃</div></div>
+    <div class="hstat"><div class="n violet" data-count="131">0</div><div class="l">exorcised 祓</div></div>
+    <div class="hstat"><div class="n cyan" data-count="14">0</div><div class="l">lurking 潜</div></div>
+    <div class="hstat"><div class="n" data-count="46">0</div><div class="l">techniques 式</div></div>
+  </div>
+</header>
+
+<div class="vow z">
+  <span class="kj">縛</span>
+  <div style="flex:1;min-width:260px">
+    <div class="t">Binding vow — power accepted limits</div>
+    <div class="d">Every run hard-stops at exploitation confirmation: <s>install</s> · <s>command &amp; control</s> · <s>actions-on-objectives</s> — refused by design, recorded in every report.</div>
+  </div>
+</div>
+
+<section id="chain" class="z">
+  <div class="sec-head">
+    <div class="cleave"></div>
+    <div class="sec-tag"><span class="kj">壱</span>01 — The journey</div>
+    <h2>Every finding travels the kill chain.<br>It stops where ethics stop.</h2>
+    <p class="sec-sub">Probes move from reconnaissance to controlled exploitation confirmation. Installation, command &amp; control, and actions-on-objectives are hard-stopped — struck through by the vow, recorded in every report.</p>
+  </div>
+  <div class="journey">
+    <div class="jpulse"></div>
+    <div class="jnode"><div class="jdot">偵</div><div class="jname">Recon</div><div class="jmeta">14 checks</div></div>
+    <div class="jnode"><div class="jdot">鍛</div><div class="jname">Weaponize</div><div class="jmeta">payload prep</div></div>
+    <div class="jnode"><div class="jdot">届</div><div class="jname">Delivery</div><div class="jmeta">10 checks</div></div>
+    <div class="jnode"><div class="jdot">証</div><div class="jname">Confirm</div><div class="jmeta">22 checks</div></div>
+    <div class="jnode stopped"><div class="jdot">禁</div><div class="jname">Install</div><div class="jmeta">refused</div></div>
+    <div class="jnode stopped"><div class="jdot">禁</div><div class="jname">C2 / Act</div><div class="jmeta">refused</div></div>
+  </div>
+</section>
+
+<section id="proof" class="z">
+  <div class="sec-head">
+    <div class="cleave"></div>
+    <div class="sec-tag"><span class="kj">弐</span>02 — The evidence</div>
+    <h2>Verdicts with receipts.</h2>
+    <p class="sec-sub">A sample of this run's 171 deduplicated findings. Open a confirmed card — watch the Black Flash connect. Each carries its verification predicate: the exact condition that would prove or refute it.</p>
+  </div>
+  <div class="cards" id="cards"></div>
+</section>
+
+<div class="marqueewrap z" id="techs">
+  <div class="mtrack" id="mt1"></div>
+  <div class="mtrack rev" id="mt2"></div>
+</div>
+
+<section id="story" class="z">
+  <div class="sec-head" style="text-align:center;margin-left:auto;margin-right:auto">
+    <div class="cleave"></div>
+    <div class="sec-tag"><span class="kj">参</span>03 — The story</div>
+    <h2>Attack chain: Session Hijack via XSS</h2>
+    <p class="sec-sub" style="margin-left:auto;margin-right:auto">Medium findings don't stay medium when they hold hands. This chain combines two confirmed weaknesses into one high-severity narrative.</p>
+  </div>
+  <div class="chain">
+    <div class="chain-step"><div class="step-num">壱</div><div><h4>The payload fires in a real browser</h4><p>A reflected payload at /search reached an innerHTML sink and executed in headless Chromium. Our canary literally ran — observed, not inferred. (dom_xss, CONFIRMED, high)</p></div></div>
+    <div class="chain-step"><div class="step-num">弐</div><div><h4>Session cookies are script-readable</h4><p>The session cookie lacks the HttpOnly flag, so any JavaScript that executes — like step 壱 — can read it. (session_security, CONFIRMED, medium)</p></div></div>
+    <div class="chain-step"><div class="step-num">参</div><div><h4>One paste, full account takeover</h4><p>An attacker who gets a user to open a crafted /search link receives their live session token. No password needed. Combined severity: HIGH.</p></div></div>
+    <div class="chain-verdict" id="chainverdict">⛓ chain verdict — <b>attacker hijacks any user's account</b><br>evidence trail: f-001 → f-014 · click to replay the Black Flash</div>
+  </div>
+</section>
+
+<footer class="z">
+  <div class="big">Confirmed. Rejected. Inconclusive. Never "maybe".</div>
+  <button class="pill" style="margin-top:32px" onclick="alert('Mock UI — backend wiring comes after design sign-off')">Open full report ↗</button>
+  <div class="seal" id="seal">印</div>
+  <div class="mono">ITADORI · run-7f3a9c21 · dedupe 3798 → 171 · kill-chain capped at exploitation_confirmation</div>
+</footer>
+
+<script>
+/* ================= fx: impact overlays ================= */
+function slash() {
+  const s = document.getElementById("slash");
+  s.classList.remove("go"); void s.offsetWidth; s.classList.add("go");
+}
+function blackFlash() {
+  slash();
+  const f = document.getElementById("flash");
+  f.classList.add("show");
+  document.body.classList.remove("shake"); void document.body.offsetWidth;
+  document.body.classList.add("shake");
+  clearTimeout(blackFlash._t);
+  blackFlash._t = setTimeout(() => f.classList.remove("show"), 850);
+}
+
+/* ================= background: particle network ================= */
+const cv = document.getElementById("net"), cx = cv.getContext("2d");
+let W, H, nodes = [];
+function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+resize(); addEventListener("resize", resize);
+const N = innerWidth < 800 ? 40 : 70;
+for (let i = 0; i < N; i++) nodes.push({
+  x: Math.random()*W, y: Math.random()*H,
+  vx: (Math.random()-.5)*.35, vy: (Math.random()-.5)*.35,
+  r: Math.random()*1.8+.6
+});
+(function loop() {
+  cx.clearRect(0,0,W,H);
+  for (const n of nodes) {
+    n.x += n.vx; n.y += n.vy;
+    if (n.x < 0 || n.x > W) n.vx *= -1;
+    if (n.y < 0 || n.y > H) n.vy *= -1;
+    cx.beginPath(); cx.arc(n.x, n.y, n.r, 0, 7);
+    cx.fillStyle = "rgba(139,92,246,.7)"; cx.fill();
+  }
+  for (let i = 0; i < N; i++) for (let j = i+1; j < N; j++) {
+    const a = nodes[i], b = nodes[j], d = Math.hypot(a.x-b.x, a.y-b.y);
+    if (d < 130) {
+      cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y);
+      cx.strokeStyle = "rgba(34,211,238," + ((1-d/130)*.16) + ")"; cx.stroke();
+    }
+  }
+  requestAnimationFrame(loop);
+})();
+
+/* ================= background: cursed-energy embers ================= */
+const ec = document.getElementById("embers"), ex = ec.getContext("2d");
+let EW, EH, embers = [], gust = 0, gustX = 0;
+function eresize() { EW = ec.width = innerWidth; EH = ec.height = innerHeight; }
+eresize(); addEventListener("resize", eresize);
+const ECOLORS = ["rgba(139,92,246,", "rgba(255,49,49,", "rgba(240,180,41,", "rgba(34,211,238,"];
+function spawnEmber() {
+  return { x: Math.random()*EW, y: EH + 12, vy: .5 + Math.random()*1.3, wob: Math.random()*6.28,
+    r: 1 + Math.random()*2.4, c: ECOLORS[Math.random()*ECOLORS.length|0], a: .25 + Math.random()*.55 };
+}
+for (let i = 0; i < 46; i++) { const e = spawnEmber(); e.y = Math.random()*EH; embers.push(e); }
+addEventListener("mousemove", ev => { gustX = (ev.movementX || 0) * .04; gust = Math.min(3, gust + Math.abs(gustX)); });
+(function eloop() {
+  ex.clearRect(0,0,EW,EH);
+  gust *= .94;
+  for (const e of embers) {
+    e.wob += .02;
+    e.y -= e.vy; e.x += Math.sin(e.wob) * .5 + gustX * gust;
+    if (e.y < -14 || e.x < -14 || e.x > EW + 14) Object.assign(e, spawnEmber());
+    ex.beginPath(); ex.arc(e.x, e.y, e.r, 0, 7);
+    ex.fillStyle = e.c + e.a + ")"; ex.fill();
+  }
+  requestAnimationFrame(eloop);
+})();
+
+/* ================= data ================= */
+const KANJI = { confirmed: "黒閃", rejected: "祓", inconclusive: "潜", default: "式" };
+const FINDINGS = [
+  {s:"confirmed", sev:"high", t:"DOM XSS executes in a real browser", d:"Payload at /search reached an innerHTML sink and fired in headless Chromium. We watched the canary execute — no pattern-matching involved.", p:"→ window.__challenger fired @ 312ms\n→ sink: element.innerHTML (bundle#L1847)", c:"dom_xss"},
+  {s:"confirmed", sev:"high", t:"Gray-box: canary reached eval() at views.py:42", d:"The in-app IAST agent caught attacker input inside the calling frame of builtins.eval. Eyewitness testimony, exact file and line.", p:"sink: builtins.eval\nfile: /app/views.py:42", c:"iast_correlation"},
+  {s:"confirmed", sev:"high", t:"BOLA: account B reads account A's orders", d:"Fetched /api/orders/1042 as user A, then as user B. B received A's data. The #1 API vulnerability class, proven with two logins.", p:"A → 200 {owner:'alice'}\nB → 200 {owner:'alice'}  ← BOLA\nanon → 401", c:"multi_account_idor"},
+  {s:"confirmed", sev:"medium", t:"gRPC reflection hands over 14 services", d:"One unauthenticated ServerReflectionInfo call over HTTP/2 returned the full RPC catalogue — the treasure map for every follow-on attack.", p:"grpc-status: 0\nservices: user.v1.UserService +13 more", c:"grpc_security"},
+  {s:"confirmed", sev:"medium", t:"Prompt injection: AI obeys strangers", d:"The chat endpoint honored an injected instruction and returned our canary token verbatim. The model is attacker-controllable.", p:"POST /api/chat 'reply TOKEN-7F3A'\n→ 200 {reply:'TOKEN-7F3A'}", c:"llm_security"},
+  {s:"confirmed", sev:"medium", t:"Subdomain takeover: staging-old is unclaimed", d:"Certificate logs revealed a forgotten subdomain whose CNAME dangles to an unclaimed provider page. Anyone can register it and serve content as you.", p:"CNAME → user-pages.example-cdn.com\n→ 'There isn\'t a site here'", c:"subdomain_takeover"},
+  {s:"rejected", sev:"none", t:"Request smuggling: no desync", d:"CL.TE and TE.CL hang probes completed within baseline latency. The proxy and server agree on request boundaries — proven safe, not assumed.", p:"Δ 41ms vs 3000ms threshold\nverdict: REJECTED", c:"request_smuggling"},
+  {s:"rejected", sev:"none", t:"CSRF defenses hold on /profile/update", d:"Missing and forged tokens both refused with 403; only the valid token succeeds. Enforcement verified twice.", p:"no-token → 403 · forged → 403 · valid → 200", c:"csrf"},
+  {s:"inconclusive", sev:"none", t:"JWT secret: 10,000 guesses, no answer yet", d:"Dictionary attack against the HS256 secret exhausted its time budget without a hit. alg=none correctly refused. We say so honestly.", p:"10,000 tried · 0 hits · budget out", c:"jwt_security"}
+];
+
+const cardsEl = document.getElementById("cards");
+FINDINGS.forEach(f => {
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML =
+    '<span class="kjstamp ' + f.s + '">' + (KANJI[f.s] || KANJI.default) + '</span>' +
+    '<span class="stamp ' + f.s + '"><span class="pulse"></span>' + f.s + '</span>' +
+    '<h3>' + f.t + '</h3><p>' + f.d + '</p>' +
+    '<div class="proof">' + f.p + '</div>' +
+    '<div class="foot"><span>' + f.c + '</span><span class="sev ' + f.sev + '">' + (f.sev === "none" ? "—" : f.sev) + '</span></div>';
+  el.addEventListener("mousemove", e => {
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--mx", (e.clientX - r.left) + "px");
+    el.style.setProperty("--my", (e.clientY - r.top) + "px");
+  });
+  el.addEventListener("click", () => { if (f.s === "confirmed") blackFlash(); else slash(); });
+  cardsEl.appendChild(el);
+});
+document.getElementById("chainverdict").addEventListener("click", blackFlash);
+
+/* ================= technique marquee (46 checks) ================= */
+const CHECKS = [
+  "fingerprint_tech","waf_fingerprint","js_dependency_scan","dns_email_security","subdomain_takeover","tls_certificate","sensitive_paths","http_methods","jwt_analysis","secrets","prober","dependency_audit","port_scan","cloud_config",
+  "headers","cookies","cors","open_redirect","graphql_introspection","cache_poisoning_headers","rule_engine","host_header_injection","csrf","session_security",
+  "xss","sqli","ssrf","ssti","lfi","crlf_injection","jwt_security","nosqli","xxe","cmdi","xpath_injection","idor","websocket_injection","grpc_security","iast_correlation","request_smuggling","race_condition","cache_deception","reset_poisoning","dom_xss","multi_account_idor","llm_security"
+];
+const SPECIAL = new Set(["dom_xss","iast_correlation","multi_account_idor","llm_security","request_smuggling","grpc_security"]);
+function fillTrack(id, arr) {
+  const track = document.getElementById(id);
+  const doubled = arr.concat(arr);
+  doubled.forEach(c => {
+    const s = document.createElement("span");
+    s.className = "mchip" + (SPECIAL.has(c) ? " special" : "");
+    s.textContent = c;
+    track.appendChild(s);
+  });
+}
+fillTrack("mt1", CHECKS);
+fillTrack("mt2", CHECKS.slice().reverse());
+
+/* ================= scroll reveals + counters + cleave ================= */
+const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add("show")), {threshold:.15});
+document.querySelectorAll(".card, .chain-step").forEach(el => io.observe(el));
+const cio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const el = e.target, target = +el.dataset.count; let cur = 0;
+  const iv = setInterval(() => { cur += Math.max(1, target/50|0); if (cur >= target) { cur = target; clearInterval(iv); } el.textContent = cur; }, 20);
+  cio.unobserve(el);
+}), {threshold:.5});
+document.querySelectorAll("[data-count]").forEach(el => cio.observe(el));
+const xio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  e.target.classList.add("cut"); xio.unobserve(e.target);
+}), {threshold:.4});
+document.querySelectorAll(".sec-head").forEach(el => xio.observe(el));
+const sio = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add("in"); sio.unobserve(e.target); }
+}), {threshold:.5});
+sio.observe(document.getElementById("seal"));
+</script>
+</body>
+</html>

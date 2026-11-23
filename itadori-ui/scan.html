@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Hunt 展開 — ITADORI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&family=Shippori+Mincho:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --void: #060309;
+    --cursed: #7c5cff;
+    --cursed2: #4f8cff;
+    --flash: #ff3131;
+    --gold: #f0b429;
+    --exorcised: #34d399;
+    --lurking: #fbbf24;
+    --fg: #f4f1fa;
+    --muted: #9a93b0;
+    --panel: rgba(255,255,255,.03);
+    --line: rgba(255,255,255,.08);
+    --display: "Space Grotesk", sans-serif;
+    --mono: "JetBrains Mono", monospace;
+    --jp: "Shippori Mincho", serif;
+  }
+  html { scroll-behavior: smooth; }
+  body { background: var(--void); color: var(--fg); font-family: var(--display); overflow-x: hidden; }
+  ::selection { background: var(--cursed); }
+  #sparks { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+  .glow { position: fixed; border-radius: 50%; filter: blur(120px); z-index: 0; pointer-events: none; }
+  .glow.a { width: 50vw; height: 50vw; background: radial-gradient(circle, rgba(124,92,255,.16), transparent 70%); top: -20vw; right: -10vw; }
+  .glow.b { width: 40vw; height: 40vw; background: radial-gradient(circle, rgba(255,49,49,.08), transparent 70%); bottom: -10vw; left: -10vw; }
+  .z { position: relative; z-index: 1; }
+  .shake-sm { animation: shakeSm .28s; }
+  @keyframes shakeSm { 20% { transform: translate(-4px, 2px); } 45% { transform: translate(3px, -2px); } 70% { transform: translate(-2px, 1px); } }
+
+  nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; padding: 14px 40px; backdrop-filter: blur(14px); background: rgba(6,3,9,.7); border-bottom: 1px solid var(--line); }
+  .brand { font-family: var(--mono); font-weight: 600; letter-spacing: .28em; font-size: 13px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .brand em { color: var(--cursed); font-style: normal; }
+  .brand .kj { font-family: var(--jp); font-weight: 800; font-size: 17px; color: var(--flash); }
+  nav .spacer { flex: 1; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; margin-left: 24px; transition: color .2s; }
+  nav a:hover { color: var(--fg); }
+  .pill { font-family: var(--mono); font-size: 11px; border: 1px solid rgba(124,92,255,.5); color: var(--cursed); padding: 7px 16px; border-radius: 30px; margin-left: 18px; cursor: pointer; transition: all .25s; background: transparent; text-decoration: none; display: inline-block; }
+  .pill:hover { background: var(--cursed); color: #fff; box-shadow: 0 0 30px rgba(124,92,255,.5); }
+
+  .page { max-width: 1180px; margin: 0 auto; padding: 56px 32px 120px; }
+  .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: .3em; color: var(--cursed2); text-transform: uppercase; margin-bottom: 14px; }
+  .kicker .kj { font-family: var(--jp); color: var(--flash); margin-right: 8px; }
+  h1 { font-size: clamp(34px, 4.5vw, 52px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; }
+  .sub { margin-top: 14px; color: var(--muted); max-width: 640px; line-height: 1.7; font-size: 15px; }
+
+  .panel { margin-top: 34px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); padding: 28px 30px; }
+  .p-label { font-family: var(--mono); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--cursed); margin-bottom: 16px; display: flex; align-items: center; gap: 10px; }
+  .p-label .kj { font-family: var(--jp); font-size: 14px; color: var(--flash); }
+
+  /* url input */
+  .url-row { display: flex; gap: 14px; align-items: stretch; flex-wrap: wrap; }
+  .url-wrap { flex: 1; min-width: 300px; position: relative; }
+  .url-wrap .proto { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); font-family: var(--mono); font-size: 14px; color: var(--muted); pointer-events: none; }
+  #urlInput { width: 100%; background: #0a0714; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 16px 76px; color: var(--fg); font-family: var(--mono); font-size: 14px; outline: none; transition: all .2s; }
+  #urlInput:focus { border-color: var(--cursed); box-shadow: 0 0 0 3px rgba(124,92,255,.15), 0 0 24px rgba(124,92,255,.12); }
+  #urlInput.bad { border-color: var(--flash); box-shadow: 0 0 0 3px rgba(255,49,49,.12); }
+  #urlInput.good { border-color: var(--exorcised); }
+  .url-err { font-family: var(--mono); font-size: 11px; color: var(--flash); margin-top: 8px; min-height: 16px; }
+  .vow-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .vchip { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; padding: 6px 12px; border-radius: 20px; border: 1px solid rgba(240,180,41,.35); color: var(--gold); background: rgba(240,180,41,.06); }
+
+  /* technique selection */
+  .phase-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .phase-grid { grid-template-columns: 1fr; } }
+  .phase-col { border: 1px solid var(--line); border-radius: 14px; padding: 18px; background: rgba(255,255,255,.02); }
+  .phase-col .ph-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+  .ph-head .kj { font-family: var(--jp); font-size: 20px; color: var(--cursed); }
+  .ph-head .nm { font-weight: 700; font-size: 14px; }
+  .ph-head .ct { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .ph-toggle { font-family: var(--mono); font-size: 10px; color: var(--cursed2); background: none; border: none; cursor: pointer; padding: 0; margin-bottom: 12px; letter-spacing: .06em; }
+  .ph-toggle:hover { text-decoration: underline; }
+  .checks { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chk { font-family: var(--mono); font-size: 10px; padding: 6px 11px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); cursor: pointer; transition: all .15s; background: transparent; user-select: none; }
+  .chk:hover { border-color: var(--cursed2); color: var(--fg); }
+  .chk.on { background: rgba(124,92,255,.14); border-color: var(--cursed); color: var(--fg); }
+  .chk.special.on { background: rgba(255,49,49,.12); border-color: var(--flash); }
+  .chk .sg { color: var(--flash); margin-right: 4px; }
+  .ph-note { margin-top: 12px; font-family: var(--mono); font-size: 9.5px; color: var(--gold); letter-spacing: .04em; }
+
+  /* deploy row */
+  .deploy-row { display: flex; align-items: center; gap: 20px; margin-top: 28px; flex-wrap: wrap; }
+  #deployBtn { font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: .06em; padding: 16px 38px; border-radius: 40px; border: 1px solid var(--cursed); background: var(--cursed); color: #fff; cursor: pointer; transition: all .25s; }
+  #deployBtn:hover:not(:disabled) { box-shadow: 0 0 44px rgba(124,92,255,.6); transform: translateY(-2px); }
+  #deployBtn:disabled { opacity: .35; cursor: not-allowed; }
+  #deployBtn .kj { font-family: var(--jp); margin-right: 8px; }
+  #armedCount { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  #armedCount b { color: var(--cursed); font-size: 18px; }
+
+  /* ================= live scan console ================= */
+  #console { display: none; }
+  .con-top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 34px; }
+  .live-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--flash); box-shadow: 0 0 14px var(--flash); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .con-target { font-family: var(--mono); font-size: 13px; color: var(--cursed2); }
+  .con-elapsed { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
+  #abortBtn { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; padding: 8px 18px; border-radius: 30px; border: 1px solid rgba(255,49,49,.5); background: transparent; color: var(--flash); cursor: pointer; transition: all .2s; }
+  #abortBtn:hover { background: rgba(255,49,49,.12); }
+
+  .overall { margin-top: 22px; }
+  .overall-track { height: 14px; border-radius: 10px; background: rgba(255,255,255,.06); overflow: hidden; position: relative; }
+  #overallFill { height: 100%; width: 0; border-radius: 10px; background: linear-gradient(90deg, var(--cursed2), var(--cursed), var(--flash)); transition: width .35s cubic-bezier(.2,.8,.2,1); position: relative; }
+  #overallFill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); animation: shimmer 1.4s infinite; }
+  @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  .overall-meta { display: flex; justify-content: space-between; margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  #overallPct { color: var(--fg); font-size: 13px; }
+
+  .phases-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 24px; }
+  @media (max-width: 900px) { .phases-row { grid-template-columns: 1fr; } }
+  .ph-card { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; background: var(--panel); transition: all .3s; }
+  .ph-card.running { border-color: var(--cursed); box-shadow: 0 0 30px rgba(124,92,255,.15); }
+  .ph-card.done { border-color: rgba(52,211,153,.4); }
+  .ph-card .ph-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .ph-card .kj { font-family: var(--jp); font-size: 17px; color: var(--cursed); }
+  .ph-card .nm { font-weight: 700; font-size: 13px; }
+  .ph-card .st { margin-left: auto; font-family: var(--mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .ph-card.running .st { color: var(--cursed); }
+  .ph-card.done .st { color: var(--exorcised); }
+  .ph-track { height: 5px; border-radius: 4px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .ph-fill { height: 100%; width: 0; background: var(--cursed); transition: width .3s; border-radius: 4px; }
+  .ph-card.done .ph-fill { background: var(--exorcised); }
+
+  .con-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 24px; }
+  @media (max-width: 900px) { .con-grid { grid-template-columns: 1fr; } }
+
+  .con-panel { border: 1px solid var(--line); border-radius: 16px; background: #0a0712; overflow: hidden; display: flex; flex-direction: column; }
+  .con-panel .cp-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); background: rgba(255,255,255,.02); }
+  .cp-head .kj { font-family: var(--jp); color: var(--flash); font-size: 13px; }
+
+  .log-body { padding: 14px 16px; font-family: var(--mono); font-size: 11.5px; line-height: 1.85; height: 340px; overflow-y: auto; white-space: pre-wrap; }
+  .ll { opacity: 0; transform: translateX(-6px); transition: all .25s; }
+  .ll.on { opacity: 1; transform: none; }
+  .ll .mk { display: inline-block; width: 20px; }
+  .ll.m-run { color: var(--muted); } .ll.m-ok { color: var(--exorcised); }
+  .ll.m-hit { color: var(--flash); } .ll.m-info { color: var(--cursed2); }
+  .ll.m-warn { color: var(--lurking); }
+
+  .findings-body { padding: 14px 16px; height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .fn { border: 1px solid var(--line); border-left-width: 3px; border-radius: 10px; padding: 12px 14px; background: var(--panel); animation: fnIn .4s cubic-bezier(.2,.9,.2,1); }
+  @keyframes fnIn { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+  .fn.confirmed { border-left-color: var(--flash); }
+  .fn.rejected { border-left-color: var(--exorcised); }
+  .fn.inconclusive { border-left-color: var(--lurking); }
+  .fn .fn-top { display: flex; align-items: center; gap: 10px; }
+  .fn .stamp { font-family: var(--mono); font-size: 8.5px; font-weight: 600; letter-spacing: .14em; padding: 3px 9px; border-radius: 20px; text-transform: uppercase; }
+  .fn.confirmed .stamp { color: var(--flash); border: 1px solid rgba(255,49,49,.45); background: rgba(255,49,49,.08); }
+  .fn.rejected .stamp { color: var(--exorcised); border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.07); }
+  .fn.inconclusive .stamp { color: var(--lurking); border: 1px solid rgba(251,191,36,.4); background: rgba(251,191,36,.07); }
+  .fn .fn-t { font-size: 13px; font-weight: 600; line-height: 1.3; }
+  .fn .fn-m { margin-top: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--muted); display: flex; gap: 14px; }
+  .fn .fn-m .sev-high { color: var(--flash); } .fn .fn-m .sev-medium { color: var(--lurking); }
+  .fn-empty { color: var(--muted); font-family: var(--mono); font-size: 11px; text-align: center; margin-top: 60px; }
+
+  .counters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 24px; }
+  .cnt { border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; background: var(--panel); }
+  .cnt .n { font-family: var(--mono); font-size: 26px; font-weight: 600; }
+  .cnt .l { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+  .cnt .kj { font-family: var(--jp); color: var(--muted); float: right; font-size: 15px; }
+  #cConf { color: var(--flash); } #cRej { color: var(--exorcised); } #cInc { color: var(--lurking); } #cDone { color: var(--cursed2); }
+
+  #doneBanner { display: none; margin-top: 28px; border: 1px solid rgba(255,49,49,.4); border-radius: 18px; padding: 40px; text-align: center; background: linear-gradient(135deg, rgba(255,49,49,.07), rgba(124,92,255,.06)); animation: fnIn .5s; }
+  #doneBanner .kj { font-family: var(--jp); font-size: 40px; color: var(--flash); display: block; margin-bottom: 12px; }
+  #doneBanner h3 { font-size: 26px; margin-bottom: 10px; }
+  #doneBanner p { color: var(--muted); font-size: 14px; margin-bottom: 26px; }
+  .db-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .sbtn { font-family: var(--mono); font-size: 12px; padding: 12px 26px; border-radius: 30px; cursor: pointer; transition: all .2s; border: 1px solid var(--line); background: transparent; color: var(--fg); text-decoration: none; display: inline-block; }
+  .sbtn:hover { border-color: var(--cursed); color: var(--cursed); transform: translateY(-2px); }
+  .sbtn.primary { background: var(--cursed); border-color: var(--cursed); color: #fff; }
+</style>
+</head>
+<body>
+<canvas id="sparks"></canvas>
+<div class="glow a"></div>
+<div class="glow b"></div>
+
+<nav class="z">
+  <div class="brand" onclick="location.href='index.html'"><span class="kj">虎杖</span>ITAD<em>O</em>RI</div>
+  <div class="spacer"></div>
+  <a href="index.html">Dashboard</a>
+  <a href="index.html#features">Techniques</a>
+  <a href="report.html">Report</a>
+  <a class="pill" href="report.html">Full Report ↗</a>
+</nav>
+
+<div class="page z">
+  <div class="kicker"><span class="kj">展開</span>domain deployment console</div>
+  <h1>Point the vessel.<br>Arm the techniques.</h1>
+  <p class="sub">Give the scanner a target you are authorized to test, pick the techniques to arm, and deploy the domain. Every technique fires under the binding vow — scoped, rate-limited, audit-logged, and hard-stopped at exploitation confirmation.</p>
+
+  <!-- ================= CONFIG VIEW ================= -->
+  <div id="config">
+    <div class="panel">
+      <div class="p-label"><span class="kj">的</span>Target</div>
+      <div class="url-row">
+        <div class="url-wrap">
+          <span class="proto">https://</span>
+          <input id="urlInput" placeholder="staging.app.example" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="url-err" id="urlErr"></div>
+      <div class="vow-chips">
+        <span class="vchip">縛 authorized targets only</span>
+        <span class="vchip">縛 rate-limited 8 req/s</span>
+        <span class="vchip">縛 audit-logged</span>
+        <span class="vchip">縛 capped at exploitation_confirmation</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="p-label"><span class="kj">術</span>Techniques to arm<button class="ph-toggle" id="armAllToggle" style="margin-left:auto"></button></div>
+      <div class="phase-grid" id="phaseGrid"></div>
+      <div class="deploy-row">
+        <button id="deployBtn" disabled><span class="kj">展開</span>Deploy Domain</button>
+        <span id="armedCount"><b>0</b> / 46 techniques armed</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= LIVE CONSOLE ================= -->
+  <div id="console">
+    <div class="con-top">
+      <span class="live-dot"></span>
+      <span class="con-target" id="conTarget"></span>
+      <span class="con-elapsed" id="conElapsed">00:00</span>
+      <button id="abortBtn">✕ ABORT</button>
+    </div>
+
+    <div class="overall">
+      <div class="overall-track"><div id="overallFill"></div></div>
+      <div class="overall-meta">
+        <span id="overallPct">0%</span>
+        <span id="overallEta">estimating…</span>
+      </div>
+    </div>
+
+    <div class="phases-row" id="phasesRow"></div>
+
+    <div class="counters">
+      <div class="cnt"><span class="kj">黒</span><div class="n" id="cConf">0</div><div class="l">black flash</div></div>
+      <div class="cnt"><span class="kj">祓</span><div class="n" id="cRej">0</div><div class="l">exorcised</div></div>
+      <div class="cnt"><span class="kj">潜</span><div class="n" id="cInc">0</div><div class="l">lurking</div></div>
+      <div class="cnt"><span class="kj">術</span><div class="n" id="cDone">0</div><div class="l">techniques done</div></div>
+    </div>
+
+    <div class="con-grid">
+      <div class="con-panel">
+        <div class="cp-head"><span class="kj">巻</span>live log</div>
+        <div class="log-body" id="logBody"></div>
+      </div>
+      <div class="con-panel">
+        <div class="cp-head"><span class="kj">呪</span>curses surfacing</div>
+        <div class="findings-body" id="findingsBody">
+          <div class="fn-empty" id="fnEmpty">techniques are probing…<br>curses will surface here</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="doneBanner">
+      <span class="kj">黒閃</span>
+      <h3 id="doneTitle">Domain closed.</h3>
+      <p id="doneSub"></p>
+      <div class="db-actions">
+        <a class="sbtn primary" href="report.html">Open the report ↗</a>
+        <a class="sbtn" href="#" onclick="resetAll(); return false;">↻ New hunt</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="assets/api.js"></script>
+<script>
+/* ---------------- combat FX (slashes + sparks on confirmed surfacing) ---------------- */
+const sc = document.getElementById('sparks'), sctx = sc.getContext('2d');
+let sparks = [], slashes = [];
+function resizeSparks() { sc.width = innerWidth; sc.height = innerHeight; }
+resizeSparks(); addEventListener('resize', resizeSparks);
+function shake() {
+  document.body.classList.remove('shake-sm'); void document.body.offsetWidth;
+  document.body.classList.add('shake-sm');
+  setTimeout(() => document.body.classList.remove('shake-sm'), 300);
+}
+function slashAt(x, y, angDeg, len) {
+  slashes.push({ x, y, ang: (angDeg ?? -25) * Math.PI/180, len: len || 320, life: 1 });
+  for (let i = 0; i < 16; i++) {
+    const a = slashes[slashes.length-1].ang + (Math.random()-.5)*.9, sp = Math.random()*7+2;
+    sparks.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp, life: 1, decay: Math.random()*.04+.02, w: Math.random()*2+.5 });
+  }
+  shake();
+}
+(function fxLoop() {
+  sctx.clearRect(0, 0, sc.width, sc.height);
+  slashes = slashes.filter(s => s.life > 0);
+  for (const s of slashes) {
+    s.life -= .05;
+    const grown = (1 - s.life) * s.len;
+    const x2 = s.x + Math.cos(s.ang)*grown, y2 = s.y + Math.sin(s.ang)*grown;
+    const grad = sctx.createLinearGradient(s.x, s.y, x2, y2);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(.6, `rgba(255,255,255,${s.life*.9})`);
+    grad.addColorStop(1, `rgba(255,49,49,${s.life})`);
+    sctx.beginPath(); sctx.moveTo(s.x, s.y); sctx.lineTo(x2, y2);
+    sctx.strokeStyle = grad; sctx.lineWidth = 2.5; sctx.lineCap = 'round';
+    sctx.shadowColor = '#ff3131'; sctx.shadowBlur = 14; sctx.stroke(); sctx.shadowBlur = 0;
+  }
+  sparks = sparks.filter(s => s.life > 0);
+  for (const s of sparks) {
+    s.life -= s.decay; s.x += s.vx; s.y += s.vy; s.vy += .12;
+    sctx.beginPath(); sctx.arc(s.x, s.y, s.w, 0, 7);
+    sctx.fillStyle = `rgba(255,49,49,${s.life})`; sctx.fill();
+  }
+  requestAnimationFrame(fxLoop);
+})();
+
+/* ---------------- technique selection ---------------- */
+const SPECIAL = new Set(['dom_xss', 'iast_correlation', 'grpc_security', 'multi_account_idor']);
+const PHASE_DEFS = [
+  { kj: '偵', name: 'Reconnaissance', checks: PHASES[0].checks, note: '' },
+  { kj: '届', name: 'Delivery', checks: PHASES[2].checks, note: '' },
+  { kj: '証', name: 'Exploitation Confirm', checks: PHASES[3].checks, note: '⚠ active techniques — require authorization.acknowledged' },
+];
+const ALL_CHECKS = PHASE_DEFS.flatMap(p => p.checks);
+const selected = new Set(ALL_CHECKS); // all armed by default
+const phaseGrid = document.getElementById('phaseGrid');
+
+PHASE_DEFS.forEach((ph, pi) => {
+  const col = document.createElement('div');
+  col.className = 'phase-col';
+  col.innerHTML = `
+    <div class="ph-head"><span class="kj">${ph.kj}</span><span class="nm">${ph.name}</span><span class="ct" id="ct-${pi}"></span></div>
+    <button class="ph-toggle" data-pi="${pi}">deselect all</button>
+    <div class="checks">${ph.checks.map(c =>
+      `<span class="chk on ${SPECIAL.has(c) ? 'special' : ''}" data-c="${c}">${SPECIAL.has(c) ? '<span class="sg">特</span>' : ''}${c}</span>`).join('')}</div>
+    ${ph.note ? `<div class="ph-note">${ph.note}</div>` : ''}`;
+  phaseGrid.appendChild(col);
+});
+
+function refreshArmed() {
+  PHASE_DEFS.forEach((ph, pi) => {
+    const n = ph.checks.filter(c => selected.has(c)).length;
+    document.getElementById(`ct-${pi}`).textContent = `${n} / ${ph.checks.length}`;
+    document.querySelector(`.ph-toggle[data-pi="${pi}"]`).textContent = n === ph.checks.length ? 'deselect all' : 'select all';
+  });
+  document.getElementById('armedCount').innerHTML = `<b>${selected.size}</b> / ${ALL_CHECKS.length} techniques armed`;
+  document.getElementById('armAllToggle').textContent =
+    selected.size === ALL_CHECKS.length ? 'disarm all' : `arm all ${ALL_CHECKS.length}`;
+  validate();
+}
+document.getElementById('armAllToggle').addEventListener('click', () => {
+  const arm = selected.size < ALL_CHECKS.length;
+  selected.clear();
+  if (arm) ALL_CHECKS.forEach(c => selected.add(c));
+  phaseGrid.querySelectorAll('.chk').forEach(el => el.classList.toggle('on', arm));
+  refreshArmed();
+});
+phaseGrid.addEventListener('click', e => {
+  const chk = e.target.closest('.chk');
+  if (chk) {
+    const c = chk.dataset.c;
+    selected.has(c) ? selected.delete(c) : selected.add(c);
+    chk.classList.toggle('on');
+    refreshArmed();
+    return;
+  }
+  const tog = e.target.closest('.ph-toggle');
+  if (tog) {
+    const ph = PHASE_DEFS[+tog.dataset.pi];
+    const allOn = ph.checks.every(c => selected.has(c));
+    ph.checks.forEach(c => allOn ? selected.delete(c) : selected.add(c));
+    document.querySelectorAll(`#phaseGrid .phase-col`)[+tog.dataset.pi]
+      .querySelectorAll('.chk').forEach(el => el.classList.toggle('on', !allOn));
+    refreshArmed();
+  }
+});
+
+/* ---------------- url validation ---------------- */
+const urlInput = document.getElementById('urlInput');
+const urlErr = document.getElementById('urlErr');
+const deployBtn = document.getElementById('deployBtn');
+function validate() {
+  const v = urlInput.value.trim();
+  let ok = false;
+  if (!v) { urlErr.textContent = ''; }
+  else if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?(\/\S*)?$/i.test(v)) {
+    urlErr.textContent = '✕ enter a host like staging.app.example (https:// is added for you)';
+  } else ok = true;
+  urlInput.classList.toggle('bad', !!v && !ok);
+  urlInput.classList.toggle('good', ok);
+  deployBtn.disabled = !(ok && selected.size > 0);
+  return ok;
+}
+urlInput.addEventListener('input', validate);
+
+/* ---------------- live scan engine (mock — backend wiring comes later) ---------------- */
+const FINDING_BY_CHECK = {};
+FINDINGS.forEach(f => { FINDING_BY_CHECK[f.check] = f; });
+const PHASE_ORDER = [
+  { key: 'recon', kj: '偵', name: 'Reconnaissance', checks: PHASES[0].checks },
+  { key: 'delivery', kj: '届', name: 'Delivery', checks: PHASES[2].checks },
+  { key: 'confirm', kj: '証', name: 'Exploitation Confirm', checks: PHASES[3].checks },
+];
+let timers = [], running = false, startTime = 0, elapsedTimer = null;
+
+function log(cls, mk, text) {
+  const body = document.getElementById('logBody');
+  const el = document.createElement('div');
+  el.className = `ll ${cls}`;
+  el.innerHTML = `<span class="mk">${mk}</span>${text}`;
+  body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('on'));
+  body.scrollTop = body.scrollHeight;
+}
+function bump(id, val) {
+  const el = document.getElementById(id);
+  el.textContent = val;
+  el.style.transform = 'scale(1.15)';
+  setTimeout(() => el.style.transform = '', 160);
+}
+
+function surfaceFinding(f) {
+  const empty = document.getElementById('fnEmpty');
+  if (empty) empty.remove();
+  const body = document.getElementById('findingsBody');
+  const el = document.createElement('div');
+  el.className = `fn ${f.status}`;
+  el.innerHTML = `
+    <div class="fn-top"><span class="stamp">${f.status}</span><span class="fn-t">${f.t}</span></div>
+    <div class="fn-m"><span>${f.check}</span><span class="sev-${f.sev}">${f.sev === 'none' ? '—' : f.sev}</span><span>${f.id}</span></div>`;
+  body.prepend(el);
+  if (f.status === 'confirmed') {
+    const r = el.getBoundingClientRect();
+    slashAt(r.left + 30, r.top + r.height / 2, -18, 300);
+  }
+}
+
+function fmtTime(ms) {
+  const s = Math.floor(ms / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function deploy() {
+  if (!validate() || running) return;
+  const target = 'https://' + urlInput.value.trim();
+  if (window.ItadoriAPI && ItadoriAPI.live) return deployLive(target);
+  running = true;
+  log('m-warn', '○', 'demo simulation — dashboard offline, no real packets will be sent');
+  document.getElementById('config').style.display = 'none';
+  document.getElementById('console').style.display = 'block';
+  document.getElementById('conTarget').textContent = target;
+  startTime = Date.now();
+  elapsedTimer = setInterval(() => {
+    document.getElementById('conElapsed').textContent = fmtTime(Date.now() - startTime);
+  }, 1000);
+
+  // build the armed queue in kill-chain order
+  const queue = [];
+  PHASE_ORDER.forEach((ph, pi) => {
+    ph.armed = ph.checks.filter(c => selected.has(c));
+    ph.armed.forEach(c => queue.push({ check: c, phase: pi }));
+  });
+  const total = queue.length;
+
+  // phase cards
+  const row = document.getElementById('phasesRow');
+  row.innerHTML = '';
+  PHASE_ORDER.forEach((ph, pi) => {
+    const card = document.createElement('div');
+    card.className = 'ph-card';
+    card.id = `phc-${pi}`;
+    card.innerHTML = `
+      <div class="ph-top"><span class="kj">${ph.kj}</span><span class="nm">${ph.name}</span><span class="st">queued</span></div>
+      <div class="ph-track"><div class="ph-fill" id="phf-${pi}"></div></div>`;
+    row.appendChild(card);
+  });
+
+  log('m-info', '▸', `domain deploying — target ${target}`);
+  log('m-info', '▸', `authorization acknowledged · scope locked · rate 8 req/s`);
+  log('m-info', '▸', `${total} techniques armed · binding vow active (cap: exploitation_confirmation)`);
+
+  let done = 0, conf = 0, rej = 0, inc = 0;
+  const t0 = Date.now();
+  let cursor = 0;
+
+  function runNext() {
+    if (!running) return;
+    if (cursor >= total) return finish();
+    const { check, phase } = queue[cursor];
+    const dur = 280 + Math.random() * (phase === 2 ? 620 : 380);
+
+    // phase card state
+    PHASE_ORDER.forEach((_, pi) => {
+      const card = document.getElementById(`phc-${pi}`);
+      if (pi === phase) { card.classList.add('running'); card.querySelector('.st').textContent = 'running'; }
+    });
+    log('m-run', '▸', `${check} … probing`);
+
+    timers.push(setTimeout(() => {
+      done++;
+      const finding = FINDING_BY_CHECK[check];
+      const ms = Math.round(dur + Math.random() * 120);
+      if (finding) {
+        if (finding.status === 'confirmed') { conf++; bump('cConf', conf); log('m-hit', '!', `${check} → BLACK FLASH — ${finding.t.toLowerCase()} (${ms}ms)`); }
+        else if (finding.status === 'rejected') { rej++; bump('cRej', rej); log('m-ok', '✓', `${check} → exorcised (${ms}ms)`); }
+        else { inc++; bump('cInc', inc); log('m-warn', '?', `${check} → still lurking (${ms}ms)`); }
+        surfaceFinding(finding);
+      } else {
+        rej++; bump('cRej', rej);
+        log('m-ok', '✓', `${check} clean (${ms}ms)`);
+      }
+      bump('cDone', done);
+
+      // progress
+      const pct = Math.round(done / total * 100);
+      document.getElementById('overallFill').style.width = pct + '%';
+      document.getElementById('overallPct').textContent = pct + '%';
+      const elapsed = Date.now() - t0, per = elapsed / done;
+      document.getElementById('overallEta').textContent = `~${fmtTime(per * (total - done))} remaining`;
+      const phDone = queue.slice(0, cursor + 1).filter(q => q.phase === phase).length;
+      const phTotal = PHASE_ORDER[phase].armed.length;
+      document.getElementById(`phf-${phase}`).style.width = Math.round(phDone / phTotal * 100) + '%';
+      if (phDone === phTotal) {
+        const card = document.getElementById(`phc-${phase}`);
+        card.classList.remove('running'); card.classList.add('done');
+        card.querySelector('.st').textContent = 'complete';
+        log('m-info', '◆', `${PHASE_ORDER[phase].name.toLowerCase()} phase sealed — ${phTotal} techniques spent`);
+      }
+
+      cursor++;
+      timers.push(setTimeout(runNext, 90 + Math.random() * 160));
+    }, dur));
+  }
+
+  function finish() {
+    running = false;
+    clearInterval(elapsedTimer);
+    log('m-info', '▸', 'dedupe: semantic fingerprints collapsing echoes…');
+    timers.push(setTimeout(() => {
+      log('m-info', '▸', `chains: ${conf >= 2 ? '2 narratives assembled (Session Hijack, Data Breach)' : 'no chain narratives'}`);
+      log('m-ok', '✓', `domain closed — ${conf} black flash · ${rej} exorcised · ${inc} lurking`);
+      document.getElementById('conElapsed').textContent = fmtTime(Date.now() - startTime) + ' final';
+      const banner = document.getElementById('doneBanner');
+      document.getElementById('doneSub').textContent =
+        `${conf} curses confirmed, ${rej} exorcised, ${inc} still lurking — every verdict carries its evidence.`;
+      banner.style.display = 'block';
+      banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const r = banner.getBoundingClientRect();
+      slashAt(r.left + 40, r.top + 30, -22, 420);
+      document.getElementById('abortBtn').style.display = 'none';
+    }, 700));
+  }
+
+  runNext();
+}
+
+/* ---------------- live scan: real job against the dashboard ---------------- */
+async function deployLive(target) {
+  running = true;
+  document.getElementById('config').style.display = 'none';
+  document.getElementById('console').style.display = 'block';
+  document.getElementById('conTarget').textContent = target;
+  startTime = Date.now();
+  elapsedTimer = setInterval(() => {
+    document.getElementById('conElapsed').textContent = fmtTime(Date.now() - startTime);
+  }, 1000);
+
+  // phase cards as the visual shell — real progress streams from the job log
+  const row = document.getElementById('phasesRow');
+  row.innerHTML = '';
+  PHASE_ORDER.forEach((ph, pi) => {
+    ph.armed = ph.checks.filter(c => selected.has(c));
+    const card = document.createElement('div');
+    card.className = 'ph-card running';
+    card.id = `phc-${pi}`;
+    card.innerHTML = `
+      <div class="ph-top"><span class="kj">${ph.kj}</span><span class="nm">${ph.name}</span><span class="st">armed</span></div>
+      <div class="ph-track"><div class="ph-fill" id="phf-${pi}" style="width:100%"></div></div>`;
+    row.appendChild(card);
+  });
+
+  function sealPhases(ok) {
+    PHASE_ORDER.forEach((_, pi) => {
+      const c = document.getElementById(`phc-${pi}`);
+      if (!c) return;
+      c.classList.remove('running');
+      c.classList.add(ok ? 'done' : '');
+      c.querySelector('.st').textContent = ok ? 'complete' : 'ended';
+    });
+  }
+
+  try {
+    log('m-info', '▸', `live mode — forging config for ${target} · ${selected.size} of ${ALL_CHECKS.length} techniques armed`);
+    const job = await ItadoriAPI.launchCustom(target, [...selected]);
+    log('m-ok', '✓', `config ${job.config} forged in the background · job ${job.job_id} accepted — streaming log`);
+
+    let seen = 0;
+    const poll = async () => {
+      if (!running) return;
+      try {
+        const j = await ItadoriAPI.job(job.job_id);
+        const tail = j.log_tail || '';
+        if (tail.length < seen) seen = 0;              // tail window rotated
+        const fresh = tail.slice(seen); seen = tail.length;
+        fresh.split('\n').filter(l => l.trim()).forEach(l => log('m-run', '▸', l.trim()));
+        if (j.status === 'running') { timers.push(setTimeout(poll, 2000)); return; }
+
+        running = false;
+        clearInterval(elapsedTimer);
+        document.getElementById('abortBtn').style.display = 'none';
+
+        if (j.status === 'finished') {
+          log('m-ok', '✓', 'scan job finished — pulling verdicts from the run store');
+          const latest = await ItadoriAPI.latestRun();
+          const fs = await ItadoriAPI.findingsOf(latest.run_id);
+          let conf = 0, rej = 0, inc = 0;
+          fs.forEach(f => {
+            if (f.status === 'confirmed') conf++;
+            else if (f.status === 'rejected') rej++;
+            else inc++;
+            if (f.status !== 'rejected') {
+              surfaceFinding({ id: f.id, status: f.status, sev: f.severity || 'none',
+                               check: f.check, t: f.rationale || f.check });
+            }
+          });
+          bump('cConf', conf); bump('cRej', rej); bump('cInc', inc); bump('cDone', fs.length);
+          document.getElementById('overallFill').style.width = '100%';
+          document.getElementById('overallPct').textContent = '100%';
+          document.getElementById('overallEta').textContent = 'complete';
+          sealPhases(true);
+          const banner = document.getElementById('doneBanner');
+          document.getElementById('doneSub').textContent =
+            `${conf} confirmed, ${rej} rejected, ${inc} inconclusive — live run ${latest.run_id} · reports written to ./data`;
+          banner.style.display = 'block';
+          banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          log('m-ok', '✓', `domain closed — run ${latest.run_id} sealed`);
+        } else {
+          sealPhases(false);
+          log('m-hit', '✕', `scan job ended: ${j.status} — see dashboard for the full log`);
+          document.getElementById('doneSub').textContent = `job ${job.job_id} ended with ${j.status}.`;
+          document.getElementById('doneBanner').style.display = 'block';
+        }
+      } catch (e) {
+        log('m-warn', '!', `poll failed: ${e.message} — retrying`);
+        timers.push(setTimeout(poll, 3000));
+      }
+    };
+    poll();
+  } catch (e) {
+    running = false;
+    clearInterval(elapsedTimer);
+    log('m-hit', '✕', `live launch failed: ${e.message}`);
+    if (/HTTP 404/.test(e.message)) {
+      log('m-warn', '!', 'this serve.py predates scan-forging — restart itadori-ui/serve.py and open the page via http://127.0.0.1:5173 (nothing was scanned)');
+    }
+    document.getElementById('abortBtn').style.display = 'none';
+    setTimeout(resetAll, 2200);
+  }
+}
+
+deployBtn.onclick = deploy;
+document.getElementById('abortBtn').onclick = () => {
+  running = false;
+  timers.forEach(clearTimeout); timers = [];
+  clearInterval(elapsedTimer);
+  log('m-warn', '✕', 'hunt aborted by operator — domain collapsed');
+  document.getElementById('abortBtn').style.display = 'none';
+  setTimeout(resetAll, 1400);
+};
+function resetAll() {
+  running = false;
+  timers.forEach(clearTimeout); timers = [];
+  clearInterval(elapsedTimer);
+  document.getElementById('console').style.display = 'none';
+  document.getElementById('config').style.display = 'block';
+  document.getElementById('logBody').innerHTML = '';
+  document.getElementById('findingsBody').innerHTML = '<div class="fn-empty" id="fnEmpty">techniques are probing…<br>curses will surface here</div>';
+  document.getElementById('overallFill').style.width = '0';
+  document.getElementById('overallPct').textContent = '0%';
+  ['cConf','cRej','cInc','cDone'].forEach(id => document.getElementById(id).textContent = '0');
+  document.getElementById('doneBanner').style.display = 'none';
+  document.getElementById('abortBtn').style.display = '';
+  scrollTo({ top: 0, behavior: 'smooth' });
+}
+refreshArmed();
+</script>
+<script>
+/* ---------------- live/demo badge ---------------- */
+(function () {
+  const badge = document.createElement('div');
+  badge.style.cssText = 'position:fixed;left:18px;bottom:18px;z-index:99;font-family:var(--mono);font-size:10px;letter-spacing:.12em;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(10,10,14,.85);color:var(--muted);backdrop-filter:blur(8px)';
+  badge.textContent = '… probing dashboard';
+  document.body.appendChild(badge);
+  document.addEventListener('itadori:data', () => {
+    const A = window.ItadoriAPI;
+    if (!A) return;
+    badge.innerHTML = A.live
+      ? '<span style="color:#39d98a">●</span> live — dashboard connected · deploy runs a REAL scan'
+      : '<span style="color:#e8b23a">○</span> demo simulation — backend offline (challenger dashboard --port 8000)';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI vs CURSES — DUEL STAGE · run-7f3a9c21</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600;800&family=Shippori+Mincho:wght@700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #07050c;
+    --violet: #7c5cff;
+    --blue: #4f8cff;
+    --red: #ff3131;
+    --gold: #f0b429;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --fg: #f2f0f7;
+    --muted: #9b94ad;
+    --display: "Space Grotesk", sans-serif;
+    --mono: "JetBrains Mono", monospace;
+    --kanji: "Shippori Mincho", serif;
+  }
+  body { background: var(--bg); color: var(--fg); font-family: var(--display); overflow-x: hidden; }
+
+  /* ---------- arcade HUD ---------- */
+  #hud { max-width: 1200px; margin: 0 auto; padding: 22px 24px 0; }
+  .hud-top { display: grid; grid-template-columns: 1fr auto 1fr; gap: 18px; align-items: center; }
+  .hp { position: relative; }
+  .hp .name { font-family: var(--mono); font-size: 11px; letter-spacing: .22em; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .hp .bar { height: 22px; border: 2px solid rgba(255,255,255,.25); background: rgba(255,255,255,.06); transform: skewX(-12deg); overflow: hidden; }
+  .hp .fill { height: 100%; width: 100%; transition: width .45s cubic-bezier(.2,.8,.2,1); }
+  .hp.left .fill { background: linear-gradient(90deg, var(--violet), var(--blue)); box-shadow: 0 0 18px rgba(124,92,255,.7); }
+  .hp.right .bar { transform: skewX(12deg); }
+  .hp.right .fill { background: linear-gradient(90deg, #ff7a45, var(--red)); box-shadow: 0 0 18px rgba(255,49,49,.7); margin-left: auto; }
+  .hp .chip { position: absolute; top: -9px; font-family: var(--kanji); font-size: 13px; background: var(--gold); color: #1a1206; padding: 1px 8px; border-radius: 3px; font-weight: 800; }
+  .hp.left .chip { left: -6px; } .hp.right .chip { right: -6px; }
+  #timer { text-align: center; }
+  #timer .t { font-family: var(--mono); font-weight: 800; font-size: 44px; line-height: 1; text-shadow: 0 0 18px rgba(240,180,41,.5); color: var(--gold); }
+  #timer .r { font-family: var(--mono); font-size: 9px; letter-spacing: .3em; color: var(--muted); margin-top: 4px; }
+  #announcer { text-align: center; min-height: 44px; margin-top: 14px; font-family: var(--kanji); font-weight: 800; font-size: clamp(20px, 3vw, 30px); letter-spacing: .08em; }
+  #announcer.red { color: var(--red); text-shadow: 0 0 24px rgba(255,49,49,.8); }
+  #announcer.gold { color: var(--gold); text-shadow: 0 0 24px rgba(240,180,41,.8); }
+  #announcer.violet { color: var(--violet); text-shadow: 0 0 24px rgba(124,92,255,.8); }
+
+  /* ---------- stage ---------- */
+  #stagewrap { max-width: 1200px; margin: 6px auto 0; padding: 0 24px; }
+  #stage { display: block; width: 100%; height: 380px; border: 2px solid rgba(255,255,255,.12); background: linear-gradient(180deg, #0b0817 0%, #120a24 62%, #1b0f2e 62.2%, #0a0714 100%); }
+  body.shake #stagewrap { animation: shake .35s; }
+  @keyframes shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-9px,4px); } 40% { transform: translate(8px,-4px); } 60% { transform: translate(-6px,-3px); } 80% { transform: translate(4px,3px); } }
+
+  /* black flash overlay */
+  #flash { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; pointer-events: none; background: radial-gradient(circle, rgba(255,49,49,.22), transparent 60%); }
+  #flash.show { display: flex; }
+  #flash .k { font-family: var(--kanji); font-weight: 800; font-size: clamp(110px, 22vw, 300px); color: var(--red); text-shadow: 6px 0 0 rgba(124,92,255,.75), -6px 0 0 rgba(79,140,255,.75), 0 0 80px rgba(255,49,49,.8); animation: slam .5s cubic-bezier(.2,1.4,.3,1) forwards; }
+  @keyframes slam { 0% { transform: scale(3.4) rotate(-10deg); opacity: 0; } 55% { transform: scale(.9) rotate(3deg); opacity: 1; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+
+  #ko { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(7,5,12,.86); backdrop-filter: blur(6px); }
+  #ko.show { display: flex; }
+  #ko .big { font-family: var(--mono); font-weight: 800; font-size: clamp(70px, 16vw, 200px); color: var(--red); text-shadow: 0 0 60px rgba(255,49,49,.9); letter-spacing: .04em; animation: slam .5s cubic-bezier(.2,1.4,.3,1) forwards; }
+  #ko .sub { margin-top: 18px; font-family: var(--kanji); font-size: clamp(18px, 3vw, 30px); color: var(--gold); }
+  #ko .stats { margin-top: 22px; font-family: var(--mono); font-size: 13px; color: var(--fg); letter-spacing: .12em; }
+  #ko button { margin-top: 34px; font-family: var(--mono); font-size: 13px; letter-spacing: .2em; background: var(--gold); color: #1a1206; border: none; padding: 14px 34px; cursor: pointer; font-weight: 800; transform: skewX(-8deg); }
+  #ko button:hover { box-shadow: 0 0 30px rgba(240,180,41,.7); }
+
+  /* ---------- deploy ---------- */
+  #deploy { text-align: center; margin: 26px 0 0; }
+  #deploy button { font-family: var(--mono); font-weight: 800; font-size: 15px; letter-spacing: .25em; background: var(--red); color: #fff; border: none; padding: 16px 44px; cursor: pointer; transform: skewX(-10deg); box-shadow: 0 0 26px rgba(255,49,49,.5); transition: transform .15s; }
+  #deploy button:hover { transform: skewX(-10deg) scale(1.05); }
+  #deploy .hint { margin-top: 10px; font-family: var(--mono); font-size: 10px; letter-spacing: .2em; color: var(--muted); }
+
+  /* ---------- move list ---------- */
+  #moves { max-width: 1200px; margin: 60px auto 90px; padding: 0 24px; }
+  #moves h2 { font-family: var(--kanji); font-size: clamp(26px, 4vw, 40px); text-align: center; }
+  #moves .sub { text-align: center; color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: .25em; margin-top: 8px; text-transform: uppercase; }
+  .phasegrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 34px; }
+  .pcol { border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.03); padding: 18px; }
+  .pcol h3 { font-family: var(--mono); font-size: 11px; letter-spacing: .25em; margin-bottom: 12px; }
+  .pcol.p0 h3 { color: var(--blue); } .pcol.p1 h3 { color: var(--violet); } .pcol.p2 h3 { color: var(--red); }
+  .mv { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); font-size: 11.5px; padding: 5px 7px; color: var(--muted); border-left: 2px solid transparent; transition: all .15s; }
+  .mv .cmd { color: rgba(255,255,255,.35); margin-right: 10px; }
+  .mv.landed { color: var(--fg); border-left-color: var(--violet); background: rgba(124,92,255,.08); }
+  .mv.crit { color: var(--red); border-left-color: var(--red); background: rgba(255,49,49,.1); }
+  .mv .grade { font-family: var(--kanji); color: var(--gold); font-size: 12px; }
+  @media (max-width: 900px) { .phasegrid { grid-template-columns: 1fr; } #stage { height: 300px; } }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; transition-duration: .01s !important; } }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="hud-top">
+    <div class="hp left">
+      <div class="chip">虎杖</div>
+      <div class="name"><span>ITADORI — THE VESSEL</span><span id="hpl">100</span></div>
+      <div class="bar"><div class="fill" id="fillL"></div></div>
+    </div>
+    <div id="timer"><div class="t" id="clock">46</div><div class="r">TECHNIQUES LEFT</div></div>
+    <div class="hp right">
+      <div class="chip">宿儺</div>
+      <div class="name"><span id="hpr">171</span><span>CURSES — UNVERIFIED THREATS</span></div>
+      <div class="bar"><div class="fill" id="fillR"></div></div>
+    </div>
+  </div>
+  <div id="announcer" class="violet">領域展開 — READY</div>
+</div>
+
+<div id="stagewrap"><canvas id="stage"></canvas></div>
+
+<div id="deploy">
+  <button id="fightbtn">展開 DEPLOY DOMAIN</button>
+  <div class="hint">46 cursed techniques · binding vow armed · mock replay of run-7f3a9c21</div>
+</div>
+
+<div id="flash"><div class="k">黒閃</div></div>
+
+<div id="moves">
+  <h2>術式一覧 — move list</h2>
+  <div class="sub">46 techniques · 特級 = special grade</div>
+  <div class="phasegrid" id="movegrid"></div>
+</div>
+
+<div id="ko">
+  <div class="big">K.O.</div>
+  <div class="sub">領域封印 — DOMAIN SEALED</div>
+  <div class="stats">黒閃 23 confirmed · 祓 131 exorcised · 潜 14 lurking · dedupe 3798 → 171</div>
+  <button id="again">REMATCH</button>
+</div>
+
+<script>
+/* ================= move list data ================= */
+const PHASES = [
+  { name: "偵 RECON · 14", checks: ["fingerprint_tech","waf_fingerprint","js_dependency_scan","dns_email_security","subdomain_takeover","tls_certificate","sensitive_paths","http_methods","jwt_analysis","secrets","prober","dependency_audit","port_scan","cloud_config"] },
+  { name: "届 DELIVERY · 10", checks: ["headers","cookies","cors","open_redirect","graphql_introspection","cache_poisoning_headers","rule_engine","host_header_injection","csrf","session_security"] },
+  { name: "証 CONFIRM · 22", checks: ["xss","sqli","ssrf","ssti","lfi","crlf_injection","jwt_security","nosqli","xxe","cmdi","xpath_injection","idor","websocket_injection","grpc_security","iast_correlation","request_smuggling","race_condition","cache_deception","reset_poisoning","dom_xss","multi_account_idor","llm_security"] }
+];
+const SPECIAL = new Set(["dom_xss","iast_correlation","multi_account_idor","llm_security","request_smuggling","grpc_security"]);
+const CMDS = ["↓↘→","→↓↘","←↙↓","↓↓","→→","←→","↘→","↓↑"];
+const grid = document.getElementById("movegrid");
+PHASES.forEach((p, pi) => {
+  const col = document.createElement("div");
+  col.className = "pcol p" + pi;
+  col.innerHTML = "<h3>" + p.name + "</h3>";
+  p.checks.forEach((c, ci) => {
+    const d = document.createElement("div");
+    d.className = "mv"; d.dataset.name = c;
+    d.innerHTML = '<span><span class="cmd">' + CMDS[ci % CMDS.length] + '</span>' + c + '</span>' + (SPECIAL.has(c) ? '<span class="grade">特級</span>' : "");
+    col.appendChild(d);
+  });
+  grid.appendChild(col);
+});
+
+/* ================= fight script ================= */
+/* each beat: which technique lands, hit type, announcer text */
+const SCRIPT = [
+  { n: "fingerprint_tech", hit: "jab", say: "偵 recon — target mapped", cls: "violet" },
+  { n: "subdomain_takeover", hit: "blackflash", say: "黒閃 CONFIRMED — dangling CNAME!", cls: "red" },
+  { n: "secrets", hit: "jab", say: "祓 412 artifacts swept — clean", cls: "violet" },
+  { n: "headers", hit: "blackflash", say: "黒閃 CONFIRMED — CSP + HSTS missing!", cls: "red" },
+  { n: "csrf", hit: "jab", say: "祓 forged tokens refused — exorcised", cls: "violet" },
+  { n: "request_smuggling", hit: "jab", say: "祓 no desync — Δ41ms vs 3000ms", cls: "violet" },
+  { n: "dom_xss", hit: "blackflash", say: "黒閃 CONFIRMED — canary fired in Chromium!", cls: "red" },
+  { n: "iast_correlation", hit: "blackflash", say: "黒閃 CONFIRMED — eval() at views.py:42!", cls: "red" },
+  { n: "jwt_security", hit: "block", say: "潜 10,000 guesses — still lurking…", cls: "gold" },
+  { n: "multi_account_idor", hit: "blackflash", say: "黒閃 CONFIRMED — BOLA, two logins!", cls: "red" },
+  { n: "grpc_security", hit: "blackflash", say: "黒閃 CONFIRMED — reflection lists 14 services!", cls: "red" },
+  { n: "llm_security", hit: "blackflash", say: "黒閃 CONFIRMED — model obeys strangers!", cls: "red" },
+  { n: "nosqli", hit: "block", say: "潜 no divergence — honest unknown", cls: "gold" },
+  { n: "request_smuggling2", hit: "jab", say: "縛 vow holds — install / C2 refused", cls: "gold", skipMark: true }
+];
+
+/* ================= canvas duel ================= */
+const cv = document.getElementById("stage");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function size() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+size(); addEventListener("resize", size);
+
+const F = {
+  ita: { x: 0.22, y: 0, lunge: 0, crouch: 0 },
+  cur: { x: 0.78, y: 0, lunge: 0, crouch: 0, hp: 171 },
+  sparks: [], dust: [], flashT: 0, beat: -1
+};
+
+function spawnSparks(x, y, n, col) {
+  for (let i = 0; i < n; i++) F.sparks.push({ x, y, vx: (Math.random() - .5) * 9, vy: -Math.random() * 7 - 1, life: 1, col });
+}
+function spawnDust(x, y, n) {
+  for (let i = 0; i < n; i++) F.dust.push({ x: x + (Math.random() - .5) * 30, y, vx: (Math.random() - .5) * 1.4, vy: -Math.random() * 1.1, life: 1, r: 3 + Math.random() * 5 });
+}
+
+function drawFighter(x, groundY, flip, col, glow, lunge, crouch, isCurse) {
+  const dir = flip ? -1 : 1;
+  const bob = Math.sin(performance.now() / 260 + (isCurse ? 2 : 0)) * 3;
+  const h = 92 - crouch * 18, w = 34;
+  const px = x + dir * lunge * 60;
+  ctx.save();
+  ctx.translate(px, groundY + bob + crouch * 14);
+  ctx.shadowColor = glow; ctx.shadowBlur = 26;
+  ctx.fillStyle = col;
+  /* body */
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, -h, w, h, 14);
+  ctx.fill();
+  /* head */
+  ctx.beginPath();
+  ctx.arc(0, -h - 16, 16, 0, 7);
+  ctx.fill();
+  /* arm — extends on lunge */
+  ctx.fillRect(dir * 8, -h + 26, dir * (26 + lunge * 46), 10);
+  /* legs */
+  ctx.fillRect(-w / 2 + 4, -8, 10, 8);
+  ctx.fillRect(w / 2 - 14, -8, 10, 8);
+  /* eyes */
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = isCurse ? "#ffd34d" : "#fff";
+  ctx.fillRect(dir * 6 - 2, -h - 20, 4, 4);
+  ctx.restore();
+  return { fistX: px + dir * (34 + lunge * 46), fistY: groundY + bob - h + 31 };
+}
+
+function frame() {
+  if (cv.clientWidth === 0) { requestAnimationFrame(frame); return; }
+  ctx.clearRect(0, 0, W, H);
+  const groundY = H * 0.78;
+
+  /* floor line */
+  ctx.strokeStyle = "rgba(124,92,255,.25)";
+  ctx.beginPath(); ctx.moveTo(0, groundY + 2); ctx.lineTo(W, groundY + 2); ctx.stroke();
+
+  /* red flash backdrop on black flash */
+  if (F.flashT > 0) {
+    ctx.fillStyle = "rgba(255,49,49," + (F.flashT * .18) + ")";
+    ctx.fillRect(0, 0, W, H);
+    F.flashT -= 0.04;
+  }
+
+  /* idle drift toward/away */
+  const t = performance.now() / 1000;
+  const itaX = W * F.ita.x + Math.sin(t * .7) * 14;
+  const curX = W * F.cur.x + Math.cos(t * .6) * 14;
+
+  const fist = drawFighter(itaX, groundY, false, "#7c5cff", "rgba(124,92,255,.8)", F.ita.lunge, F.ita.crouch, false);
+  drawFighter(curX, groundY, true, "#c22a3a", "rgba(255,49,49,.7)", F.cur.lunge, F.cur.crouch, true);
+
+  /* decay lunges */
+  F.ita.lunge *= 0.86; F.cur.lunge *= 0.86; F.ita.crouch *= 0.9; F.cur.crouch *= 0.9;
+
+  /* sparks */
+  F.sparks = F.sparks.filter(s => s.life > 0);
+  for (const s of F.sparks) {
+    s.x += s.vx; s.y += s.vy; s.vy += .45; s.life -= .035;
+    ctx.globalAlpha = Math.max(0, s.life);
+    ctx.fillStyle = s.col;
+    ctx.fillRect(s.x, s.y, 3, 3);
+  }
+  ctx.globalAlpha = 1;
+
+  /* dust */
+  F.dust = F.dust.filter(d => d.life > 0);
+  for (const d of F.dust) {
+    d.x += d.vx; d.y += d.vy; d.life -= .02;
+    ctx.globalAlpha = Math.max(0, d.life * .4);
+    ctx.fillStyle = "#9b94ad";
+    ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* impact hooks */
+function jabHit() {
+  F.ita.lunge = 1;
+  spawnSparks(W * F.cur.x - 40, H * 0.55, 14, "#c9b8ff");
+  spawnDust(W * F.cur.x, H * 0.78, 5);
+}
+function blockHit() {
+  F.cur.lunge = 0.6; F.ita.crouch = 1;
+  spawnSparks(W * 0.5, H * 0.5, 8, "#f0b429");
+}
+function blackflashHit() {
+  F.ita.lunge = 1.2; F.flashT = 1;
+  spawnSparks(W * F.cur.x - 40, H * 0.55, 42, "#ff3131");
+  spawnSparks(W * F.cur.x - 40, H * 0.55, 20, "#7c5cff");
+  spawnDust(W * F.cur.x, H * 0.78, 12);
+  const fl = document.getElementById("flash");
+  fl.classList.add("show");
+  document.body.classList.remove("shake"); void document.body.offsetWidth;
+  document.body.classList.add("shake");
+  setTimeout(() => fl.classList.remove("show"), 800);
+}
+
+/* ================= run replay ================= */
+const TOTAL_CHECKS = 46, TOTAL_CURSES = 171;
+let timers = [];
+function setHP(cursesLeft, checksLeft) {
+  document.getElementById("fillR").style.width = Math.max(0, cursesLeft / TOTAL_CURSES * 100) + "%";
+  document.getElementById("hpr").textContent = cursesLeft;
+  document.getElementById("fillL").style.width = "100%"; /* vow shield holds */
+  document.getElementById("clock").textContent = checksLeft;
+}
+function announce(txt, cls) {
+  const a = document.getElementById("announcer");
+  a.className = cls; a.textContent = txt;
+}
+
+function fight() {
+  timers.forEach(clearTimeout); timers = [];
+  document.getElementById("ko").classList.remove("show");
+  document.querySelectorAll(".mv").forEach(m => m.className = "mv");
+  let curses = TOTAL_CURSES, checks = TOTAL_CHECKS, delay = 500;
+  setHP(curses, checks);
+  announce("ROUND 46 — FIGHT!", "gold");
+
+  SCRIPT.forEach((b, i) => {
+    timers.push(setTimeout(() => {
+      if (b.hit === "blackflash") { blackflashHit(); curses = Math.max(0, curses - (14 + Math.floor(Math.random() * 10))); }
+      else if (b.hit === "block") { blockHit(); curses = Math.max(0, curses - 4); }
+      else { jabHit(); curses = Math.max(0, curses - (9 + Math.floor(Math.random() * 8))); }
+      checks = Math.max(0, checks - (i === SCRIPT.length - 1 ? checks : 3));
+      setHP(curses, checks);
+      announce(b.say, b.cls);
+      if (!b.skipMark) {
+        const mv = document.querySelector('.mv[data-name="' + b.n + '"]');
+        if (mv) mv.classList.add(b.hit === "blackflash" ? "crit" : "landed");
+      }
+      if (i === SCRIPT.length - 1) {
+        timers.push(setTimeout(() => {
+          document.getElementById("ko").classList.add("show");
+          document.body.classList.remove("shake"); void document.body.offsetWidth;
+          document.body.classList.add("shake");
+        }, 1400));
+      }
+    }, delay));
+    delay += b.hit === "blackflash" ? 2100 : 1300;
+  });
+}
+
+document.getElementById("fightbtn").addEventListener("click", fight);
+document.getElementById("again").addEventListener("click", fight);
+</script>
+</body>
+</html>

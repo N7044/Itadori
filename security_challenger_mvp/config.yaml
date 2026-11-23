@@ -1,0 +1,44 @@
+authorization:
+  acknowledged: false
+scope:
+  allowed_hosts: [lab.test, cors.lab.test, redirect.lab.test]
+  allowed_schemes: [https]
+  allowed_ports_by_scheme:
+    https: [443]
+    http: [80]
+lab:
+  enabled: false
+  allow_loopback: false
+  allowed_hosts: [lab.test, cors.lab.test, redirect.lab.test]
+  allowed_ports_by_scheme:
+    https: [8443]
+    http: [8080]
+limits:
+  timeout_seconds: 10
+  max_response_bytes: 1048576
+  max_header_bytes: 65536
+  max_redirects: 5
+  requests_per_second: 2.0
+  burst: 3
+checks:
+  headers:
+    enabled: true
+    accepted_absent: []
+  cookies:
+    enabled: true
+  cors:
+    enabled: true
+  tls_certificate:
+    enabled: true
+  open_redirect:
+    enabled: false
+storage:
+  directory: ./data
+  database: ./data/scans.sqlite3
+reporting:
+  severity_threshold: low
+  formats: [json]
+ai:
+  enabled: false
+targets:
+  - https://lab.test/

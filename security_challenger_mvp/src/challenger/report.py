@@ -1,0 +1,1004 @@
+from pathlib import Path
+from typing import Any
+import json
+import jinja2
+from pydantic import Field
+
+from challenger.audit import AuditEvent
+from challenger.config import StrictModel
+from challenger.killchain import OUT_OF_SCOPE_PHASES, PHASE_ORDER, phase_for_check
+from challenger.models import Finding, FindingStatus, Observation
+from challenger.taxonomy import RULE_DEFINITIONS
+
+MANDATORY_LIMITATIONS = [
+    "HTTPS only; redirects not followed by default",
+    "CORS preflight: evaluates OPTIONS probe with Access-Control-Request-Method: GET and Access-Control-Request-Headers: content-type; non-GET methods or custom headers not tested",
+    "open-redirect probes candidate query parameters only; form/POST actions not tested",
+    "no TLS protocol-version or cipher assessment",
+    "own-fixture tests only; real-world accuracy not measured",
+    "Error-based detection by default. Boolean-pair and time-based blind injection run only when explicitly enabled (checks.sqli.boolean_pair_enabled / timing_probe_enabled). A rejected result is not evidence of safety.",
+]
+
+
+class PolicyBlock(StrictModel):
+    target: str
+    reason: str
+    message: str
+
+
+class ScanReport(StrictModel):
+    run_id: str
+    started_at: str
+    finished_at: str
+    tool_version: str = "0.1.0"
+    trust_source: str = "system"
+    targets_scanned: list[str]
+    observations: list[Observation]
+    findings: list[Finding]
+    unsupported_checks: list[str]
+    policy_blocks: list[PolicyBlock]
+    audit_events: list[AuditEvent]
+    limitations: list[str]
+    config_summary: dict[str, Any]
+    kill_chain: dict[str, Any] = Field(default_factory=dict)
+    enrichment: dict[str, Any] | None = None  # threat-intel overlay (optional, post-scan)
+
+
+_STATUS_VALUES = ("confirmed", "candidate", "rejected", "inconclusive", "error")
+
+
+def _phase_value(item: Finding | Observation) -> str:
+    phase = getattr(item, "kill_chain_phase", None)
+    if phase is not None:
+        return phase.value if hasattr(phase, "value") else str(phase)
+    return phase_for_check(item.check).value
+
+
+def _derived_kill_chain_phases(report: ScanReport) -> dict[str, dict[str, Any]]:
+    phases: dict[str, dict[str, Any]] = {
+        phase.value: {
+            "checks_run": [],
+            "checks_skipped": [],
+            "findings": {status: 0 for status in _STATUS_VALUES},
+        }
+        for phase in PHASE_ORDER
+    }
+    for obs in report.observations:
+        phase = _phase_value(obs)
+        if phase in phases and obs.check not in phases[phase]["checks_run"]:
+            phases[phase]["checks_run"].append(obs.check)
+    for finding in report.findings:
+        phase = _phase_value(finding)
+        if phase not in phases:
+            continue
+        if finding.check not in phases[phase]["checks_run"]:
+            phases[phase]["checks_run"].append(finding.check)
+        status = finding.status.value if isinstance(finding.status, FindingStatus) else str(finding.status)
+        if status in phases[phase]["findings"]:
+            phases[phase]["findings"][status] += 1
+    return phases
+
+
+def _report_kill_chain(report: ScanReport) -> dict[str, Any]:
+    kill_chain = report.kill_chain or {}
+    return {
+        "max_phase": kill_chain.get("max_phase") or report.config_summary.get("kill_chain_max_phase", "not_recorded"),
+        "out_of_scope_phases": kill_chain.get("out_of_scope_phases") or list(OUT_OF_SCOPE_PHASES),
+        "phases": kill_chain.get("phases") or _derived_kill_chain_phases(report),
+    }
+
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Assessment Report - {{ report.run_id }}</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; background: #f8f9fa; color: #212529; }
+        .container { max-width: 1000px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        h1, h2, h3 { color: #1a202c; }
+        .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 24px; }
+        .meta-card { background: #f1f5f9; padding: 12px; border-radius: 6px; }
+        .meta-card strong { display: block; font-size: 12px; text-transform: uppercase; color: #64748b; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+        .badge-confirmed { background: #fee2e2; color: #991b1b; }
+        .badge-candidate { background: #e0f2fe; color: #075985; }
+        .badge-rejected { background: #dcfce7; color: #166534; }
+        .badge-inconclusive { background: #f3e8ff; color: #6b21a8; }
+        .badge-error { background: #fef3c7; color: #92400e; }
+        .badge-sev-critical, .badge-sev-high { background: #ef4444; color: #fff; }
+        .badge-sev-medium { background: #f97316; color: #fff; }
+        .badge-sev-low { background: #eab308; color: #fff; }
+        .badge-sev-informational { background: #3b82f6; color: #fff; }
+        .finding-card { border: 1px solid #e2e8f0; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+        .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .rationale { font-size: 15px; margin: 8px 0; }
+        .detail-row { font-size: 13px; color: #475569; margin: 4px 0; }
+        .evidence-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px; border-radius: 4px; font-family: monospace; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin-top: 8px; }
+        .disclaimer-banner { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 20px 0; font-size: 14px; color: #1e40af; }
+        .limitations-list { background: #fffbeb; border: 1px solid #fef3c7; border-radius: 6px; padding: 16px 24px; color: #92400e; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Security Assessment Report</h1>
+    {% if benchmark_label %}
+    <div class="disclaimer-banner">
+        <strong>Benchmark Validation Notice:</strong> {{ benchmark_label }}
+    </div>
+    {% endif %}
+
+    <div class="meta-grid">
+        <div class="meta-card"><strong>Run ID</strong> {{ report.run_id }}</div>
+        <div class="meta-card"><strong>Tool Version</strong> {{ report.tool_version }}</div>
+        <div class="meta-card"><strong>Trust Source</strong> {{ report.trust_source }}</div>
+        <div class="meta-card"><strong>Started</strong> {{ report.started_at }}</div>
+        <div class="meta-card"><strong>Finished</strong> {{ report.finished_at }}</div>
+    </div>
+
+    <h2>Targets Scanned</h2>
+    <ul>
+        {% for target in report.targets_scanned %}
+        <li><code>{{ target }}</code></li>
+        {% endfor %}
+    </ul>
+
+    <h2>Kill Chain Flow</h2>
+    <div class="detail-row"><strong>Max Executed Phase:</strong> <code>{{ kill_chain.get('max_phase', 'not_recorded') }}</code></div>
+    {% if kill_chain.get('out_of_scope_phases') %}
+    <div class="detail-row"><strong>Hard Stop Boundary:</strong> {{ kill_chain.get('out_of_scope_phases', []) | join(', ') }}</div>
+    {% endif %}
+    {% for phase, data in kill_chain.get('phases', {}).items() %}
+    <div class="detail-row">
+        <strong>{{ phase.replace('_', ' ') | title }}:</strong>
+        {{ data.get('checks_run', []) | length }} run,
+        {{ data.get('checks_skipped', []) | length }} skipped
+        {% if data.get('checks_run') %} — ran: {{ data.get('checks_run', []) | join(', ') }}{% endif %}
+        {% if data.get('checks_skipped') %} — gated: {{ data.get('checks_skipped', []) | join(', ') }}{% endif %}
+    </div>
+    {% endfor %}
+
+    <h2>Findings by Status</h2>
+    {% for status, findings in findings_by_status.items() %}
+    <h3>{{ status|capitalize }} ({{ findings|length }})</h3>
+    {% if not findings %}
+    <p style="color: #64748b; font-style: italic;">No {{ status }} findings recorded.</p>
+    {% endif %}
+    {% for f in findings %}
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-{{ status }}">{{ status }}</span>
+                {% if f.severity %}
+                <span class="badge badge-sev-{{ f.severity }}">{{ f.severity }}</span>
+                {% endif %}
+                <strong>[{{ f.check }}]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: {{ f.confidence }}</div>
+        </div>
+        <div class="rationale">{{ f.rationale }}</div>
+        {% if f.fingerprint %}
+        <div class="detail-row"><strong>Fingerprint:</strong> <code>{{ f.fingerprint }}</code></div>
+        {% endif %}
+        {% if f.reason_code %}
+        <div class="detail-row"><strong>Reason Code:</strong> <code>{{ f.reason_code }}</code></div>
+        {% endif %}
+        <div class="detail-row"><strong>Kill Chain Phase:</strong> <code>{{ f.kill_chain_phase.value if f.kill_chain_phase else 'unassigned' }}</code></div>
+        {% if f.references %}
+        <div class="detail-row">
+            <strong>Taxonomy:</strong>
+            {% if f.references is mapping %}
+                CWE: {{ f.references.cwe_ids | join(', ') }} | OWASP: {{ f.references.owasp_2021 | join(', ') }}
+            {% elif f.references is iterable and not f.references is string %}
+                {{ f.references | join(', ') }}
+            {% else %}
+                {{ f.references }}
+            {% endif %}
+        </div>
+        {% endif %}
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>{{ f.verification_predicate }}</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> {{ f.observation_ids | join(', ') }}</div>
+    </div>
+    {% endfor %}
+    {% endfor %}
+
+    <h2>Observations &amp; Evidence</h2>
+    {% for obs in report.observations %}
+    <div class="finding-card">
+        <div><strong>{{ obs.id }}</strong> (Check: <code>{{ obs.check }}</code>, Kind: <code>{{ obs.kind }}</code>)</div>
+        <div class="detail-row">Timestamp: {{ obs.timestamp }} | Body Truncated: {{ obs.body_truncated }}</div>
+        <div class="evidence-box">{{ observations_evidence_json.get(obs.id, '{}') }}</div>
+    </div>
+    {% endfor %}
+
+    {% if report.policy_blocks %}
+    <h2>Policy Blocks</h2>
+    <ul>
+        {% for pb in report.policy_blocks %}
+        <li><strong>{{ pb.target }}</strong>: {{ pb.reason }} - {{ pb.message }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h2>Mandatory Limitations</h2>
+    <div class="limitations-list">
+        <ul>
+            {% for lim in report.limitations %}
+            <li>{{ lim }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+</body>
+</html>
+"""
+
+
+def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> str:
+    """Render ScanReport into HTML using Jinja2 with autoescaping strictly enabled."""
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(["html", "xml"]),
+        undefined=jinja2.StrictUndefined,
+    )
+    template = env.from_string(HTML_TEMPLATE)
+
+    statuses = ["confirmed", "candidate", "inconclusive", "rejected", "error"]
+    findings_by_status = {s: [] for s in statuses}
+    for f in report.findings:
+        s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
+        if s_val in findings_by_status:
+            findings_by_status[s_val].append(f)
+        else:
+            findings_by_status.setdefault(s_val, []).append(f)
+
+    obs_evidence_json = {
+        obs.id: json.dumps(obs.evidence, indent=2, sort_keys=True)
+        for obs in report.observations
+    }
+
+    effective_label = benchmark_label or report.config_summary.get("benchmark_label")
+    kill_chain = _report_kill_chain(report)
+
+    return template.render(
+        report=report,
+        findings_by_status=findings_by_status,
+        observations_evidence_json=obs_evidence_json,
+        benchmark_label=effective_label,
+        kill_chain=kill_chain,
+    )
+
+
+def write_json(report: ScanReport, path: Path, storage_directory: Path | None = None) -> Path:
+    """Serialize ScanReport to JSON, enforcing storage directory boundaries."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    report_dict = report.model_dump(mode="json")
+    json_str = json.dumps(report_dict, indent=2, sort_keys=True)
+    resolved_path.write_text(json_str, encoding="utf-8")
+    return resolved_path
+
+
+def write_html(
+    report: ScanReport,
+    path: Path,
+    storage_directory: Path | None = None,
+    *,
+    benchmark_label: str | None = None,
+) -> Path:
+    """Render ScanReport to HTML and write to disk, enforcing storage directory boundaries."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    html_content = render_html(report, benchmark_label=benchmark_label)
+    resolved_path.write_text(html_content, encoding="utf-8")
+    return resolved_path
+
+
+def render_sarif(report: ScanReport) -> dict[str, Any]:
+    """Render ScanReport into SARIF 2.1.0 compliant JSON object.
+
+    Rules reflect RULE_DEFINITIONS from challenger.taxonomy.
+    Results contain ONLY confirmed findings. Inconclusive and error findings
+    are captured in run properties to adhere strictly to SARIF semantics.
+    Levels are mapped honestly: high/critical -> error, medium -> warning, low/informational -> note.
+    partialFingerprints contains the primary finding fingerprint.
+    """
+    level_map = {
+        "critical": "error",
+        "high": "error",
+        "medium": "warning",
+        "low": "note",
+        "informational": "note",
+    }
+
+    driver_rules: list[dict[str, Any]] = []
+    known_rule_ids: set[str] = set()
+
+    for r in RULE_DEFINITIONS.values():
+        driver_rules.append(
+            {
+                "id": r.rule_id,
+                "name": getattr(r, "display_name", None) or r.name or r.rule_id,
+                "shortDescription": {"text": r.name},
+                "fullDescription": {"text": r.short_description},
+                "defaultConfiguration": {"level": r.default_level},
+                "helpUri": "https://github.com/security-challenger",
+                "properties": {
+                    "tags": list(r.references),
+                },
+            }
+        )
+        known_rule_ids.add(r.rule_id)
+
+    # Ensure any custom rule id in findings is declared in driver rules
+    for f in report.findings:
+        rid = f.rule_id or f.check
+        if rid and rid not in known_rule_ids:
+            driver_rules.append(
+                {
+                    "id": rid,
+                    "name": rid,
+                    "shortDescription": {"text": f"Security check rule: {rid}"},
+                    "fullDescription": {"text": f"Rule {rid} evaluated by {f.check} check"},
+                    "defaultConfiguration": {"level": "warning"},
+                    "properties": {"tags": []},
+                }
+            )
+            known_rule_ids.add(rid)
+
+    results: list[dict[str, Any]] = []
+    inconclusive_findings: list[dict[str, Any]] = []
+    error_findings: list[dict[str, Any]] = []
+
+    for f in report.findings:
+        s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
+        if s_val == "confirmed":
+            sev_str = f.severity.value if hasattr(f.severity, "value") else str(f.severity) if f.severity else "medium"
+            sarif_level = level_map.get(sev_str.lower(), "warning")
+
+            loc_uri = f.target_origin
+            if not loc_uri and report.targets_scanned:
+                loc_uri = report.targets_scanned[0]
+            if not loc_uri:
+                loc_uri = "https://target.invalid"
+
+            res_entry: dict[str, Any] = {
+                "ruleId": f.rule_id or f.check,
+                "level": sarif_level,
+                "message": {"text": f.rationale},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": loc_uri,
+                            }
+                        }
+                    }
+                ],
+                "properties": {
+                    "finding_id": f.id,
+                    "check": f.check,
+                    "confidence": f.confidence.value if hasattr(f.confidence, "value") else str(f.confidence),
+                    "kill_chain_phase": f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else f.kill_chain_phase,
+                    "reason_code": f.reason_code,
+                    "verification_predicate": f.verification_predicate,
+                },
+            }
+            if f.fingerprint:
+                res_entry["partialFingerprints"] = {
+                    "primary": f.fingerprint,
+                }
+            results.append(res_entry)
+        elif s_val == "inconclusive":
+            inconclusive_findings.append(
+                {
+                    "id": f.id,
+                    "check": f.check,
+                    "rule_id": f.rule_id,
+                    "reason_code": f.reason_code,
+                    "rationale": f.rationale,
+                }
+            )
+        elif s_val == "error":
+            error_findings.append(
+                {
+                    "id": f.id,
+                    "check": f.check,
+                    "rule_id": f.rule_id,
+                    "reason_code": f.reason_code,
+                    "rationale": f.rationale,
+                }
+            )
+
+    return {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "SecurityChallenger",
+                        "version": report.tool_version,
+                        "informationUri": "https://github.com/security-challenger",
+                        "rules": driver_rules,
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "run_id": report.run_id,
+                    "trust_source": report.trust_source,
+                    "inconclusive_count": len(inconclusive_findings),
+                    "error_count": len(error_findings),
+                    "inconclusive_findings": inconclusive_findings,
+                    "error_findings": error_findings,
+                },
+            }
+        ],
+    }
+
+
+def write_sarif(report: ScanReport, path: Path, storage_directory: Path | None = None) -> Path:
+    """Serialize ScanReport to SARIF 2.1.0 JSON, enforcing storage directory boundaries."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    sarif_dict = render_sarif(report)
+    json_str = json.dumps(sarif_dict, indent=2, sort_keys=True)
+    resolved_path.write_text(json_str, encoding="utf-8")
+    return resolved_path
+
+
+def _safe_text(val: Any) -> str:
+    """Safely XML-escape target-controlled values for ReportLab flowables."""
+    import xml.sax.saxutils
+    if val is None:
+        return ""
+    text = str(val)
+    return xml.sax.saxutils.escape(text, entities={'"': "&quot;", "'": "&apos;"})
+
+
+def write_pdf(
+    report: ScanReport,
+    path: Path,
+    storage_directory: Path | None = None,
+    benchmark_label: str | None = None,
+) -> Path:
+    """Serialize ScanReport to PDF using ReportLab with strict XML escaping of all target content."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.platypus import (
+        HRFlowable,
+        KeepTogether,
+        Paragraph,
+        Preformatted,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    doc = SimpleDocTemplate(
+        str(resolved_path),
+        pagesize=letter,
+        leftMargin=36,
+        rightMargin=36,
+        topMargin=36,
+        bottomMargin=36,
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "ReportTitle",
+        parent=styles["Title"],
+        fontSize=20,
+        leading=24,
+        textColor=colors.HexColor("#1a202c"),
+        alignment=0,
+    )
+    h2_style = ParagraphStyle(
+        "ReportH2",
+        parent=styles["Heading2"],
+        fontSize=13,
+        leading=16,
+        textColor=colors.HexColor("#2d3748"),
+        spaceBefore=10,
+        spaceAfter=4,
+    )
+    body_style = ParagraphStyle(
+        "ReportBody",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#2d3748"),
+    )
+    code_style = ParagraphStyle(
+        "ReportCode",
+        parent=styles["Code"],
+        fontSize=8,
+        leading=10,
+        fontName="Courier",
+        textColor=colors.HexColor("#1a202c"),
+    )
+    callout_style = ParagraphStyle(
+        "ReportCallout",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#78350f"),
+        backColor=colors.HexColor("#fef3c7"),
+        borderColor=colors.HexColor("#f59e0b"),
+        borderWidth=1,
+        borderPadding=6,
+        spaceBefore=6,
+        spaceAfter=6,
+    )
+
+    story: list[Any] = []
+
+    # Title
+    story.append(Paragraph("Security Assessment Report", title_style))
+    story.append(Spacer(1, 8))
+
+    # Benchmark notice if present
+    if benchmark_label:
+        story.append(Paragraph(f"<b>Benchmark Notice:</b> {_safe_text(benchmark_label)}", callout_style))
+        story.append(Spacer(1, 8))
+
+    # Metadata table
+    meta_data = [
+        [
+            Paragraph(f"<b>Run ID:</b> {_safe_text(report.run_id)}", body_style),
+            Paragraph(f"<b>Started:</b> {_safe_text(report.started_at)}", body_style),
+        ],
+        [
+            Paragraph(f"<b>Tool Version:</b> {_safe_text(report.tool_version)}", body_style),
+            Paragraph(f"<b>Finished:</b> {_safe_text(report.finished_at)}", body_style),
+        ],
+        [
+            Paragraph(f"<b>Trust Source:</b> {_safe_text(report.trust_source)}", body_style),
+            Paragraph(f"<b>Targets:</b> {_safe_text(len(report.targets_scanned))}", body_style),
+        ],
+    ]
+    meta_table = Table(meta_data, colWidths=[270, 270])
+    meta_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    story.append(meta_table)
+    story.append(Spacer(1, 10))
+
+    # Executive Summary / Findings by Status
+    status_counts: dict[str, int] = {
+        "confirmed": 0,
+        "candidate": 0,
+        "rejected": 0,
+        "inconclusive": 0,
+        "error": 0,
+    }
+    for f in report.findings:
+        s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
+        if s_val in status_counts:
+            status_counts[s_val] += 1
+
+    summary_data = [
+        [
+            Paragraph("<b>Status</b>", body_style),
+            Paragraph("<b>Count</b>", body_style),
+            Paragraph("<b>Status</b>", body_style),
+            Paragraph("<b>Count</b>", body_style),
+        ],
+        [
+            Paragraph("<font color='#b91c1c'><b>Confirmed</b></font>", body_style),
+            Paragraph(str(status_counts["confirmed"]), body_style),
+            Paragraph("<font color='#6b21a8'><b>Inconclusive</b></font>", body_style),
+            Paragraph(str(status_counts["inconclusive"]), body_style),
+        ],
+        [
+            Paragraph("<font color='#0369a1'><b>Candidate</b></font>", body_style),
+            Paragraph(str(status_counts["candidate"]), body_style),
+            Paragraph("<font color='#b45309'><b>Error</b></font>", body_style),
+            Paragraph(str(status_counts["error"]), body_style),
+        ],
+        [
+            Paragraph("<font color='#15803d'><b>Rejected</b></font>", body_style),
+            Paragraph(str(status_counts["rejected"]), body_style),
+            Paragraph("<b>Total Findings</b>", body_style),
+            Paragraph(str(len(report.findings)), body_style),
+        ],
+    ]
+    summary_table = Table(summary_data, colWidths=[135, 135, 135, 135])
+    summary_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e2e8f0")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    story.append(Paragraph("Findings Summary", h2_style))
+    story.append(summary_table)
+    story.append(Spacer(1, 10))
+
+    # Targets Scanned
+    story.append(Paragraph("Targets Scanned", h2_style))
+    targets_text = "<br/>".join(_safe_text(t) for t in report.targets_scanned) or "None"
+    story.append(Paragraph(targets_text, body_style))
+    story.append(Spacer(1, 10))
+
+    # Detailed Findings
+    story.append(Paragraph("Detailed Findings", h2_style))
+
+    order = ["confirmed", "candidate", "inconclusive", "error", "rejected"]
+    findings_by_status: dict[str, list[Finding]] = {k: [] for k in order}
+    for f in report.findings:
+        s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
+        if s_val in findings_by_status:
+            findings_by_status[s_val].append(f)
+        else:
+            findings_by_status.setdefault(s_val, []).append(f)
+
+    obs_map = {o.id: o for o in report.observations}
+
+    for st_name in order:
+        group = findings_by_status.get(st_name, [])
+        if not group:
+            continue
+
+        story.append(Paragraph(f"<b>Status: {st_name.upper()} ({len(group)})</b>", h2_style))
+
+        for f in group:
+            sev_val = f.severity.value if hasattr(f.severity, "value") else (str(f.severity) if f.severity else "none")
+            conf_val = f.confidence.value if hasattr(f.confidence, "value") else str(f.confidence)
+
+            finding_flowables: list[Any] = []
+            phase_val = f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else (f.kill_chain_phase or "unassigned")
+            finding_flowables.append(
+                Paragraph(
+                    f"<b>{_safe_text(f.check)}</b> - <code>{_safe_text(f.rule_id or f.check)}</code> "
+                    f"| Phase: <b>{_safe_text(phase_val)}</b> | Severity: <b>{_safe_text(sev_val.upper())}</b> | Confidence: {_safe_text(conf_val)}",
+                    body_style,
+                )
+            )
+            finding_flowables.append(
+                Paragraph(f"<b>Rationale:</b> {_safe_text(f.rationale)}", body_style)
+            )
+            if f.reason_code:
+                finding_flowables.append(
+                    Paragraph(f"<b>Reason Code:</b> <code>{_safe_text(f.reason_code)}</code>", body_style)
+                )
+            if f.verification_predicate:
+                finding_flowables.append(
+                    Paragraph(f"<b>Predicate:</b> <code>{_safe_text(f.verification_predicate)}</code>", body_style)
+                )
+            if f.fingerprint:
+                finding_flowables.append(
+                    Paragraph(f"<b>Fingerprint:</b> <code>{_safe_text(f.fingerprint)}</code>", code_style)
+                )
+            if f.references:
+                refs_str = ", ".join(_safe_text(r) for r in f.references)
+                finding_flowables.append(Paragraph(f"<b>References:</b> {refs_str}", body_style))
+
+            linked_obs = [obs_map[oid] for oid in f.observation_ids if oid in obs_map]
+            if linked_obs:
+                for o in linked_obs:
+                    evidence_json = json.dumps(o.evidence, indent=2, sort_keys=True)
+                    finding_flowables.append(
+                        Paragraph(f"<b>Evidence ({_safe_text(o.kind)}):</b>", body_style)
+                    )
+                    finding_flowables.append(
+                        Preformatted(_safe_text(evidence_json), code_style)
+                    )
+
+            finding_flowables.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#e2e8f0"), spaceBefore=4, spaceAfter=8))
+            story.append(KeepTogether(finding_flowables))
+
+    # Policy Blocks
+    if report.policy_blocks:
+        story.append(Paragraph("Policy Blocks", h2_style))
+        for pb in report.policy_blocks:
+            story.append(
+                Paragraph(
+                    f"<b>Target:</b> {_safe_text(pb.target)}<br/>"
+                    f"<b>Reason:</b> {_safe_text(pb.reason)}<br/>"
+                    f"<b>Message:</b> {_safe_text(pb.message)}",
+                    callout_style,
+                )
+            )
+            story.append(Spacer(1, 6))
+
+    # Mandatory Limitations
+    story.append(Paragraph("Mandatory Limitations", h2_style))
+    limitations_items = "".join(f"&bull; {_safe_text(lim)}<br/>" for lim in report.limitations)
+    story.append(Paragraph(limitations_items, body_style))
+
+    doc.build(story)
+    return resolved_path
+
+
+render_pdf = write_pdf
+
+
+def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -> str:
+    """Render ScanReport as a clean GitHub-flavored Markdown document."""
+    lines: list[str] = []
+    lines.append("# Security Challenger Assessment Report")
+    lines.append("")
+    if benchmark_label:
+        lines.append(f"> **Notice:** {benchmark_label}")
+        lines.append("")
+
+    kill_chain = _report_kill_chain(report)
+    lines.append("## Assessment Metadata")
+    lines.append(f"- **Run ID:** `{report.run_id}`")
+    lines.append(f"- **Started At:** {report.started_at}")
+    lines.append(f"- **Finished At:** {report.finished_at}")
+    lines.append(f"- **Tool Version:** {report.tool_version}")
+    lines.append(f"- **Trust Source:** {report.trust_source}")
+    lines.append(f"- **Targets Scanned:** {', '.join(report.targets_scanned)}")
+    if kill_chain:
+        lines.append(f"- **Kill Chain Max Phase:** `{kill_chain.get('max_phase', 'not_recorded')}`")
+        if kill_chain.get("out_of_scope_phases"):
+            lines.append(f"- **Hard Stop Boundary:** {', '.join(kill_chain['out_of_scope_phases'])}")
+    lines.append("")
+
+    # Summary Metrics
+    confirmed_count = sum(1 for f in report.findings if f.status == FindingStatus.confirmed)
+    rejected_count = sum(1 for f in report.findings if f.status == FindingStatus.rejected)
+    inconclusive_count = sum(1 for f in report.findings if f.status == FindingStatus.inconclusive)
+    error_count = sum(1 for f in report.findings if f.status == FindingStatus.error)
+
+    lines.append("## Summary of Findings")
+    lines.append("| Status | Count |")
+    lines.append("| :--- | :---: |")
+    lines.append(f"| Confirmed Vulnerabilities | {confirmed_count} |")
+    lines.append(f"| Rejected (Compliant / Clean) | {rejected_count} |")
+    lines.append(f"| Inconclusive | {inconclusive_count} |")
+    lines.append(f"| Execution Errors | {error_count} |")
+    lines.append("")
+
+    if kill_chain.get("phases"):
+        lines.append("## Kill Chain Flow")
+        lines.append("| Phase | Checks Run | Checks Skipped | Findings |")
+        lines.append("| :--- | :--- | :--- | :---: |")
+        for phase_name, phase_data in kill_chain["phases"].items():
+            checks_run = ", ".join(phase_data.get("checks_run", [])) or "-"
+            checks_skipped = ", ".join(phase_data.get("checks_skipped", [])) or "-"
+            finding_counts = phase_data.get("findings", {})
+            finding_total = sum(finding_counts.values()) if isinstance(finding_counts, dict) else 0
+            lines.append(f"| {phase_name} | {checks_run} | {checks_skipped} | {finding_total} |")
+        lines.append("")
+
+    # Detailed Findings Table
+    lines.append("## Findings Detail")
+    if not report.findings:
+        lines.append("_No findings recorded._")
+    else:
+        lines.append("| Status | Severity | Phase | Check | Rule ID | Target | Rationale | References |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+        for f in report.findings:
+            stat = f.status.value.upper()
+            sev = (f.severity.upper() if f.severity else "-")
+            phase = f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else (f.kill_chain_phase or "-")
+            rule = f.rule_id or "-"
+            target = f.target_url or f.target_origin or "-"
+            rat = f.rationale.replace("|", "\\|")
+            refs = ", ".join(f.references) if f.references else "-"
+            lines.append(f"| {stat} | {sev} | {phase} | {f.check} | `{rule}` | {target} | {rat} | {refs} |")
+    lines.append("")
+
+    # Technology Fingerprinting / Informational Observations
+    tech_obs = [obs for obs in report.observations if obs.kind == "technology_fingerprint"]
+    if tech_obs:
+        lines.append("## Discovered Technologies (Informational)")
+        for obs in tech_obs:
+            techs = obs.evidence.get("detected_technologies", [])
+            if techs:
+                lines.append(f"- **Detected:** {', '.join(techs)}")
+            cats = obs.evidence.get("categories", {})
+            for cat_name, cat_items in cats.items():
+                lines.append(f"  - **{cat_name.replace('_', ' ').title()}:** {', '.join(cat_items)}")
+        lines.append("")
+
+    # Policy Blocks
+    if report.policy_blocks:
+        lines.append("## Policy Blocks")
+        for pb in report.policy_blocks:
+            lines.append(f"- **Target:** {pb.target} — **Reason:** `{pb.reason}`: {pb.message}")
+        lines.append("")
+
+    # Mandatory Limitations
+    lines.append("## Mandatory Audit Limitations")
+    for i, lim in enumerate(report.limitations, 1):
+        lines.append(f"{i}. {lim}")
+    lines.append("")
+
+    return "\n".join(lines)
+
+
+def write_markdown(
+    report: ScanReport,
+    path: Path,
+    storage_directory: Path | None = None,
+    *,
+    benchmark_label: str | None = None,
+) -> Path:
+    """Serialize ScanReport to Markdown and write to disk, enforcing storage directory boundaries."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    md_content = render_markdown(report, benchmark_label=benchmark_label)
+    resolved_path.write_text(md_content, encoding="utf-8")
+    return resolved_path
+
+
+def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str:
+    """Render ScanReport as structured plain text."""
+    lines: list[str] = []
+    lines.append("=" * 80)
+    lines.append(" SECURITY CHALLENGER ASSESSMENT REPORT")
+    lines.append("=" * 80)
+    if benchmark_label:
+        lines.append(f"Notice: {benchmark_label}")
+        lines.append("-" * 80)
+
+    kill_chain = _report_kill_chain(report)
+    lines.append(f"Run ID:          {report.run_id}")
+    lines.append(f"Started At:      {report.started_at}")
+    lines.append(f"Finished At:     {report.finished_at}")
+    lines.append(f"Tool Version:    {report.tool_version}")
+    lines.append(f"Trust Source:    {report.trust_source}")
+    lines.append(f"Targets Scanned: {', '.join(report.targets_scanned)}")
+    if kill_chain:
+        lines.append(f"Kill Chain Max:  {kill_chain.get('max_phase', 'not_recorded')}")
+        if kill_chain.get("out_of_scope_phases"):
+            lines.append(f"Hard Stop After: {', '.join(kill_chain['out_of_scope_phases'])}")
+    lines.append("-" * 80)
+
+    confirmed_count = sum(1 for f in report.findings if f.status == FindingStatus.confirmed)
+    rejected_count = sum(1 for f in report.findings if f.status == FindingStatus.rejected)
+    inconclusive_count = sum(1 for f in report.findings if f.status == FindingStatus.inconclusive)
+    error_count = sum(1 for f in report.findings if f.status == FindingStatus.error)
+
+    lines.append("FINDINGS SUMMARY:")
+    lines.append(f"  Confirmed:     {confirmed_count}")
+    lines.append(f"  Rejected:      {rejected_count}")
+    lines.append(f"  Inconclusive:  {inconclusive_count}")
+    lines.append(f"  Errors:        {error_count}")
+    lines.append("-" * 80)
+
+    if kill_chain.get("phases"):
+        lines.append("KILL CHAIN PHASES:")
+        for phase_name, phase_data in kill_chain["phases"].items():
+            run_list = ", ".join(phase_data.get("checks_run", [])) or "-"
+            skipped_list = ", ".join(phase_data.get("checks_skipped", [])) or "-"
+            finding_counts = phase_data.get("findings", {})
+            finding_total = sum(finding_counts.values()) if isinstance(finding_counts, dict) else 0
+            lines.append(f"  {phase_name}: run=[{run_list}] skipped=[{skipped_list}] findings={finding_total}")
+        lines.append("-" * 80)
+
+    lines.append("DETAILED FINDINGS:")
+    if not report.findings:
+        lines.append("  (No findings recorded)")
+    else:
+        for f in report.findings:
+            sev_str = f" [{f.severity.upper()}]" if f.severity else ""
+            phase_str = f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else (f.kill_chain_phase or "unassigned")
+            lines.append(f"  [{f.status.value.upper()}]{sev_str} {f.check} / {f.rule_id or 'unknown'} ({f.target_origin or 'target'})")
+            lines.append(f"    Phase:       {phase_str}")
+            lines.append(f"    Rationale:   {f.rationale}")
+            lines.append(f"    Predicate:   {f.verification_predicate}")
+            if f.references:
+                lines.append(f"    References:  {', '.join(f.references)}")
+            lines.append("")
+
+    tech_obs = [obs for obs in report.observations if obs.kind == "technology_fingerprint"]
+    if tech_obs:
+        lines.append("-" * 80)
+        lines.append("DISCOVERED TECHNOLOGIES (INFORMATIONAL):")
+        for obs in tech_obs:
+            techs = obs.evidence.get("detected_technologies", [])
+            lines.append(f"  Detected: {', '.join(techs) if techs else 'None identified'}")
+        lines.append("")
+
+    if report.policy_blocks:
+        lines.append("-" * 80)
+        lines.append("POLICY BLOCKS:")
+        for pb in report.policy_blocks:
+            lines.append(f"  [{pb.reason}] {pb.target}: {pb.message}")
+        lines.append("")
+
+    lines.append("-" * 80)
+    lines.append("MANDATORY LIMITATIONS:")
+    for i, lim in enumerate(report.limitations, 1):
+        lines.append(f"  {i}. {lim}")
+    lines.append("=" * 80)
+
+    return "\n".join(lines)
+
+
+def write_txt(
+    report: ScanReport,
+    path: Path,
+    storage_directory: Path | None = None,
+    *,
+    benchmark_label: str | None = None,
+) -> Path:
+    """Serialize ScanReport to plain text and write to disk, enforcing storage directory boundaries."""
+    resolved_path = path.resolve()
+    base_dir = (
+        storage_directory
+        or Path(report.config_summary.get("storage_directory", "./data"))
+    ).resolve()
+
+    if resolved_path == base_dir or base_dir not in resolved_path.parents:
+        raise ValueError(
+            f"Directory traversal rejected: target path '{resolved_path}' must be inside storage directory '{base_dir}'"
+        )
+
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    txt_content = render_txt(report, benchmark_label=benchmark_label)
+    resolved_path.write_text(txt_content, encoding="utf-8")
+    return resolved_path
+

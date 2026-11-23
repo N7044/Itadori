@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Assessment Report - comparison-run-1</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; background: #f8f9fa; color: #212529; }
+        .container { max-width: 1000px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        h1, h2, h3 { color: #1a202c; }
+        .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 24px; }
+        .meta-card { background: #f1f5f9; padding: 12px; border-radius: 6px; }
+        .meta-card strong { display: block; font-size: 12px; text-transform: uppercase; color: #64748b; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+        .badge-confirmed { background: #fee2e2; color: #991b1b; }
+        .badge-candidate { background: #e0f2fe; color: #075985; }
+        .badge-rejected { background: #dcfce7; color: #166534; }
+        .badge-inconclusive { background: #f3e8ff; color: #6b21a8; }
+        .badge-error { background: #fef3c7; color: #92400e; }
+        .badge-sev-critical, .badge-sev-high { background: #ef4444; color: #fff; }
+        .badge-sev-medium { background: #f97316; color: #fff; }
+        .badge-sev-low { background: #eab308; color: #fff; }
+        .badge-sev-informational { background: #3b82f6; color: #fff; }
+        .finding-card { border: 1px solid #e2e8f0; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+        .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .rationale { font-size: 15px; margin: 8px 0; }
+        .detail-row { font-size: 13px; color: #475569; margin: 4px 0; }
+        .evidence-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px; border-radius: 4px; font-family: monospace; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin-top: 8px; }
+        .disclaimer-banner { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 20px 0; font-size: 14px; color: #1e40af; }
+        .limitations-list { background: #fffbeb; border: 1px solid #fef3c7; border-radius: 6px; padding: 16px 24px; color: #92400e; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Security Assessment Report</h1>
+    
+
+    <div class="meta-grid">
+        <div class="meta-card"><strong>Run ID</strong> comparison-run-1</div>
+        <div class="meta-card"><strong>Tool Version</strong> 0.1.0</div>
+        <div class="meta-card"><strong>Trust Source</strong> custom</div>
+        <div class="meta-card"><strong>Started</strong> 2026-10-22T11:24:22.514285+00:00</div>
+        <div class="meta-card"><strong>Finished</strong> 2026-10-22T11:24:22.722745+00:00</div>
+    </div>
+
+    <h2>Targets Scanned</h2>
+    <ul>
+        
+        <li><code>https://safe.lab.test:8443/</code></li>
+        
+        <li><code>https://bad.lab.test:9443/</code></li>
+        
+        <li><code>https://bad.lab.test:9444/</code></li>
+        
+        <li><code>https://juice.lab.test:3000/</code></li>
+        
+    </ul>
+
+    <h2>Findings by Status</h2>
+    
+    <h3>Confirmed (3)</h3>
+    
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-confirmed">confirmed</span>
+                
+                <span class="badge badge-sev-Severity.medium">Severity.medium</span>
+                
+                <strong>[tls_certificate]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.medium</div>
+        </div>
+        <div class="rationale">TLS certificate verification failed with untrusted chain (trust source: custom)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>untrusted_chain_cause_unknown</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>tls_certificate_verified == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> comparison-run-1-obs-tls-4902df86</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-confirmed">confirmed</span>
+                
+                <span class="badge badge-sev-Severity.medium">Severity.medium</span>
+                
+                <strong>[tls_certificate]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.medium</div>
+        </div>
+        <div class="rationale">TLS certificate verification failed with untrusted chain (trust source: custom)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>untrusted_chain_cause_unknown</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>tls_certificate_verified == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> comparison-run-1-obs-tls-a6e2a79b</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-confirmed">confirmed</span>
+                
+                <span class="badge badge-sev-Severity.medium">Severity.medium</span>
+                
+                <strong>[tls_certificate]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.medium</div>
+        </div>
+        <div class="rationale">TLS certificate verification failed with untrusted chain (trust source: custom)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>untrusted_chain_cause_unknown</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>tls_certificate_verified == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> comparison-run-1-obs-tls-52415fca</div>
+    </div>
+    
+    
+    <h3>Candidate (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No candidate findings recorded.</p>
+    
+    
+    
+    <h3>Inconclusive (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No inconclusive findings recorded.</p>
+    
+    
+    
+    <h3>Rejected (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No rejected findings recorded.</p>
+    
+    
+    
+    <h3>Error (17)</h3>
+    
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Target request failed due to network, TLS, or connection error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>request_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>request_successful == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-error">error</span>
+                
+                <strong>[tls_certificate]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Check execution error: TLS inspection failed due to connection or network error</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>inspection_failed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>check_executed == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> </div>
+    </div>
+    
+    
+
+    <h2>Observations &amp; Evidence</h2>
+    
+    <div class="finding-card">
+        <div><strong>comparison-run-1-obs-tls-4902df86</strong> (Check: <code>tls_certificate</code>, Kind: <code>tls_inspection</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:24:22.575551+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;cause&#34;: &#34;untrusted_chain_cause_unknown&#34;,
+  &#34;certificate_fingerprint&#34;: &#34;cd354dc5999dc9c405808a83a7cfdfc4972a2b2299006702aa1d28c2a2e981d7&#34;,
+  &#34;not_after&#34;: &#34;2027-01-20T11:09:41+00:00&#34;,
+  &#34;not_before&#34;: &#34;2026-10-21T11:09:41+00:00&#34;,
+  &#34;trust_source&#34;: &#34;custom&#34;,
+  &#34;verification_error_code&#34;: 85
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>comparison-run-1-obs-tls-a6e2a79b</strong> (Check: <code>tls_certificate</code>, Kind: <code>tls_inspection</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:24:22.630658+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;cause&#34;: &#34;untrusted_chain_cause_unknown&#34;,
+  &#34;certificate_fingerprint&#34;: &#34;f4ac299870ed603abc4e04f2e21ea4c58826e72ea8f394bfe8cb7e966f1bd2cd&#34;,
+  &#34;not_after&#34;: &#34;2027-01-20T11:09:41+00:00&#34;,
+  &#34;not_before&#34;: &#34;2026-10-21T11:09:41+00:00&#34;,
+  &#34;trust_source&#34;: &#34;custom&#34;,
+  &#34;verification_error_code&#34;: 85
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>comparison-run-1-obs-tls-52415fca</strong> (Check: <code>tls_certificate</code>, Kind: <code>tls_inspection</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:24:22.677969+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;cause&#34;: &#34;untrusted_chain_cause_unknown&#34;,
+  &#34;certificate_fingerprint&#34;: &#34;dc1aa151347892b4ef967c4b9852850fd7302ede39e9d83095d29059aff131f2&#34;,
+  &#34;not_after&#34;: &#34;2026-10-21T11:09:41+00:00&#34;,
+  &#34;not_before&#34;: &#34;2026-09-22T11:09:41+00:00&#34;,
+  &#34;trust_source&#34;: &#34;custom&#34;,
+  &#34;verification_error_code&#34;: 85
+}</div>
+    </div>
+    
+
+    
+
+    <h2>Mandatory Limitations</h2>
+    <div class="limitations-list">
+        <ul>
+            
+            <li>HTTPS only; redirects not followed by default</li>
+            
+            <li>CORS preflight behavior not tested</li>
+            
+            <li>open-redirect probes candidate query parameters only; form/POST actions not tested</li>
+            
+            <li>no TLS protocol-version or cipher assessment</li>
+            
+            <li>own-fixture tests only; real-world accuracy not measured</li>
+            
+        </ul>
+    </div>
+</div>
+</body>
+</html>

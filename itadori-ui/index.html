@@ -1,0 +1,1335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI 虎杖 — The Vessel That Hunts Curses</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&family=Shippori+Mincho:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --void: #060309;
+    --cursed: #7c5cff;          /* cursed energy */
+    --cursed2: #4f8cff;
+    --flash: #ff3131;           /* black flash red */
+    --gold: #f0b429;            /* cursed object */
+    --exorcised: #34d399;
+    --lurking: #fbbf24;
+    --fg: #f4f1fa;
+    --muted: #9a93b0;
+    --panel: rgba(255,255,255,.03);
+    --line: rgba(255,255,255,.08);
+    --display: "Space Grotesk", sans-serif;
+    --mono: "JetBrains Mono", monospace;
+    --jp: "Shippori Mincho", serif;
+  }
+  html { scroll-behavior: smooth; }
+  body { background: var(--void); color: var(--fg); font-family: var(--display); overflow-x: hidden; }
+  ::selection { background: var(--cursed); }
+
+  #progress { position: fixed; top: 0; left: 0; height: 2px; width: 0; z-index: 100;
+    background: linear-gradient(90deg, var(--cursed2), var(--cursed), var(--flash)); box-shadow: 0 0 12px var(--cursed); }
+
+  #net { position: fixed; inset: 0; z-index: 0; opacity: .55; }
+  #sparks { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+  .glow { position: fixed; border-radius: 50%; filter: blur(120px); z-index: 0; pointer-events: none; }
+  .glow.a { width: 55vw; height: 55vw; background: radial-gradient(circle, rgba(124,92,255,.20), transparent 70%); top: -20vw; right: -15vw; animation: drift 18s ease-in-out infinite alternate; }
+  .glow.b { width: 45vw; height: 45vw; background: radial-gradient(circle, rgba(255,49,49,.10), transparent 70%); bottom: -15vw; left: -10vw; animation: drift 24s ease-in-out infinite alternate-reverse; }
+  @keyframes drift { to { transform: translate(6vw, 4vh) scale(1.1); } }
+  .z { position: relative; z-index: 1; }
+
+  /* nav */
+  nav { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; align-items: center; padding: 14px 40px; backdrop-filter: blur(14px); background: rgba(6,3,9,.6); border-bottom: 1px solid var(--line); }
+  .brand { font-family: var(--mono); font-weight: 600; letter-spacing: .28em; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 10px; }
+  .brand em { color: var(--cursed); font-style: normal; }
+  .brand .kj { font-family: var(--jp); font-weight: 800; font-size: 17px; letter-spacing: .1em; color: var(--flash); }
+  nav .spacer { flex: 1; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; margin-left: 24px; transition: color .2s; position: relative; }
+  nav a:hover, nav a.spy { color: var(--fg); }
+  nav a.spy::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--cursed); border-radius: 2px; }
+  .kbd-btn { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; border-radius: 8px; cursor: pointer; margin-left: 24px; transition: all .2s; }
+  .kbd-btn:hover { border-color: var(--cursed); color: var(--fg); }
+  .kbd-btn kbd { font-family: var(--mono); font-size: 10px; background: rgba(255,255,255,.08); border-radius: 4px; padding: 2px 6px; border: 1px solid var(--line); }
+  .pill { font-family: var(--mono); font-size: 11px; border: 1px solid rgba(124,92,255,.5); color: var(--cursed); padding: 7px 16px; border-radius: 30px; margin-left: 18px; cursor: pointer; transition: all .25s; background: transparent; text-decoration: none; display: inline-block; }
+  .pill:hover { background: var(--cursed); color: #fff; box-shadow: 0 0 30px rgba(124,92,255,.5); transform: translateY(-2px); }
+
+  /* hero */
+  .hero { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 120px 40px 60px; position: relative; }
+  .kanji-bg { position: absolute; right: -2vw; top: 50%; transform: translateY(-50%); font-family: var(--jp); font-weight: 800; font-size: 34vw; line-height: 1; color: transparent; -webkit-text-stroke: 1px rgba(124,92,255,.14); user-select: none; pointer-events: none; animation: kanjiPulse 8s ease-in-out infinite; }
+  @keyframes kanjiPulse { 50% { -webkit-text-stroke-color: rgba(255,49,49,.12); } }
+  .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: .35em; color: var(--cursed2); text-transform: uppercase; margin-bottom: 24px; opacity: 0; animation: rise .9s .2s forwards; }
+  .kicker .kj { font-family: var(--jp); color: var(--flash); letter-spacing: .2em; }
+  h1 { font-size: clamp(44px, 8.5vw, 112px); line-height: .98; font-weight: 700; letter-spacing: -.03em; }
+  h1 .word { display: inline-block; overflow: hidden; vertical-align: top; }
+  h1 .ch { display: inline-block; transform: translateY(115%) rotate(4deg); animation: chin .7s cubic-bezier(.2,.9,.2,1) forwards; }
+  @keyframes chin { to { transform: none; } }
+  h1 .stroke { color: transparent; -webkit-text-stroke: 2px var(--cursed); }
+  h1 .grad { background: linear-gradient(92deg, var(--cursed), var(--cursed2) 55%, var(--flash)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero-sub { max-width: 600px; margin-top: 32px; font-size: 17px; color: var(--muted); line-height: 1.7; opacity: 0; animation: rise .9s .8s forwards; }
+  .hero-sub b { color: var(--fg); }
+  .hero-sub .kj { font-family: var(--jp); }
+  .hero-cta { display: flex; gap: 16px; margin-top: 40px; opacity: 0; animation: rise .9s .95s forwards; flex-wrap: wrap; }
+  .cta { font-family: var(--mono); font-size: 13px; padding: 14px 28px; border-radius: 40px; cursor: pointer; transition: transform .2s, box-shadow .25s, color .2s, border-color .2s; text-decoration: none; display: inline-block; will-change: transform; }
+  .cta.solid { background: var(--cursed); color: #fff; border: 1px solid var(--cursed); }
+  .cta.solid:hover { box-shadow: 0 0 40px rgba(124,92,255,.6); }
+  .cta.flash { background: var(--flash); color: #fff; border: 1px solid var(--flash); }
+  .cta.flash:hover { box-shadow: 0 0 40px rgba(255,49,49,.5); }
+  .cta.ghost { border: 1px solid rgba(255,255,255,.2); color: var(--fg); }
+  .cta.ghost:hover { border-color: var(--cursed2); color: var(--cursed2); }
+  .hero-stats { display: flex; gap: 48px; margin-top: 64px; opacity: 0; animation: rise .9s 1.1s forwards; flex-wrap: wrap; }
+  .hstat .n { font-family: var(--mono); font-size: 34px; font-weight: 600; }
+  .hstat .n.red { color: var(--flash); } .hstat .n.violet { color: var(--cursed); } .hstat .n.cyan { color: var(--cursed2); }
+  .hstat .l { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+  @keyframes rise { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
+  .scroll-hint { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; letter-spacing: .3em; color: var(--muted); animation: bob 2s infinite; z-index: 1; }
+  @keyframes bob { 50% { transform: translateX(-50%) translateY(6px); } }
+
+  section { padding: 110px 40px; position: relative; }
+  .sec-head { max-width: 900px; margin-bottom: 56px; }
+  .sec-tag { font-family: var(--mono); font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: var(--cursed); margin-bottom: 16px; }
+  .sec-tag .kj { font-family: var(--jp); color: var(--flash); letter-spacing: .15em; margin-right: 8px; }
+  h2 { font-size: clamp(30px, 5vw, 54px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; }
+  .sec-sub { margin-top: 16px; color: var(--muted); font-size: 16px; max-width: 660px; line-height: 1.7; }
+  .rv { opacity: 0; transform: translateY(36px); transition: all .8s cubic-bezier(.2,.8,.2,1); }
+  .rv.show { opacity: 1; transform: none; }
+
+  /* binding vow banner */
+  .vow { max-width: 1000px; margin: 0 auto; border: 1px solid rgba(240,180,41,.35); border-radius: 18px; padding: 34px 40px; background: linear-gradient(120deg, rgba(240,180,41,.07), transparent 60%); display: flex; gap: 28px; align-items: center; }
+  .vow .seal { font-family: var(--jp); font-size: 44px; font-weight: 800; color: var(--gold); border: 2px solid rgba(240,180,41,.5); border-radius: 12px; width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; animation: sealPulse 3s ease-in-out infinite; }
+  @keyframes sealPulse { 50% { box-shadow: 0 0 30px rgba(240,180,41,.3); } }
+  .vow h3 { font-size: 20px; margin-bottom: 8px; }
+  .vow p { color: var(--muted); line-height: 1.7; font-size: 14.5px; }
+  .vow p b { color: var(--gold); font-weight: 500; }
+
+  /* terminal */
+  .term { max-width: 900px; margin: 0 auto; border-radius: 16px; background: #07060c; border: 1px solid var(--line); overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.5), 0 0 0 1px rgba(124,92,255,.08); }
+  .term-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: rgba(255,255,255,.03); border-bottom: 1px solid var(--line); }
+  .term-dot { width: 11px; height: 11px; border-radius: 50%; }
+  .term-dot:nth-child(1) { background: #ff5f57; } .term-dot:nth-child(2) { background: #febc2e; } .term-dot:nth-child(3) { background: #28c840; }
+  .term-title { margin-left: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .term-restart { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--cursed2); background: none; border: 1px solid rgba(79,140,255,.4); border-radius: 20px; padding: 4px 12px; cursor: pointer; transition: all .2s; }
+  .term-restart:hover { background: rgba(79,140,255,.15); }
+  .term-body { padding: 20px 22px; font-family: var(--mono); font-size: 12.5px; line-height: 1.9; min-height: 380px; white-space: pre-wrap; }
+  .tl { opacity: 0; transform: translateX(-8px); transition: all .3s; }
+  .tl.on { opacity: 1; transform: none; }
+  .tl .mk { display: inline-block; width: 22px; }
+  .tl.mk-\$ { color: var(--cursed2); } .tl.mk-▸ { color: var(--muted); }
+  .tl.mk-✓ { color: var(--exorcised); } .tl.mk-\! { color: var(--flash); }
+  .caret { display: inline-block; width: 8px; height: 15px; background: var(--cursed2); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* verdict ring */
+  .stats-grid { display: grid; grid-template-columns: 380px 1fr; gap: 60px; align-items: center; max-width: 1100px; margin: 0 auto; }
+  .donut-wrap { position: relative; width: 340px; height: 340px; margin: 0 auto; }
+  .donut-wrap svg { transform: rotate(-90deg); }
+  .donut-track { fill: none; stroke: rgba(255,255,255,.06); stroke-width: 26; }
+  .donut-seg { fill: none; stroke-width: 26; stroke-linecap: round; transition: stroke-dasharray 1.4s cubic-bezier(.2,.8,.2,1), stroke-dashoffset 1.4s cubic-bezier(.2,.8,.2,1); }
+  .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .donut-center .big { font-family: var(--mono); font-size: 52px; font-weight: 600; }
+  .donut-center .kj { font-family: var(--jp); font-size: 15px; color: var(--flash); margin-top: 4px; }
+  .donut-center .small { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
+  .legend { display: flex; flex-direction: column; gap: 14px; }
+  .leg { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); transition: transform .25s, border-color .25s; cursor: default; }
+  .leg:hover { transform: translateX(6px); border-color: rgba(124,92,255,.4); }
+  .leg .sw { width: 12px; height: 12px; border-radius: 4px; }
+  .leg .n { font-family: var(--mono); font-size: 22px; font-weight: 600; min-width: 70px; }
+  .leg .d { color: var(--muted); font-size: 13px; }
+  .leg .kj { font-family: var(--jp); color: var(--muted); margin-left: auto; font-size: 15px; }
+
+  /* domain journey */
+  .domain-wrap { position: relative; max-width: 1100px; margin: 0 auto; }
+  .domain-ring { position: absolute; inset: -60px 0 auto; height: 480px; margin: 0 auto; display: block; opacity: .35; pointer-events: none; }
+  .domain-ring text { font-family: var(--jp); font-size: 13px; fill: rgba(124,92,255,.7); letter-spacing: 6px; }
+  .spin { transform-origin: center; animation: spin 60s linear infinite; }
+  .spin.rev { animation-direction: reverse; animation-duration: 90s; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .journey { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; position: relative; margin-top: 40px; }
+  .journey::before { content: ""; position: absolute; top: 26px; left: 4%; right: 4%; height: 2px; background: linear-gradient(90deg, var(--cursed2), var(--cursed) 55%, rgba(255,49,49,.4)); z-index: 0; }
+  .jnode { position: relative; z-index: 1; text-align: center; padding: 0 8px; cursor: pointer; }
+  .jdot { width: 52px; height: 52px; margin: 0 auto 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-family: var(--jp); font-size: 20px; font-weight: 800; background: var(--void); border: 2px solid var(--cursed); color: var(--cursed); box-shadow: 0 0 24px rgba(124,92,255,.3); transition: all .3s; }
+  .jnode:hover .jdot { transform: scale(1.15); }
+  .jnode.active .jdot { background: var(--cursed); color: #fff; transform: scale(1.2); box-shadow: 0 0 40px rgba(124,92,255,.7); }
+  .jnode.stopped .jdot { border-color: rgba(240,180,41,.5); color: var(--gold); box-shadow: none; border-style: dashed; }
+  .jname { font-weight: 700; font-size: 14px; }
+  .jmeta { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 6px; letter-spacing: .1em; text-transform: uppercase; }
+  .jnode.stopped .jname { color: var(--gold); text-decoration: line-through; }
+  .jdetail { margin-top: 48px; max-width: 900px; margin-left: auto; margin-right: auto; border: 1px solid rgba(124,92,255,.3); border-radius: 18px; background: rgba(124,92,255,.05); padding: 32px 36px; transition: all .4s; }
+  .jdetail h3 { font-size: 22px; margin-bottom: 12px; }
+  .jdetail p { color: var(--muted); line-height: 1.7; max-width: 720px; }
+  .jchips { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .jchip { font-family: var(--mono); font-size: 10px; padding: 5px 12px; border-radius: 20px; background: rgba(79,140,255,.08); border: 1px solid rgba(79,140,255,.25); color: var(--cursed2); }
+
+  /* marquee */
+  .marquee-sec { padding: 70px 0; overflow: hidden; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .mq { display: flex; gap: 14px; width: max-content; animation: mq 40s linear infinite; }
+  .mq.rev { animation-direction: reverse; animation-duration: 46s; margin-top: 14px; }
+  .mq:hover { animation-play-state: paused; }
+  @keyframes mq { to { transform: translateX(-50%); } }
+  .mq span { font-family: var(--mono); font-size: 12px; padding: 8px 18px; border-radius: 30px; border: 1px solid var(--line); color: var(--muted); background: var(--panel); white-space: nowrap; transition: all .2s; }
+  .mq span:hover { color: var(--cursed2); border-color: var(--cursed2); }
+
+  /* features = cursed techniques */
+  .fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+  .fcard { position: relative; border-radius: 16px; padding: 26px; background: var(--panel); border: 1px solid var(--line); transition: border-color .3s, box-shadow .3s; transform-style: preserve-3d; will-change: transform; }
+  .fcard:hover { border-color: rgba(124,92,255,.5); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+  .fcard .fic { font-size: 26px; margin-bottom: 16px; display: inline-block; }
+  .fcard h3 { font-size: 16px; margin-bottom: 8px; }
+  .fcard p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .fcard .tag { position: absolute; top: 18px; right: 18px; font-family: var(--mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; padding: 4px 10px; border-radius: 20px; }
+  .tag.special { color: var(--flash); border: 1px solid rgba(255,49,49,.4); background: rgba(255,49,49,.08); }
+  .tag.new { color: var(--cursed2); border: 1px solid rgba(79,140,255,.4); background: rgba(79,140,255,.08); }
+  .tag.grade1 { color: var(--cursed); border: 1px solid rgba(124,92,255,.4); background: rgba(124,92,255,.08); }
+
+  /* findings */
+  .filter-row { display: flex; gap: 8px; margin-bottom: 28px; flex-wrap: wrap; align-items: center; }
+  .fchip { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; padding: 8px 16px; border-radius: 30px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; transition: all .2s; text-transform: uppercase; }
+  .fchip:hover { border-color: var(--fg); color: var(--fg); }
+  .fchip.on[data-f="confirmed"] { background: var(--flash); border-color: var(--flash); color: #fff; box-shadow: 0 0 20px rgba(255,49,49,.4); }
+  .fchip.on[data-f="rejected"] { background: var(--exorcised); border-color: var(--exorcised); color: #06281c; }
+  .fchip.on[data-f="inconclusive"] { background: var(--lurking); border-color: var(--lurking); color: #3a2a00; }
+  .fchip.on[data-f="all"] { background: var(--fg); border-color: var(--fg); color: var(--void); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+  .card { position: relative; border-radius: 18px; padding: 26px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; transition: transform .35s cubic-bezier(.2,.8,.2,1), border-color .35s, opacity .5s; cursor: pointer; }
+  .card:hover { transform: translateY(-6px); border-color: rgba(124,92,255,.5); }
+  .card::before { content: ""; position: absolute; inset: 0; background: radial-gradient(500px circle at var(--mx,50%) var(--my,50%), rgba(124,92,255,.13), transparent 45%); pointer-events: none; }
+  .stamp { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: .18em; padding: 6px 14px; border-radius: 30px; text-transform: uppercase; margin-bottom: 16px; }
+  .stamp.confirmed { color: var(--flash); border: 1px solid rgba(255,49,49,.5); background: rgba(255,49,49,.08); }
+  .stamp.rejected { color: var(--exorcised); border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.07); }
+  .stamp.inconclusive { color: var(--lurking); border: 1px solid rgba(251,191,36,.4); background: rgba(251,191,36,.07); }
+  .stamp .pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink2 1.6s infinite; }
+  @keyframes blink2 { 50% { opacity: .3; } }
+  .stamp .kj { font-family: var(--jp); font-size: 11px; }
+  .card h3 { font-size: 18px; line-height: 1.3; margin-bottom: 10px; }
+  .card p { color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+  .card .foot { margin-top: 16px; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--muted); text-transform: uppercase; }
+  .sev.high { color: var(--flash); } .sev.medium { color: var(--lurking); } .sev.none { color: var(--muted); }
+  .empty { grid-column: 1/-1; text-align: center; color: var(--muted); font-family: var(--mono); padding: 40px; }
+
+  /* modal */
+  .modal-bg { position: fixed; inset: 0; z-index: 50; background: rgba(3,1,6,.82); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 24px; opacity: 0; pointer-events: none; transition: opacity .3s; }
+  .modal-bg.open { opacity: 1; pointer-events: auto; }
+  .modal { max-width: 640px; width: 100%; max-height: 85vh; overflow-y: auto; background: #0d0916; border: 1px solid rgba(124,92,255,.4); border-radius: 20px; padding: 32px; transform: translateY(24px) scale(.97); transition: transform .35s cubic-bezier(.2,.8,.2,1); box-shadow: 0 40px 100px rgba(0,0,0,.6); }
+  .modal-bg.open .modal { transform: none; }
+  .modal .mclose { float: right; background: none; border: 1px solid var(--line); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; font-size: 14px; transition: all .2s; }
+  .modal .mclose:hover { color: var(--fg); border-color: var(--fg); transform: rotate(90deg); }
+  .modal h3 { font-size: 22px; margin: 16px 0 14px; line-height: 1.3; }
+  .modal .md { color: var(--muted); font-size: 14px; line-height: 1.7; margin-bottom: 20px; }
+  .mlabel { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--cursed); margin: 18px 0 8px; }
+  .pred { font-family: var(--mono); font-size: 12px; background: rgba(124,92,255,.08); border: 1px solid rgba(124,92,255,.3); border-radius: 10px; padding: 12px 14px; color: var(--cursed); overflow-x: auto; }
+  .ev { font-family: var(--mono); font-size: 12px; background: #050308; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; color: #a9e5c5; white-space: pre-wrap; line-height: 1.7; }
+  .mactions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
+
+  /* vs section */
+  .vs-table { max-width: 1000px; margin: 0 auto; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+  .vs-row { display: grid; grid-template-columns: 1fr 110px 110px; border-bottom: 1px solid var(--line); transition: background .2s; }
+  .vs-row:hover { background: rgba(124,92,255,.05); }
+  .vs-row:last-child { border-bottom: none; }
+  .vs-row.head { background: rgba(255,255,255,.04); font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+  .vs-cell { padding: 14px 20px; font-size: 14px; display: flex; align-items: center; }
+  .vs-cell.center { justify-content: center; font-family: var(--mono); font-size: 15px; }
+  .vs-cell .yes { color: var(--flash); }
+  .vs-cell .no { color: var(--muted); opacity: .5; }
+  .vs-cell.sukuna { background: rgba(255,49,49,.03); border-left: 1px solid var(--line); }
+  .vs-cell.itadori { background: rgba(124,92,255,.04); border-left: 1px solid var(--line); }
+  .vs-row.head .itadori { color: var(--cursed); } .vs-row.head .sukuna { color: var(--flash); }
+  .vs-score { text-align: center; margin-top: 28px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .vs-score b { color: var(--cursed); font-size: 20px; }
+
+  /* chain stepper */
+  .stepper { max-width: 900px; margin: 0 auto; }
+  .step-bar { display: flex; gap: 10px; margin-bottom: 36px; }
+  .sb { flex: 1; height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .sb i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cursed2), var(--flash)); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+  .sb.done i { width: 100%; }
+  .step-card { border: 1px solid var(--line); border-radius: 20px; padding: 44px; background: var(--panel); min-height: 260px; position: relative; overflow: hidden; }
+  .step-num-bg { position: absolute; right: 20px; top: -30px; font-family: var(--jp); font-size: 150px; font-weight: 800; color: transparent; -webkit-text-stroke: 1px rgba(124,92,255,.25); pointer-events: none; }
+  .step-card h3 { font-size: 26px; margin-bottom: 14px; max-width: 75%; }
+  .step-card p { color: var(--muted); line-height: 1.8; max-width: 600px; }
+  .step-ref { margin-top: 24px; font-family: var(--mono); font-size: 11px; color: var(--cursed2); letter-spacing: .08em; }
+  .step-nav { margin-top: 28px; display: flex; align-items: center; gap: 16px; }
+  .sbtn { font-family: var(--mono); font-size: 12px; padding: 10px 22px; border-radius: 30px; cursor: pointer; transition: all .2s; border: 1px solid var(--line); background: transparent; color: var(--fg); }
+  .sbtn:hover:not(:disabled) { border-color: var(--cursed); color: var(--cursed); transform: translateY(-2px); }
+  .sbtn:disabled { opacity: .3; cursor: default; }
+  .sbtn.primary { background: var(--cursed); border-color: var(--cursed); color: #fff; }
+  .step-count { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
+  .chain-verdict { margin-top: 28px; text-align: center; font-family: var(--mono); font-size: 13px; color: var(--flash); border: 1px dashed rgba(255,49,49,.5); border-radius: 14px; padding: 20px; max-height: 0; opacity: 0; overflow: hidden; padding-top: 0; padding-bottom: 0; border-width: 0; transition: all .6s cubic-bezier(.2,.8,.2,1); }
+  .chain-verdict.show { max-height: 160px; opacity: 1; padding: 20px; border-width: 1px; }
+  .chain-verdict b { font-size: 16px; }
+  .chain-verdict .kj { font-family: var(--jp); font-size: 22px; display: block; margin-bottom: 8px; }
+
+  /* report CTA */
+  .report-cta { max-width: 900px; margin: 0 auto; text-align: center; border-radius: 24px; padding: 72px 40px; background: linear-gradient(135deg, rgba(124,92,255,.14), rgba(79,140,255,.08)); border: 1px solid rgba(124,92,255,.3); position: relative; overflow: hidden; }
+  .report-cta h2 { margin-bottom: 16px; }
+  .report-cta p { color: var(--muted); max-width: 520px; margin: 0 auto 32px; line-height: 1.7; }
+
+  footer { padding: 80px 40px 48px; text-align: center; border-top: 1px solid var(--line); }
+  footer .big { font-size: clamp(26px, 4vw, 42px); font-weight: 700; letter-spacing: -.02em; }
+  footer .kj { font-family: var(--jp); color: var(--flash); font-size: clamp(20px, 3vw, 30px); margin-top: 14px; display: block; }
+  footer .mono { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 20px; letter-spacing: .15em; }
+
+  /* ⌘K palette */
+  .pal-bg { position: fixed; inset: 0; z-index: 70; background: rgba(3,1,6,.75); backdrop-filter: blur(6px); display: flex; align-items: flex-start; justify-content: center; padding: 14vh 20px 20px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .pal-bg.open { opacity: 1; pointer-events: auto; }
+  .pal { width: 100%; max-width: 560px; background: #0d0a16; border: 1px solid rgba(124,92,255,.45); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 90px rgba(0,0,0,.7); transform: translateY(-10px) scale(.98); transition: transform .2s; }
+  .pal-bg.open .pal { transform: none; }
+  .pal-input { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+  .pal-input .kj { font-family: var(--jp); color: var(--flash); font-size: 18px; }
+  .pal-input input { flex: 1; background: none; border: none; outline: none; color: var(--fg); font-family: var(--mono); font-size: 14px; }
+  .pal-input input::placeholder { color: var(--muted); }
+  .pal-list { max-height: 320px; overflow-y: auto; padding: 8px; }
+  .pal-item { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 10px; cursor: pointer; }
+  .pal-item.sel { background: rgba(124,92,255,.14); }
+  .pal-item .pi-ico { width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; background: rgba(255,255,255,.06); flex-shrink: 0; }
+  .pal-item .pi-t { font-size: 13.5px; }
+  .pal-item .pi-s { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-left: auto; text-transform: uppercase; letter-spacing: .1em; }
+  .pal-foot { padding: 10px 18px; border-top: 1px solid var(--line); display: flex; gap: 16px; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .pal-foot kbd { background: rgba(255,255,255,.08); border-radius: 4px; padding: 1px 6px; border: 1px solid var(--line); }
+
+  /* fight scene + combat fx */
+  #fight { position: absolute; right: 0; bottom: 0; width: 46vw; height: 62vh; min-width: 420px; pointer-events: none; transition: transform .35s cubic-bezier(.2,.9,.2,1); }
+  #fight.zooming { transform: scale(1.07); }
+  .shake-sm { animation: shakeSm .28s; }
+  .shake-lg { animation: shakeLg .45s; }
+  @keyframes shakeSm { 20% { transform: translate(-4px, 2px); } 45% { transform: translate(3px, -2px); } 70% { transform: translate(-2px, 1px); } }
+  @keyframes shakeLg { 15% { transform: translate(-10px, 5px) rotate(-.4deg); } 35% { transform: translate(8px, -6px) rotate(.4deg); } 55% { transform: translate(-6px, 3px); } 75% { transform: translate(4px, -2px); } }
+  .sec-head { position: relative; }
+  .sec-head::after { content: ""; position: absolute; left: -40px; top: 52%; height: 2px; width: 0; opacity: 0; background: linear-gradient(90deg, transparent, var(--flash), transparent); box-shadow: 0 0 14px var(--flash); pointer-events: none; }
+  .sec-head.show::after { animation: cleave .7s .15s forwards; }
+  @keyframes cleave { 0% { width: 0; left: -40px; opacity: 1; } 75% { width: calc(100% + 80px); opacity: 1; } 100% { width: calc(100% + 80px); opacity: 0; } }
+  .flash-text { position: fixed; z-index: 65; font-family: var(--jp); font-weight: 800; color: var(--flash); pointer-events: none; text-shadow: 0 0 30px rgba(255,49,49,.8), 0 0 60px rgba(255,49,49,.4); animation: flashText .8s cubic-bezier(.2,.9,.2,1) forwards; }
+  @keyframes flashText { 0% { opacity: 0; transform: scale(2.4) rotate(-6deg); } 18% { opacity: 1; transform: scale(1) rotate(-2deg); } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(.96) translateY(-14px); } }
+
+  @media (max-width: 1000px) {
+    .stats-grid { grid-template-columns: 1fr; }
+    .journey { grid-template-columns: repeat(2, 1fr); gap: 24px; }
+    .journey::before { display: none; }
+    nav a { display: none; }
+    .step-card h3 { max-width: 100%; }
+    .kanji-bg { font-size: 60vw; opacity: .5; }
+    #fight { display: none; }
+    .vs-row { grid-template-columns: 1fr 70px 70px; }
+  }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<canvas id="net"></canvas>
+<canvas id="sparks"></canvas>
+<div class="glow a"></div>
+<div class="glow b"></div>
+
+<nav class="z">
+  <div class="brand" onclick="scrollTo({top:0,behavior:'smooth'})"><span class="kj">虎杖</span>ITAD<em>O</em>RI</div>
+  <div class="spacer"></div>
+  <a href="#terminal">Live Run</a>
+  <a href="#chain">Domain</a>
+  <a href="#features">Techniques</a>
+  <a href="#proof">Exorcisms</a>
+  <a href="#story">Chain</a>
+  <button class="kbd-btn" onclick="openPal()"><span>Search</span><kbd>⌘K</kbd></button>
+  <a class="pill" href="scan.html">New Hunt 展開</a>
+  <a class="pill" href="report.html">Report ↗</a>
+</nav>
+
+<header class="hero z">
+  <div class="kanji-bg">虎</div>
+  <canvas id="fight"></canvas>
+  <div class="kicker"><span class="kj">黒閃</span> a vessel · 46 techniques · one binding vow</div>
+  <h1 id="heroTitle"></h1>
+  <p class="hero-sub">Itadori swallowed the curse and became its <b>vessel</b> — power held in check by a vow. This scanner houses 46 hostile techniques and binds them the same way: every payload scoped, every probe logged, and every claim proven. Curses are <b>exorcised</b> or <b>confirmed</b> — never guessed. <span class="kj">推測ではなく証拠を。</span></p>
+  <div class="hero-cta">
+    <a class="cta solid magnetic" href="#proof">See the exorcisms</a>
+    <a class="cta flash magnetic" href="#story" onclick="flashBurst(event, true); slashAt(event.clientX, event.clientY, -30, 500)">Black Flash ⛓</a>
+    <a class="cta ghost magnetic" href="report.html">Read the report</a>
+  </div>
+  <div class="hero-stats">
+    <div class="hstat"><div class="n red" data-count="23">0</div><div class="l">curses confirmed</div></div>
+    <div class="hstat"><div class="n violet" data-count="131">0</div><div class="l">curses exorcised</div></div>
+    <div class="hstat"><div class="n cyan" data-count="14">0</div><div class="l">still lurking</div></div>
+    <div class="hstat"><div class="n" data-count="46">0</div><div class="l">techniques</div></div>
+  </div>
+  <div class="scroll-hint">SCROLL ↓</div>
+</header>
+
+<section class="z" style="padding-top:60px;padding-bottom:60px">
+  <div class="vow rv">
+    <div class="seal">誓</div>
+    <div>
+      <h3>The Binding Vow <span style="font-family:var(--jp);color:var(--gold);font-size:15px;margin-left:6px">縛り</span></h3>
+      <p>Power accepted limits. Itadori gained strength by housing the King of Curses under a vow; this scanner gains trust the same way — the kill chain <b>stops at exploitation confirmation</b>. Installation, persistence, command-and-control: struck through, hard-coded, recorded in every report. The vow is the product.</p>
+    </div>
+  </div>
+</section>
+
+<section id="terminal" class="z" style="padding-top:40px">
+  <div class="sec-head rv">
+    <div class="sec-tag"><span class="kj">起</span>01 — The hunt</div>
+    <h2>Watch it hunt.</h2>
+    <p class="sec-sub">A replay of run-7f3a9c21 against staging.app.example. Every line is an audit-logged event; the red marks are moments a technique connected.</p>
+  </div>
+  <div class="term rv">
+    <div class="term-bar">
+      <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
+      <span class="term-title">itadori — run-7f3a9c21.log</span>
+      <button class="term-restart" onclick="playTerminal(true)">↻ replay</button>
+    </div>
+    <div class="term-body" id="termBody"></div>
+  </div>
+</section>
+
+<section id="stats" class="z" style="padding-top:40px">
+  <div class="stats-grid">
+    <div class="donut-wrap rv">
+      <svg width="340" height="340" viewBox="0 0 340 340">
+        <circle class="donut-track" cx="170" cy="170" r="140"></circle>
+        <circle class="donut-seg" id="segR" cx="170" cy="170" r="140" stroke="#34d399"></circle>
+        <circle class="donut-seg" id="segC" cx="170" cy="170" r="140" stroke="#ff3131"></circle>
+        <circle class="donut-seg" id="segI" cx="170" cy="170" r="140" stroke="#fbbf24"></circle>
+      </svg>
+      <div class="donut-center"><div class="big" data-count="171">0</div><div class="kj">呪</div><div class="small">curses found</div></div>
+    </div>
+    <div class="legend">
+      <div class="leg rv"><span class="sw" style="background:var(--flash)"></span><span class="n" style="color:var(--flash)">23</span><span class="d"><b>Black Flash</b> — confirmed. The technique connected with evidence; reproducible on demand.</span><span class="kj">黒閃</span></div>
+      <div class="leg rv"><span class="sw" style="background:var(--exorcised)"></span><span class="n" style="color:var(--exorcised)">131</span><span class="d"><b>Exorcised</b> — rejected with proof. Defenses verified, not assumed.</span><span class="kj">祓</span></div>
+      <div class="leg rv"><span class="sw" style="background:var(--lurking)"></span><span class="n" style="color:var(--lurking)">14</span><span class="d"><b>Still lurking</b> — honestly inconclusive. Budget or evidence ran out; we say so.</span><span class="kj">潜</span></div>
+      <div class="leg rv"><span class="sw" style="background:var(--cursed)"></span><span class="n" style="color:var(--cursed)">3,798→171</span><span class="d"><b>Deduplicated</b> — semantic fingerprints collapse echoes into real curses.</span><span class="kj">術</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="chain" class="z">
+  <div class="sec-head rv">
+    <div class="sec-tag"><span class="kj">領</span>02 — Domain expansion</div>
+    <h2>Inside the domain,<br>every technique lands a verdict.</h2>
+    <p class="sec-sub">A run is a domain: enclosed, scoped, and honest. Click a phase. The last two sit under the Binding Vow — struck through by design.</p>
+  </div>
+  <div class="domain-wrap">
+    <svg class="domain-ring" viewBox="0 0 600 480">
+      <g class="spin" style="transform-origin:300px 240px">
+        <circle cx="300" cy="240" r="200" fill="none" stroke="rgba(124,92,255,.25)" stroke-width="1" stroke-dasharray="4 8"/>
+        <defs><path id="ringPath" d="M 300,40 a 200,200 0 1,1 -0.01,0"/></defs>
+        <text><textPath href="#ringPath">呪術廻戦・領域展開・黒閃・縛り・祓・虎杖悠仁・証拠・呪術廻戦・領域展開・黒閃・縛り・</textPath></text>
+      </g>
+      <g class="spin rev" style="transform-origin:300px 240px">
+        <circle cx="300" cy="240" r="150" fill="none" stroke="rgba(255,49,49,.18)" stroke-width="1" stroke-dasharray="2 10"/>
+      </g>
+    </svg>
+    <div class="journey rv" id="journey"></div>
+  </div>
+  <div class="jdetail rv" id="jdetail"></div>
+</section>
+
+<div class="marquee-sec z">
+  <div class="mq" id="mq1"></div>
+  <div class="mq rev" id="mq2"></div>
+</div>
+
+<section id="features" class="z">
+  <div class="sec-head rv">
+    <div class="sec-tag"><span class="kj">術</span>03 — Cursed techniques</div>
+    <h2>46 techniques in the vessel.<br>19 the King doesn't have.</h2>
+    <p class="sec-sub">Everything native Python — no borrowed tools, no wrappers. Special-grade cards are the ones nobody in this weight class ships.</p>
+  </div>
+  <div class="fgrid" id="fgrid"></div>
+</section>
+
+<section id="vs" class="z">
+  <div class="sec-head rv">
+    <div class="sec-tag"><span class="kj">対</span>04 — The vessel and the King</div>
+    <h2>Itadori vs Sukuna.</h2>
+    <p class="sec-sub">The rival scanner is named after the King of Curses for a reason. Here's the technique ledger, audited from both codebases — who has what.</p>
+  </div>
+  <div class="vs-table rv" id="vsTable"></div>
+  <div class="vs-score rv">technique count this wave — <b>ITADORI 19</b> · SUKUNA 0 <span style="font-family:var(--jp);margin-left:8px">虎杖の勝ち</span></div>
+</section>
+
+<section id="proof" class="z">
+  <div class="sec-head rv">
+    <div class="sec-tag"><span class="kj">黒</span>05 — Exorcisms &amp; black flashes</div>
+    <h2>Verdicts with receipts.</h2>
+    <p class="sec-sub">Filter by verdict, click any card for the full predicate and evidence trail. Confirmed cards open with a Black Flash.</p>
+  </div>
+  <div class="filter-row rv">
+    <button class="fchip on" data-f="all">All</button>
+    <button class="fchip" data-f="confirmed">Black Flash · 23</button>
+    <button class="fchip" data-f="rejected">Exorcised · 131</button>
+    <button class="fchip" data-f="inconclusive">Lurking · 14</button>
+  </div>
+  <div class="cards" id="cards"></div>
+</section>
+
+<section id="story" class="z">
+  <div class="sec-head rv" style="text-align:center;margin-left:auto;margin-right:auto">
+    <div class="sec-tag"><span class="kj">連</span>06 — Domain amplification</div>
+    <h2>Chain: Session Hijack via XSS</h2>
+    <p class="sec-sub" style="margin-left:auto;margin-right:auto">Medium curses don't stay medium when they hold hands. Step through the combined technique.</p>
+  </div>
+  <div class="stepper rv">
+    <div class="step-bar" id="stepBar"></div>
+    <div class="step-card" id="stepCard"></div>
+    <div class="step-nav">
+      <button class="sbtn" id="prevBtn">← Back</button>
+      <button class="sbtn primary" id="nextBtn">Next step →</button>
+      <span class="step-count" id="stepCount"></span>
+    </div>
+    <div class="chain-verdict" id="chainVerdict"></div>
+  </div>
+</section>
+
+<section class="z" style="padding-top:40px">
+  <div class="report-cta rv">
+    <div class="sec-tag"><span class="kj">巻</span>07 — The scroll</div>
+    <h2>Prefer it on paper?</h2>
+    <p>The same curses, typeset like a broadsheet — verdict margins, serif headlines, evidence blocks. Built for managers, clients and auditors.</p>
+    <a class="cta solid magnetic" href="report.html">Open the editorial report ↗</a>
+  </div>
+</section>
+
+<footer class="z">
+  <div class="big">Confirmed. Rejected. Inconclusive. Never "maybe".</div>
+  <span class="kj">証拠のみ、推測なし。</span>
+  <div class="mono">ITADORI 虎杖 · run-7f3a9c21 · dedupe 3798 → 171 · binding vow: kill-chain capped at exploitation_confirmation</div>
+</footer>
+
+<div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
+
+<div class="pal-bg" id="palBg">
+  <div class="pal">
+    <div class="pal-input"><span class="kj">探</span><input id="palInput" placeholder="Search findings, techniques, sections…" autocomplete="off"></div>
+    <div class="pal-list" id="palList"></div>
+    <div class="pal-foot"><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="assets/api.js"></script>
+<script>
+/* ---------------- character-split hero (gsap-style) ---------------- */
+(function buildHero() {
+  const parts = [
+    { text: "Proof,", cls: "" },
+    { text: " not ", cls: "stroke" },
+    { text: "guesses.", cls: "grad" },
+  ];
+  const h = document.getElementById('heroTitle');
+  let delay = 0.1;
+  parts.forEach(p => {
+    const w = document.createElement('span');
+    w.className = 'word' + (p.cls === 'grad' ? '' : ' ' + p.cls);
+    if (p.cls === 'grad') {
+      // Gradient text must carry its own text node: background-clip:text on a
+      // parent fails to paint when its children are transformed (the per-char
+      // animation promotes each char to its own layer), leaving the word
+      // invisible. Animate the whole word as a single span instead.
+      const c = document.createElement('span');
+      c.className = 'ch grad';
+      c.textContent = p.text;
+      c.style.animationDelay = delay.toFixed(2) + 's';
+      delay += 0.035 * p.text.length;
+      w.appendChild(c);
+    } else {
+      [...p.text].forEach(chr => {
+        const c = document.createElement('span');
+        c.className = 'ch';
+        c.textContent = chr === ' ' ? '\u00A0' : chr;
+        c.style.animationDelay = delay.toFixed(2) + 's';
+        delay += 0.035;
+        w.appendChild(c);
+      });
+    }
+    h.appendChild(w);
+  });
+})();
+
+/* ---------------- cursed-energy ember field ---------------- */
+const cv = document.getElementById('net'), ctx = cv.getContext('2d');
+let W, H, nodes = [], mouse = {x:-9999, y:-9999};
+function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+resize(); addEventListener('resize', resize);
+addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+const N = innerWidth < 800 ? 45 : 80;
+for (let i = 0; i < N; i++) nodes.push({
+  x: Math.random()*W, y: Math.random()*H,
+  vx: (Math.random()-.5)*.3, vy: -Math.random()*.5-.15,  // embers rise
+  r: Math.random()*2+.6,
+  red: Math.random() < .12   // a few black-flash embers
+});
+(function loop() {
+  ctx.clearRect(0,0,W,H);
+  for (const n of nodes) {
+    const dm = Math.hypot(n.x-mouse.x, n.y-mouse.y);
+    if (dm < 110) { n.x += (n.x-mouse.x)/dm*.7; n.y += (n.y-mouse.y)/dm*.7; }
+    n.x += n.vx; n.y += n.vy;
+    if (n.y < -10) { n.y = H+10; n.x = Math.random()*W; }
+    if (n.x < 0 || n.x > W) n.vx *= -1;
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, 7);
+    ctx.fillStyle = n.red ? 'rgba(255,49,49,.75)' : 'rgba(124,92,255,.65)';
+    ctx.shadowColor = n.red ? '#ff3131' : '#7c5cff';
+    ctx.shadowBlur = 8;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  // connective cursed threads
+  for (let i = 0; i < N; i++) for (let j = i+1; j < N; j++) {
+    const a = nodes[i], b = nodes[j], d = Math.hypot(a.x-b.x, a.y-b.y);
+    if (d < 120) {
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = `rgba(124,92,255,${(1-d/120)*.13})`; ctx.stroke();
+    }
+  }
+  requestAnimationFrame(loop);
+})();
+
+/* ---------------- combat FX engine: sparks, sword slashes, katana trail, shake ---------------- */
+const sc = document.getElementById('sparks'), sctx = sc.getContext('2d');
+let sparks = [], slashes = [], trail = [];
+function resizeSparks() { sc.width = innerWidth; sc.height = innerHeight; }
+resizeSparks(); addEventListener('resize', resizeSparks);
+
+function shake(size) {
+  const cls = size === 'lg' ? 'shake-lg' : 'shake-sm';
+  document.body.classList.remove('shake-sm', 'shake-lg');
+  void document.body.offsetWidth;
+  document.body.classList.add(cls);
+  setTimeout(() => document.body.classList.remove(cls), size === 'lg' ? 470 : 300);
+}
+
+function flashText(str, x, y, size) {
+  const el = document.createElement('div');
+  el.className = 'flash-text';
+  el.textContent = str;
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.fontSize = (size || 46) + 'px';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 850);
+}
+
+/* sword slash: a bright tapered streak cutting across a point */
+function slashAt(x, y, angDeg, len) {
+  slashes.push({ x, y, ang: (angDeg ?? (-25 - Math.random()*20)) * Math.PI/180, len: len || 380, life: 1 });
+  for (let i = 0; i < 14; i++) {
+    const a = slashes[slashes.length-1].ang + (Math.random()-.5)*.9;
+    const sp = Math.random()*8+3;
+    sparks.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp, life: 1, decay: Math.random()*.04+.02, red: Math.random() < .8, w: Math.random()*2+.5 });
+  }
+}
+
+/* black flash: impact burst + slash + shake */
+function flashBurst(e, big) {
+  const x = e.clientX ?? innerWidth/2, y = e.clientY ?? innerHeight/2;
+  for (let i = 0; i < (big ? 90 : 55); i++) {
+    const a = Math.random()*Math.PI*2, sp = Math.random()*(big ? 12 : 8)+2;
+    sparks.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp,
+      life: 1, decay: Math.random()*.03+.015,
+      red: Math.random() < .7, w: Math.random()*2.5+.5 });
+  }
+  for (let i = 0; i < (big ? 10 : 6); i++) {
+    slashes.push({ x, y, ang: Math.random()*Math.PI*2, len: Math.random()*(big ? 220 : 140)+60, life: .9 });
+  }
+  shake(big ? 'lg' : 'sm');
+}
+
+/* katana cursor trail on fast moves */
+let lastMX = -1, lastMY = -1;
+addEventListener('mousemove', e => {
+  if (lastMX >= 0) {
+    const dx = e.clientX - lastMX, dy = e.clientY - lastMY;
+    const speed = Math.hypot(dx, dy);
+    if (speed > 22) trail.push({ x1: lastMX, y1: lastMY, x2: e.clientX, y2: e.clientY, life: 1, w: Math.min(4, speed/14) });
+  }
+  lastMX = e.clientX; lastMY = e.clientY;
+}, {passive:true});
+
+(function fxLoop() {
+  sctx.clearRect(0, 0, sc.width, sc.height);
+  // katana trail
+  trail = trail.filter(t => t.life > 0);
+  for (const t of trail) {
+    t.life -= .07;
+    sctx.beginPath(); sctx.moveTo(t.x1, t.y1); sctx.lineTo(t.x2, t.y2);
+    sctx.strokeStyle = `rgba(255,49,49,${t.life*.55})`;
+    sctx.lineWidth = t.w; sctx.lineCap = 'round';
+    sctx.shadowColor = '#ff3131'; sctx.shadowBlur = 10;
+    sctx.stroke(); sctx.shadowBlur = 0;
+  }
+  // sword slashes
+  slashes = slashes.filter(s => s.life > 0);
+  for (const s of slashes) {
+    s.life -= .05;
+    const grown = (1 - s.life) * s.len;
+    const x2 = s.x + Math.cos(s.ang) * grown, y2 = s.y + Math.sin(s.ang) * grown;
+    const grad = sctx.createLinearGradient(s.x, s.y, x2, y2);
+    grad.addColorStop(0, `rgba(255,255,255,0)`);
+    grad.addColorStop(.6, `rgba(255,255,255,${s.life*.9})`);
+    grad.addColorStop(1, `rgba(255,49,49,${s.life})`);
+    sctx.beginPath(); sctx.moveTo(s.x, s.y); sctx.lineTo(x2, y2);
+    sctx.strokeStyle = grad; sctx.lineWidth = 2.5; sctx.lineCap = 'round';
+    sctx.shadowColor = '#ff3131'; sctx.shadowBlur = 16;
+    sctx.stroke(); sctx.shadowBlur = 0;
+  }
+  // sparks / embers of the flash
+  sparks = sparks.filter(s => s.life > 0);
+  for (const s of sparks) {
+    if (s.bolt) continue;
+    s.life -= s.decay || .03;
+    s.x += s.vx; s.y += s.vy; s.vy += .12; s.vx *= .985;
+    sctx.beginPath(); sctx.arc(s.x, s.y, s.w, 0, 7);
+    sctx.fillStyle = s.red ? `rgba(255,49,49,${s.life})` : `rgba(20,10,10,${s.life})`;
+    sctx.fill();
+  }
+  requestAnimationFrame(fxLoop);
+})();
+
+/* ---------------- fight scene: Itadori vs the Curse ---------------- */
+const fc = document.getElementById('fight');
+const fctx = fc.getContext('2d');
+let FW = 0, FH = 0, DPR = Math.min(2, devicePixelRatio || 1);
+function resizeFight() {
+  FW = fc.width = fc.clientWidth * DPR;
+  FH = fc.height = fc.clientHeight * DPR;
+}
+resizeFight(); addEventListener('resize', resizeFight);
+
+function makeFighter(x, opts) {
+  return Object.assign({
+    x, lean: 0, crouch: 0, rot: 0, armF: .9, armB: 1.7, legF: .35, legB: -.35,
+    facing: 1, alpha: 1, hp: 100, trail: [], t: {}
+  }, opts);
+}
+let itadori, curse, beat, beatT, dust, fSlashes, comboN, comboShow;
+function resetFight() {
+  itadori = makeFighter(FW * .26, { aura: '#7c5cff', color: '#0b0716', s: DPR, name: 'ITADORI' });
+  curse = makeFighter(FW * .76, { aura: '#ff3131', color: '#160606', s: DPR * 1.28, name: 'CURSE' });
+  curse.facing = -1;
+  beat = 0; beatT = 0; dust = []; fSlashes = []; comboN = 0; comboShow = 0;
+}
+resetFight(); addEventListener('resize', resetFight);
+
+function fightImpact(x, y, big) {
+  comboN++; comboShow = 70;
+  curse.hp = Math.max(0, curse.hp - (big ? 50 : 8));
+  for (let i = 0; i < (big ? 40 : 16); i++) {
+    const a = Math.random()*Math.PI*2, sp = Math.random()*(big ? 10 : 5)+1;
+    dust.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - 2, life: 1, decay: Math.random()*.05+.02, red: true, r: Math.random()*3+1 });
+  }
+  fSlashes.push({ x, y, ang: -0.5 - Math.random()*.8, len: (big ? 260 : 130) * DPR, life: 1 });
+  shake(big ? 'lg' : 'sm');
+  if (big) {
+    fc.classList.add('zooming');
+    setTimeout(() => fc.classList.remove('zooming'), 700);
+    const r = fc.getBoundingClientRect();
+    flashText('黒閃', r.left + x / DPR - 60, r.top + y / DPR - 90, 64);
+  }
+}
+
+/* limb: 2-segment, angles relative to facing */
+function limb(x, y, a1, l1, a2rel, l2, facing) {
+  const A1 = facing === 1 ? a1 : Math.PI - a1;
+  const x1 = x + Math.cos(A1)*l1, y1 = y + Math.sin(A1)*l1;
+  const A2 = A1 + a2rel * facing;
+  const x2 = x1 + Math.cos(A2)*l2, y2 = y1 + Math.sin(A2)*l2;
+  fctx.beginPath(); fctx.moveTo(x, y); fctx.lineTo(x1, y1); fctx.lineTo(x2, y2); fctx.stroke();
+  return [x2, y2];
+}
+
+function drawFighter(f, t) {
+  const s = f.s, gy = FH * .84;
+  const crouchY = f.crouch * 26 * s;
+  const hipX = f.x, hipY = gy - 46*s + crouchY;
+  const shoX = f.x + f.lean * 26 * s, shoY = gy - 96*s + crouchY;
+  fctx.save();
+  fctx.translate(f.x, 0);
+  if (f.rot) fctx.rotate(f.rot * f.facing * .02);
+  fctx.translate(-f.x, 0);
+  fctx.strokeStyle = f.color;
+  fctx.fillStyle = f.color;
+  fctx.lineWidth = 5 * s;
+  fctx.lineCap = 'round';
+  fctx.lineJoin = 'round';
+  fctx.globalAlpha = f.alpha;
+  fctx.shadowColor = f.aura;
+  fctx.shadowBlur = 16;
+  // spine
+  fctx.beginPath(); fctx.moveTo(hipX, hipY); fctx.lineTo(shoX, shoY); fctx.stroke();
+  // head + glowing eyes
+  const headX = shoX + f.lean * 8 * s, headY = shoY - 17 * s;
+  fctx.beginPath(); fctx.arc(headX, headY, 13 * s, 0, 7); fctx.fill();
+  fctx.shadowBlur = 8;
+  fctx.fillStyle = f.aura;
+  fctx.beginPath(); fctx.arc(headX + f.facing * 6 * s, headY - 2 * s, 2.2 * s, 0, 7); fctx.fill();
+  fctx.fillStyle = f.color;
+  fctx.shadowBlur = 16;
+  // arms (front = punching arm)
+  const handF = limb(shoX, shoY + 4*s, f.armF, 26*s, -.5, 24*s, f.facing);
+  limb(shoX, shoY + 4*s, f.armB, 24*s, -.9, 22*s, f.facing);
+  // legs
+  limb(hipX, hipY, f.legF, 24*s, .25, 24*s, f.facing);
+  limb(hipX, hipY, f.legB, 24*s, .25, 24*s, f.facing);
+  fctx.restore();
+  // motion trail snapshot
+  f.trail.push({ hipX, hipY, shoX, shoY, headX, headY, handF });
+  if (f.trail.length > 5) f.trail.shift();
+  fctx.shadowBlur = 0;
+  fctx.globalAlpha = 1;
+  // aura trail
+  for (let i = 0; i < f.trail.length - 1; i++) {
+    const a = f.trail[i], b = f.trail[i+1];
+    fctx.beginPath(); fctx.moveTo(a.shoX, a.shoY); fctx.lineTo(b.shoX, b.shoY);
+    fctx.strokeStyle = `rgba(${f.aura === '#7c5cff' ? '124,92,255' : '255,49,49'},${(i/f.trail.length)*.3})`;
+    fctx.lineWidth = 8 * s;
+    fctx.stroke();
+  }
+  return handF;
+}
+
+const FIGHT_SCRIPT = [
+  { name: 'approach', dur: 150 },   // curse stalks forward
+  { name: 'windup', dur: 26 },      // curse raises its arm
+  { name: 'counter', dur: 14 },     // itadori dodges in
+  { name: 'punch1', dur: 12 },
+  { name: 'punch2', dur: 12 },
+  { name: 'blackflash', dur: 40 },  // the finisher
+  { name: 'down', dur: 80 },        // curse on the ground
+  { name: 'rise', dur: 50 },        // curse gets up
+  { name: 'retaliate', dur: 24 },   // curse swings back — blocked
+  { name: 'reset', dur: 60 },       // both walk back
+];
+
+function fightStep() {
+  const cur = FIGHT_SCRIPT[beat];
+  const p = beatT / cur.dur; // 0..1 within beat
+  const walk = Math.sin(beatT * .35);
+
+  // default idle pose TARGETS (lerped below for smoothness)
+  for (const [f, phase] of [[itadori, 0], [curse, Math.PI]]) {
+    f.t = {
+      lean: Math.sin(beatT * .06 + phase) * .06,
+      crouch: Math.abs(Math.sin(beatT * .06 + phase)) * .12,
+      armF: .9 + Math.sin(beatT * .06 + phase) * .1,
+      armB: 1.7, legF: .35, legB: -.35,
+    };
+  }
+
+  switch (cur.name) {
+    case 'approach':
+      curse.x -= 1.1 * DPR;
+      curse.t.legF = .35 + walk * .5; curse.t.legB = -.35 - walk * .5;
+      curse.t.armF = .9 + walk * .2;
+      if (beatT % 16 === 0) dust.push({ x: curse.x + 8*DPR, y: FH*.84 - 2, vx: .8, vy: -1.2, life: .6, decay: .05, red: false, r: 2*DPR });
+      break;
+    case 'windup':
+      curse.t.armF = -2.4 + Math.sin(beatT * .5) * .1;  // arm pulled way back
+      curse.t.lean = -.28;
+      break;
+    case 'counter':
+      itadori.x += (curse.x - 130*DPR - itadori.x) * .35;
+      itadori.t.armF = .5; itadori.t.lean = .3;
+      curse.t.armF = -2.2;
+      break;
+    case 'punch1': case 'punch2': {
+      const n = cur.name === 'punch1' ? 0 : 1;
+      itadori.t.armF = p < .5 ? -1.8 : .1;              // snap punch
+      itadori.t.lean = p < .5 ? -.15 : .4;
+      if (beatT === 6) {
+        const [hx, hy] = [itadori.x + itadori.facing * 55 * itadori.s, FH * .84 - 78 * itadori.s];
+        fightImpact(hx, hy, false);
+        curse.t.lean = -.4; curse.x += 10 * DPR;
+      }
+      if (n === 1) { itadori.t.armF = p < .5 ? -1.6 : .2; }
+      break;
+    }
+    case 'blackflash':
+      itadori.t.armF = p < .35 ? -2.0 : .05;
+      itadori.t.lean = p < .35 ? -.2 : .5;
+      if (beatT === 14) {
+        const [hx, hy] = [itadori.x + itadori.facing * 60 * itadori.s, FH * .84 - 80 * itadori.s];
+        fightImpact(hx, hy, true);
+        curse.x += 90 * DPR; curse.t.lean = -.6; curse.rot = 1;
+      }
+      if (beatT > 14) { curse.rot = Math.min(3, curse.rot + .12); curse.t.crouch = 1; curse.alpha = Math.max(.35, curse.alpha - .01); }
+      break;
+    case 'down':
+      curse.rot = 3; curse.t.crouch = 1.4; curse.t.lean = -.2;
+      itadori.t.armF = .7; // guard down, breathing
+      break;
+    case 'rise':
+      curse.rot = Math.max(0, 3 - p * 3);
+      curse.t.crouch = 1.4 - p * 1.2;
+      curse.alpha = Math.min(1, curse.alpha + .02);
+      if (p > .9) curse.hp = 100;
+      break;
+    case 'retaliate':
+      // the curse swings back; Itadori blocks with a guard pose + spark
+      curse.t.armF = p < .45 ? -2.2 : .15;
+      curse.t.lean = p < .45 ? -.25 : .38;
+      itadori.t.armF = -.7; itadori.t.armB = -1.1; itadori.t.crouch = .55; itadori.t.lean = -.1;
+      if (beatT === 11) {
+        const [hx, hy] = [itadori.x + itadori.facing * 34 * itadori.s, FH * .84 - 84 * itadori.s];
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI/2 + (Math.random()-.5)*1.4;
+          dust.push({ x: hx, y: hy, vx: Math.cos(a)*4, vy: Math.sin(a)*4, life: .8, decay: .06, red: false, r: 2*DPR });
+        }
+        fSlashes.push({ x: hx - 20*DPR, y: hy, ang: .5, len: 90 * DPR, life: 1 });
+        shake('sm');
+      }
+      break;
+    case 'reset':
+      curse.x += (FW * .76 - curse.x) * .06;
+      itadori.x += (FW * .26 - itadori.x) * .06;
+      curse.t.legF = .35 + walk * .4; curse.t.legB = -.35 - walk * .4;
+      itadori.t.legF = .35 - walk * .4; itadori.t.legB = -.35 + walk * .4;
+      if (beatT === 0) comboN = 0;
+      break;
+  }
+
+  // smooth toward targets — snappier during impact beats
+  const snap = (cur.name.startsWith('punch') || cur.name === 'blackflash' || cur.name === 'retaliate') ? .5 : .16;
+  for (const f of [itadori, curse]) {
+    for (const k of ['lean', 'crouch', 'armF', 'armB', 'legF', 'legB']) {
+      f[k] += (f.t[k] - f[k]) * snap;
+    }
+  }
+
+  beatT++;
+  if (beatT >= cur.dur) { beatT = 0; beat = (beat + 1) % FIGHT_SCRIPT.length; }
+}
+
+(function fightLoop() {
+  if (fc.clientWidth) {  // hidden on mobile
+    fctx.clearRect(0, 0, FW, FH);
+    // ground
+    fctx.beginPath(); fctx.moveTo(0, FH * .84); fctx.lineTo(FW, FH * .84);
+    fctx.strokeStyle = 'rgba(124,92,255,.2)'; fctx.lineWidth = 1.5; fctx.stroke();
+    fightStep();
+    // dodge speed-lines behind Itadori during the counter
+    if (FIGHT_SCRIPT[beat].name === 'counter') {
+      for (let i = 0; i < 6; i++) {
+        fctx.beginPath();
+        fctx.moveTo(itadori.x - (20 + i * 14) * DPR, FH * .84 - (40 + i * 14) * DPR);
+        fctx.lineTo(itadori.x - (70 + i * 14) * DPR, FH * .84 - (40 + i * 14) * DPR);
+        fctx.strokeStyle = `rgba(124,92,255,${.5 - i * .07})`;
+        fctx.lineWidth = 2 * DPR;
+        fctx.stroke();
+      }
+    }
+    drawFighter(curse, beatT);
+    drawFighter(itadori, beatT);
+    // HP bars
+    for (const f of [itadori, curse]) {
+      const bw = 90 * DPR, bx = f.x - bw / 2, by = FH * .84 - 150 * f.s;
+      fctx.fillStyle = 'rgba(255,255,255,.08)';
+      fctx.fillRect(bx, by, bw, 5 * DPR);
+      const grad = fctx.createLinearGradient(bx, 0, bx + bw, 0);
+      grad.addColorStop(0, f.aura); grad.addColorStop(1, f.aura);
+      fctx.fillStyle = grad;
+      fctx.shadowColor = f.aura; fctx.shadowBlur = 6;
+      fctx.fillRect(bx, by, bw * (f.hp / 100), 5 * DPR);
+      fctx.shadowBlur = 0;
+      fctx.font = `${8.5 * DPR}px JetBrains Mono, monospace`;
+      fctx.fillStyle = 'rgba(255,255,255,.4)';
+      fctx.textAlign = 'center';
+      fctx.fillText(f.name, f.x, by - 5 * DPR);
+    }
+    // combo counter
+    if (comboShow > 0 && comboN > 0) {
+      comboShow--;
+      fctx.font = `800 ${16 * DPR}px Shippori Mincho, serif`;
+      fctx.textAlign = 'center';
+      fctx.fillStyle = `rgba(255,49,49,${Math.min(1, comboShow / 30)})`;
+      fctx.shadowColor = '#ff3131'; fctx.shadowBlur = 14;
+      fctx.fillText(`${comboN} HIT${comboN > 1 ? 'S' : ''}${comboN >= 3 ? '・黒閃' : ''}`, itadori.x + 40 * DPR, FH * .84 - 150 * DPR - (70 - comboShow) * .4);
+      fctx.shadowBlur = 0;
+    }
+    // fight slashes
+    fSlashes = fSlashes.filter(s => s.life > 0);
+    for (const s of fSlashes) {
+      s.life -= .06;
+      const grown = (1 - s.life) * s.len;
+      fctx.beginPath(); fctx.moveTo(s.x, s.y);
+      fctx.lineTo(s.x + Math.cos(s.ang) * grown, s.y + Math.sin(s.ang) * grown);
+      fctx.strokeStyle = `rgba(255,255,255,${s.life*.8})`;
+      fctx.lineWidth = 2.5 * DPR; fctx.shadowColor = '#ff3131'; fctx.shadowBlur = 18;
+      fctx.stroke(); fctx.shadowBlur = 0;
+    }
+    // dust
+    for (const d of dust) {
+      d.life -= d.decay; d.x += d.vx; d.y += d.vy; d.vy += .25 * DPR;
+      fctx.beginPath(); fctx.arc(d.x, d.y, d.r, 0, 7);
+      fctx.fillStyle = d.red ? `rgba(255,49,49,${d.life})` : `rgba(160,150,190,${d.life*.7})`;
+      fctx.fill();
+    }
+    dust = dust.filter(d => d.life > 0);
+  }
+  requestAnimationFrame(fightLoop);
+})();
+
+/* ---------------- scroll progress + nav spy ---------------- */
+const sections = ['terminal','chain','features','proof','story'];
+addEventListener('scroll', () => {
+  const h = document.documentElement;
+  document.getElementById('progress').style.width =
+    (h.scrollTop / (h.scrollHeight - h.clientHeight) * 100) + '%';
+  let current = null;
+  for (const id of sections) {
+    const el = document.getElementById(id);
+    if (el && el.getBoundingClientRect().top < innerHeight * .4) current = id;
+  }
+  document.querySelectorAll('nav a[href^="#"]').forEach(a =>
+    a.classList.toggle('spy', a.getAttribute('href') === '#' + current));
+}, {passive:true});
+
+/* ---------------- reveal + counters + magnetic ---------------- */
+const rio = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add('show'); rio.unobserve(e.target); }
+}), {threshold:.12});
+document.querySelectorAll('.rv').forEach(el => rio.observe(el));
+const cio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const el = e.target, target = +el.dataset.count; let cur = 0;
+  const iv = setInterval(() => { cur += Math.max(1, target/50|0); if (cur >= target) { cur = target; clearInterval(iv); } el.textContent = cur; }, 20);
+  cio.unobserve(el);
+}), {threshold:.5});
+document.querySelectorAll('[data-count]').forEach(el => cio.observe(el));
+document.querySelectorAll('.magnetic').forEach(btn => {
+  btn.addEventListener('mousemove', e => {
+    const r = btn.getBoundingClientRect();
+    btn.style.transform = `translate(${(e.clientX-r.left-r.width/2)*.18}px, ${(e.clientY-r.top-r.height/2)*.28}px)`;
+  });
+  btn.addEventListener('mouseleave', () => btn.style.transform = '');
+});
+
+/* ---------------- terminal ---------------- */
+const termBody = document.getElementById('termBody');
+let termTimer = null;
+function playTerminal(restart) {
+  if (restart) { clearTimeout(termTimer); termBody.innerHTML = ''; }
+  let i = termBody.querySelectorAll('.tl').length;
+  (function next() {
+    if (i >= SCAN_LOG.length) {
+      const c = document.createElement('div');
+      c.innerHTML = '<span class="mk" style="color:var(--cursed2)">$</span> <span class="caret"></span>';
+      termBody.appendChild(c);
+      return;
+    }
+    const [mk, text] = SCAN_LOG[i++];
+    const div = document.createElement('div');
+    div.className = `tl mk-${mk}`;
+    div.innerHTML = `<span class="mk">${mk}</span>${text}`;
+    termBody.appendChild(div);
+    requestAnimationFrame(() => div.classList.add('on'));
+    termTimer = setTimeout(next, mk === '$' ? 700 : (mk === '!' ? 520 : 300));
+  })();
+}
+const tio = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { playTerminal(); tio.unobserve(e.target); }
+}), {threshold:.3});
+tio.observe(document.querySelector('.term'));
+
+/* ---------------- verdict ring ---------------- */
+const CIRC = 2 * Math.PI * 140;
+const total = 23 + 131 + 14;
+function drawDonut() {
+  const parts = [['segC', 23/total, 0], ['segI', 14/total, 23/total], ['segR', 131/total, (23+14)/total]];
+  for (const [id, frac, off] of parts) {
+    const el = document.getElementById(id);
+    el.style.strokeDasharray = `${frac*CIRC - 4} ${CIRC}`;
+    el.style.strokeDashoffset = -off * CIRC;
+  }
+}
+const dio = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { drawDonut(); dio.unobserve(e.target); }
+}), {threshold:.4});
+dio.observe(document.querySelector('.donut-wrap'));
+
+/* ---------------- domain journey ---------------- */
+const PHASE_META = [
+  { kj: "偵" }, { kj: "具" }, { kj: "届" }, { kj: "証" }, { kj: "禁" }, { kj: "禁" },
+];
+const journey = document.getElementById('journey');
+const jdetail = document.getElementById('jdetail');
+PHASES.forEach((ph, idx) => {
+  const el = document.createElement('div');
+  el.className = 'jnode' + (ph.stopped ? ' stopped' : '');
+  el.innerHTML = `<div class="jdot">${PHASE_META[idx].kj}</div>
+    <div class="jname">${ph.name}</div>
+    <div class="jmeta">${ph.stopped ? 'binding vow' : (ph.count ? ph.count + ' techniques' : 'internal')}</div>`;
+  el.onclick = () => {
+    document.querySelectorAll('.jnode').forEach(x => x.classList.remove('active'));
+    el.classList.add('active');
+    jdetail.style.opacity = 0;
+    setTimeout(() => {
+      jdetail.innerHTML = `<h3><span style="font-family:var(--jp);color:var(--cursed);margin-right:10px">${PHASE_META[idx].kj}</span>${ph.name}</h3><p>${ph.blurb}</p>` +
+        (ph.checks.length ? `<div class="jchips">${ph.checks.map(c => `<span class="jchip">${c}</span>`).join('')}</div>` : '');
+      jdetail.style.opacity = 1;
+    }, 200);
+  };
+  journey.appendChild(el);
+});
+journey.children[0].click();
+
+/* ---------------- marquee ---------------- */
+const allChecks = [...PHASES[0].checks, ...PHASES[2].checks, ...PHASES[3].checks];
+function fillMq(id, items) {
+  document.getElementById(id).innerHTML = [...items, ...items].map(c => `<span>${c}</span>`).join('');
+}
+fillMq('mq1', allChecks.slice(0, 23));
+fillMq('mq2', allChecks.slice(23));
+
+/* ---------------- techniques grid (tilt) ---------------- */
+const TAG_LABEL = { flagship: ['special', '特級 special grade'], new: ['new', '新 new'], wave: ['grade1', '1級 grade 1'] };
+const fgrid = document.getElementById('fgrid');
+FEATURES.forEach(f => {
+  const el = document.createElement('div');
+  el.className = 'fcard rv';
+  const [cls, label] = TAG_LABEL[f.tag] || TAG_LABEL.wave;
+  el.innerHTML = `<span class="tag ${cls}">${label}</span>
+    <span class="fic">${f.icon}</span><h3>${f.title}</h3><p>${f.text}</p>`;
+  el.addEventListener('mousemove', e => {
+    const r = el.getBoundingClientRect();
+    const rx = ((e.clientY - r.top) / r.height - .5) * -8;
+    const ry = ((e.clientX - r.left) / r.width - .5) * 8;
+    el.style.transform = `perspective(700px) rotateX(${rx}deg) rotateY(${ry}deg) translateY(-4px)`;
+  });
+  el.addEventListener('mouseleave', () => el.style.transform = '');
+  fgrid.appendChild(el);
+  rio.observe(el);
+});
+
+/* ---------------- vs table ---------------- */
+const VS = [
+  "Browser-verified DOM XSS (real Chromium execution)",
+  "IAST gray-box agent (canary → sink, file + line)",
+  "gRPC reflection probing (native HTTP/2 + protobuf)",
+  "HTTP request smuggling (timing-differential)",
+  "Race-condition testing (last-byte sync)",
+  "Public OAST callback infrastructure",
+  "Certificate-transparency subdomain enum",
+  "Manifest SCA (requirements / lockfiles → live CVE)",
+  "Web cache deception",
+  "Password-reset poisoning",
+  "Multi-account BOLA (A/B/anon proof)",
+  "Cloud config + metadata SSRF",
+  "LLM prompt-injection canaries",
+  "Port scanning with service classification",
+  "Attack-path chaining (kill-chain narratives)",
+  "Regression diff → webhook alerting",
+  "Fix re-verification command (46 checks)",
+  "SARIF 2.1.0 output",
+  "Issue-tracker export (finding → ticket)",
+];
+const vsTable = document.getElementById('vsTable');
+vsTable.innerHTML = `<div class="vs-row head">
+  <div class="vs-cell">Technique</div>
+  <div class="vs-cell center itadori">虎杖 Itadori</div>
+  <div class="vs-cell center sukuna">宿儺 Sukuna</div></div>` +
+  VS.map(v => `<div class="vs-row"><div class="vs-cell">${v}</div>
+    <div class="vs-cell center itadori"><span class="yes">✓</span></div>
+    <div class="vs-cell center sukuna"><span class="no">✕</span></div></div>`).join('');
+
+/* ---------------- findings explorer + modal + black flash ---------------- */
+const cardsEl = document.getElementById('cards');
+const modalBg = document.getElementById('modalBg');
+const modal = document.getElementById('modal');
+const VERBAL = { confirmed: '黒閃 black flash', rejected: '祓 exorcised', inconclusive: '潜 lurking' };
+function renderCards(filter) {
+  cardsEl.innerHTML = '';
+  const rows = FINDINGS.filter(f => filter === 'all' || f.status === filter);
+  if (!rows.length) { cardsEl.innerHTML = '<div class="empty">no curses in this bucket</div>'; return; }
+  rows.forEach((f, i) => {
+    const el = document.createElement('div');
+    el.className = 'card rv';
+    el.style.transitionDelay = (i * 40) + 'ms';
+    el.innerHTML = `
+      <span class="stamp ${f.status}"><span class="pulse"></span><span class="kj">${VERBAL[f.status]}</span></span>
+      <h3>${f.t}</h3><p>${f.d}</p>
+      <div class="foot"><span>${f.check}</span><span class="sev ${f.sev}">${f.sev === 'none' ? '—' : f.sev}</span></div>`;
+    el.addEventListener('mousemove', e => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+      el.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    });
+    el.onclick = e => { if (f.status === 'confirmed') flashBurst(e); openModal(f); };
+    cardsEl.appendChild(el);
+    rio.observe(el);
+  });
+}
+function openModal(f) {
+  modal.innerHTML = `
+    <button class="mclose" onclick="closeModal()">✕</button>
+    <span class="stamp ${f.status}"><span class="pulse"></span><span class="kj">${VERBAL[f.status]}</span></span>
+    <h3>${f.t}</h3>
+    <div class="md">${f.d}</div>
+    <div class="mlabel">Verification predicate</div>
+    <div class="pred">${f.pred}</div>
+    <div class="mlabel">Evidence</div>
+    <div class="ev">${f.ev}</div>
+    ${f.chain ? `<div class="mlabel">Part of domain amplification</div><div class="pred" style="color:var(--flash);border-color:rgba(255,49,49,.35);background:rgba(255,49,49,.06)">⛓ ${f.chain}</div>` : ''}
+    <div class="mactions">
+      <button class="sbtn primary" onclick="note('Re-verifying ${f.id}… (re-exorcism)')">⟳ Re-verify</button>
+      <button class="sbtn" onclick="note('Issue drafted for ${f.id} (dry-run)')">↗ Export issue</button>
+      <button class="sbtn" onclick="location.href='report.html#${f.id}'">Read in report →</button>
+    </div>`;
+  modalBg.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closeModal() { modalBg.classList.remove('open'); document.body.style.overflow = ''; }
+modalBg.addEventListener('click', e => { if (e.target === modalBg) closeModal(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closePal(); } });
+document.querySelectorAll('.fchip').forEach(c => c.onclick = e => {
+  document.querySelectorAll('.fchip').forEach(x => x.classList.remove('on'));
+  c.classList.add('on');
+  // sword slash wipes across the findings area on filter change
+  const r = cardsEl.getBoundingClientRect();
+  slashAt(r.left + r.width * .2, r.top + r.height * .5, -12, r.width * .9);
+  renderCards(c.dataset.f);
+});
+renderCards('all');
+
+/* ---------------- chain stepper ---------------- */
+const STEP_KJ = ["壱", "弐", "参"];
+let step = 0;
+const stepBar = document.getElementById('stepBar');
+const stepCard = document.getElementById('stepCard');
+const chainVerdict = document.getElementById('chainVerdict');
+CHAIN.steps.forEach(() => { const sb = document.createElement('div'); sb.className = 'sb'; sb.innerHTML = '<i></i>'; stepBar.appendChild(sb); });
+function showStep() {
+  const s = CHAIN.steps[step];
+  stepCard.style.opacity = 0;
+  setTimeout(() => {
+    stepCard.innerHTML = `<div class="step-num-bg">${STEP_KJ[step]}</div><h3>${s.h}</h3><p>${s.p}</p><div class="step-ref">${s.ref}</div>`;
+    stepCard.style.transition = 'opacity .4s';
+    stepCard.style.opacity = 1;
+  }, 180);
+  [...stepBar.children].forEach((sb, i) => sb.classList.toggle('done', i <= step));
+  document.getElementById('prevBtn').disabled = step === 0;
+  document.getElementById('nextBtn').textContent = step === CHAIN.steps.length - 1 ? 'Chain verdict ⛓' : 'Next step →';
+  document.getElementById('stepCount').textContent = `step ${step + 1} / ${CHAIN.steps.length}`;
+}
+document.getElementById('prevBtn').onclick = () => { if (step > 0) { step--; chainVerdict.classList.remove('show'); showStep(); } };
+document.getElementById('nextBtn').onclick = e => {
+  if (step < CHAIN.steps.length - 1) { step++; showStep(); }
+  else {
+    flashBurst(e, true);
+    flashText('黒閃・連鎖', e.clientX - 80, e.clientY - 120, 40);
+    chainVerdict.innerHTML = `<span class="kj">黒閃・連鎖</span>chain verdict — <b>${CHAIN.verdict}</b><br>combined severity: ${CHAIN.severity} · evidence trail: f-001 → f-014`;
+    chainVerdict.classList.add('show');
+  }
+};
+showStep();
+
+/* ---------------- ⌘K palette (21st.dev-style) ---------------- */
+const palBg = document.getElementById('palBg');
+const palInput = document.getElementById('palInput');
+const palList = document.getElementById('palList');
+const PAL_ITEMS = [
+  ...sections.map(s => ({ t: {terminal:'Live Run terminal',chain:'Domain Expansion journey',features:'Cursed Techniques grid',proof:'Findings explorer',story:'Attack-chain stepper'}[s], s: 'section', go: () => location.hash = s })),
+  { t: 'Editorial report page', s: 'page', go: () => location.href = 'report.html' },
+  ...FEATURES.map(f => ({ t: f.title, s: 'technique', go: () => location.hash = 'features' })),
+  ...FINDINGS.map(f => ({ t: f.t, s: f.status, go: () => { renderCards('all'); openModal(f); } })),
+];
+let palSel = 0, palMatches = [];
+function openPal() {
+  palBg.classList.add('open');
+  palInput.value = '';
+  renderPal('');
+  setTimeout(() => palInput.focus(), 50);
+  document.body.style.overflow = 'hidden';
+}
+function closePal() { palBg.classList.remove('open'); document.body.style.overflow = ''; }
+function renderPal(q) {
+  const query = q.toLowerCase();
+  palMatches = PAL_ITEMS.filter(i => i.t.toLowerCase().includes(query)).slice(0, 9);
+  palSel = 0;
+  palList.innerHTML = palMatches.map((i, idx) => `
+    <div class="pal-item ${idx === palSel ? 'sel' : ''}" data-idx="${idx}">
+      <span class="pi-ico">${i.s === 'section' ? '§' : i.s === 'page' ? '↗' : i.s === 'technique' ? '術' : '呪'}</span>
+      <span class="pi-t">${i.t}</span><span class="pi-s">${i.s}</span>
+    </div>`).join('') || '<div style="padding:20px;text-align:center;color:var(--muted);font-family:var(--mono);font-size:12px">no curses match</div>';
+  palList.querySelectorAll('.pal-item').forEach(el => el.onclick = () => { palMatches[+el.dataset.idx].go(); closePal(); });
+}
+palInput.addEventListener('input', () => renderPal(palInput.value));
+palInput.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown') { palSel = Math.min(palSel + 1, palMatches.length - 1); }
+  else if (e.key === 'ArrowUp') { palSel = Math.max(palSel - 1, 0); }
+  else if (e.key === 'Enter' && palMatches[palSel]) { palMatches[palSel].go(); closePal(); return; }
+  else return;
+  e.preventDefault();
+  renderPal(palInput.value);
+  palList.querySelectorAll('.pal-item').forEach((el, idx) => el.classList.toggle('sel', idx === palSel));
+});
+addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPal(); }
+});
+palBg.addEventListener('click', e => { if (e.target === palBg) closePal(); });
+
+/* ---------------- toast ---------------- */
+function note(msg) {
+  const t = document.createElement('div');
+  t.style.cssText = 'position:fixed;bottom:24px;right:24px;background:#0d0a16;border:1px solid var(--cursed);color:var(--fg);font-family:var(--mono);font-size:11px;padding:12px 18px;border-radius:10px;z-index:99;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .4s'; setTimeout(() => t.remove(), 400); }, 2600);
+}
+</script>
+<script>
+/* ---------------- live backend wiring (no design changes) ---------------- */
+(function () {
+  const badge = document.createElement('div');
+  badge.style.cssText = 'position:fixed;left:18px;bottom:18px;z-index:99;font-family:var(--mono);font-size:10px;letter-spacing:.12em;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(10,10,14,.85);color:var(--muted);backdrop-filter:blur(8px)';
+  badge.textContent = '… probing dashboard';
+  document.body.appendChild(badge);
+
+  function paint() {
+    const A = window.ItadoriAPI;
+    if (!A) return;
+    if (!A.live) {
+      badge.innerHTML = '<span style="color:#e8b23a">○</span> demo dataset — backend offline (challenger dashboard --port 8000)';
+      return;
+    }
+    badge.innerHTML = '<span style="color:#39d98a">●</span> live — ' + RUN.id + ' · ' + RUN.target.replace(/^https?:\/\//, '');
+
+    // hero counters
+    [['.hstat .n.red', RUN.stats.confirmed],
+     ['.hstat .n.violet', RUN.stats.rejected],
+     ['.hstat .n.cyan', RUN.stats.inconclusive]].forEach(([sel, v]) => {
+      const el = document.querySelector(sel);
+      if (el) { el.dataset.count = v; el.textContent = v; }
+    });
+    const donut = document.querySelector('.donut-center .big');
+    if (donut) { donut.dataset.count = FINDINGS.length; donut.textContent = FINDINGS.length; }
+
+    // filter chips
+    const counts = { confirmed: 0, rejected: 0, inconclusive: 0 };
+    FINDINGS.forEach(f => { if (counts[f.status] != null) counts[f.status]++; });
+    const chipText = { all: 'All · ' + FINDINGS.length, confirmed: 'Black Flash · ' + counts.confirmed,
+                       rejected: 'Exorcised · ' + counts.rejected, inconclusive: 'Lurking · ' + counts.inconclusive };
+    document.querySelectorAll('.fchip').forEach(c => { chipText[c.dataset.f] && (c.textContent = chipText[c.dataset.f]); });
+
+    const cur = document.querySelector('.fchip.on')?.dataset.f || 'all';
+    renderCards(cur);
+
+    // palette: rebuild finding entries in place (sections/techniques keep order)
+    if (Array.isArray(PAL_ITEMS)) {
+      const fixed = PAL_ITEMS.filter(i => i.s !== 'confirmed' && i.s !== 'rejected' && i.s !== 'inconclusive');
+      PAL_ITEMS.length = 0;
+      fixed.forEach(i => PAL_ITEMS.push(i));
+      FINDINGS.forEach(f => PAL_ITEMS.push({ t: f.t, s: f.status, go: () => { renderCards('all'); openModal(f); } }));
+    }
+  }
+  document.addEventListener('itadori:data', paint);
+
+  // lazy real evidence in the modal
+  const origOpen = openModal;
+  window.openModal = function (f) {
+    origOpen(f);
+    if (f._live && !f.ev) {
+      const evEl = modal.querySelector('.ev');
+      if (evEl) evEl.textContent = 'fetching evidence from run store…';
+      ItadoriAPI.evidence(f).then(() => { if (evEl) evEl.textContent = f.ev; });
+    }
+  };
+})();
+</script>
+</body>
+</html>

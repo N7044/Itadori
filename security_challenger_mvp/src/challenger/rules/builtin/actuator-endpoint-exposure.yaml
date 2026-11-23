@@ -1,0 +1,31 @@
+id: actuator-endpoint-exposure
+
+info:
+  name: Exposed application actuator endpoint
+  severity: medium
+  description: >
+    A Spring Boot actuator endpoint is publicly accessible. Depending on
+    configuration these endpoints disclose health details, environment
+    properties, metrics, and heap dumps.
+  tags: [config, exposure, debug]
+  references: [CWE-200]
+  cwe_id: CWE-200
+
+phase: delivery
+max_requests: 3
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/actuator"
+      - "{{BaseURL}}/actuator/health"
+      - "{{BaseURL}}/actuator/env"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: dsl
+        dsl:
+          - "contains(body, '\"_links\"') or contains(body, '\"status\"')"
+          - "not contains(tolower(body), '<html')"
+        condition: and

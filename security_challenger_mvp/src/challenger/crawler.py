@@ -1,0 +1,503 @@
+from collections import deque
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+import random
+import re
+import time
+from typing import Any
+import urllib.parse
+
+from challenger.config import AppConfig, CrawlerConfig, normalize_hostname
+from challenger.discovery.attack import AttackSurface
+from challenger.discovery.forms import FormExtractor
+from challenger.discovery.jsminer import extract_js_endpoints
+from challenger.discovery.knownfiles import parse_robots_txt, parse_sitemap_xml
+from challenger.discovery.simhash import SimilarityFilter
+from challenger.discovery.urlshape import URLShapeNormalizer
+from challenger.net.policy import PolicyError, check_target
+from challenger.net.transport import NetworkResponse, PinnedTransport, Target
+
+_THROTTLE_STATUSES = (429, 503)
+
+
+class HTMLLinkExtractor(HTMLParser):
+    """Safe stdlib HTML parser extracting <a href> targets and <script src> assets."""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.links: list[str] = []
+        self.script_srcs: list[str] = []
+
+    def _resolve(self, val: str) -> str | None:
+        val = val.strip()
+        # Skip empty, javascript:, mailto:, data:, or anchor-only references
+        if not val or val.startswith(("#", "javascript:", "mailto:", "data:", "tel:")):
+            return None
+        try:
+            resolved = urllib.parse.urljoin(self.base_url, val)
+            parsed = urllib.parse.urlsplit(resolved)
+            # Strip fragments and keep clean URL
+            return urllib.parse.urlunsplit(
+                (parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, "")
+            )
+        except Exception:
+            return None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag == "a":
+            for attr_name, attr_val in attrs:
+                if attr_name.lower() == "href" and attr_val:
+                    clean = self._resolve(attr_val)
+                    if clean:
+                        self.links.append(clean)
+        elif tag == "script":
+            for attr_name, attr_val in attrs:
+                if attr_name.lower() == "src" and attr_val:
+                    clean = self._resolve(attr_val)
+                    if clean:
+                        self.script_srcs.append(clean)
+
+
+@dataclass
+class CrawledPage:
+    url: str
+    target: Target
+    depth: int
+    response: NetworkResponse | None = None
+    error: str | None = None
+
+
+@dataclass
+class CrawlResult:
+    seed_url: str
+    pages: list[CrawledPage]
+    discovered_urls: list[str]
+    attack_surface: AttackSurface = field(default_factory=AttackSurface)
+    # Safe-to-store login summary when an authenticated session was
+    # bootstrapped before crawling (see discovery/auth.py). Never contains
+    # credentials or cookie values.
+    auth_evidence: dict | None = None
+
+
+def is_in_scope_and_same_origin(
+    url: str,
+    seed_target: Target,
+    config: AppConfig,
+    *,
+    same_host_only: bool = True,
+) -> tuple[bool, Target | None]:
+    """Verify candidate URL matches scheme, hostname, port, and scope policy before any socket request."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        # Scheme must match seed and allowed schemes
+        if parsed.scheme != seed_target.scheme:
+            return False, None
+        if parsed.scheme not in config.scope.allowed_schemes:
+            return False, None
+
+        if not parsed.hostname:
+            return False, None
+        if parsed.username or parsed.password or "@" in parsed.netloc:
+            return False, None
+
+        norm_host = normalize_hostname(parsed.hostname)
+
+        # Same-host constraint
+        if same_host_only and norm_host != seed_target.hostname:
+            return False, None
+
+        # Scope allowed_hosts check
+        if norm_host not in config.scope.allowed_hosts:
+            return False, None
+
+        target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+        # Same-origin constraint (port must match seed port)
+        if target_port != seed_target.port:
+            return False, None
+
+        # Allowed ports by scheme
+        allowed_ports = config.scope.allowed_ports_by_scheme.get(parsed.scheme, [])
+        if target_port not in allowed_ports:
+            return False, None
+
+        target = Target(
+            scheme=parsed.scheme,
+            hostname=norm_host,
+            port=target_port,
+            path=parsed.path or "/",
+            query=parsed.query or "",
+        )
+        check_target(target, config)
+        return True, target
+    except Exception:
+        return False, None
+
+
+def _compile_patterns(patterns: list[str] | None) -> list[re.Pattern[str]]:
+    compiled: list[re.Pattern[str]] = []
+    for pattern in patterns or []:
+        try:
+            compiled.append(re.compile(pattern))
+        except re.error:
+            continue
+    return compiled
+
+
+def _matches_any(patterns: list[re.Pattern[str]], url: str) -> bool:
+    return any(p.search(url) for p in patterns)
+
+
+def _path_extension(url: str) -> str:
+    path = urllib.parse.urlsplit(url).path
+    last_segment = path.rsplit("/", 1)[-1]
+    if "." not in last_segment:
+        return ""
+    return last_segment.rsplit(".", 1)[-1].lower()
+
+
+def crawl(
+    seed_url: str,
+    transport: PinnedTransport,
+    *,
+    max_pages: int = 20,
+    max_depth: int = 2,
+    same_host_only: bool = True,
+    seed_response: NetworkResponse | None = None,
+    strategy: str = "breadth-first",
+    scope_patterns: list[str] | None = None,
+    out_scope_patterns: list[str] | None = None,
+    extension_filter: list[str] | None = None,
+    filter_similar: bool = False,
+    promotion_threshold: int = 10,
+    content_similarity: bool = False,
+    known_files: bool = False,
+    js_mining: bool = False,
+    collect_forms: bool = True,
+    headless: bool = False,
+    auth: Any = None,
+    throttle_retries: int = 2,
+    throttle_backoff: float = 0.5,
+) -> CrawlResult:
+    """Bounded, scope-enforced crawler with aggressive discovery features.
+
+    Never fetches out-of-scope or cross-origin URLs. All requests go through
+    the pinned transport. Optional layers: URL-shape dedup (filter_similar),
+    near-duplicate page filtering (content_similarity), robots/sitemap seeding
+    (known_files), JS bundle endpoint mining (js_mining), form/param attack
+    surface collection (collect_forms), and 429/503 backoff with jitter.
+
+    auth: optional AuthConfig — performs a form login first and threads the
+    resulting session cookie through every crawl request. Login failures are
+    recorded in CrawlResult.auth_evidence and the crawl proceeds anonymous.
+
+    headless=True delegates to the browser-rendered engine (see
+    crawler_headless for its separate scope/transport notes).
+    """
+    if headless:
+        from challenger.crawler_headless import crawl_headless
+
+        return crawl_headless(
+            seed_url,
+            transport.config,
+            max_pages=max_pages,
+            max_depth=max_depth,
+            same_host_only=same_host_only,
+            collect_forms=collect_forms,
+            resolver=getattr(transport, "resolver", None),
+            auth=auth,
+        )
+
+    config = transport.config
+
+    # Authenticated session bootstrap (static mode): login first, then every
+    # crawl request carries the session cookie. Failure = anonymous crawl.
+    extra_headers: dict[str, str] | None = None
+    auth_evidence: dict | None = None
+    if auth is not None and getattr(auth, "enabled", False):
+        from challenger.discovery.auth import perform_form_login
+
+        session = perform_form_login(transport, auth)
+        auth_evidence = session.evidence()
+        if session.success and session.cookie_header:
+            extra_headers = {"Cookie": session.cookie_header}
+    parsed = urllib.parse.urlsplit(seed_url)
+    norm_host = normalize_hostname(parsed.hostname or "")
+    seed_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    seed_target = Target(
+        scheme=parsed.scheme or "https",
+        hostname=norm_host,
+        port=seed_port,
+        path=parsed.path or "/",
+        query=parsed.query or "",
+    )
+
+    clean_seed_url = urllib.parse.urlunsplit(
+        (seed_target.scheme, f"{seed_target.hostname}:{seed_target.port}" if seed_target.port not in (80, 443) else seed_target.hostname, seed_target.path, seed_target.query, "")
+    )
+
+    in_scope_res = _compile_patterns(scope_patterns)
+    out_scope_res = _compile_patterns(out_scope_patterns)
+    ext_filter = {e.lower().lstrip(".") for e in (extension_filter or [])}
+    shape_normalizer = URLShapeNormalizer(promotion_threshold) if filter_similar else None
+    sim_filter = SimilarityFilter() if content_similarity else None
+    attack_surface = AttackSurface()
+
+    # Follow site-level redirects at the seed (e.g. www -> apex). If the seed
+    # redirects, adopt the final URL as the real crawl base so same-origin
+    # gating and link resolution work against the site that actually answers.
+    if seed_response is None:
+        try:
+            probe = transport.request("GET", seed_target, headers=extra_headers, follow_redirects=True)
+        except Exception:
+            probe = None
+    else:
+        probe = seed_response
+    if probe is not None and probe.final_url:
+        final_parts = urllib.parse.urlsplit(probe.final_url)
+        final_host = final_parts.hostname or ""
+        try:
+            final_host_norm = normalize_hostname(final_host)
+        except ValueError:
+            final_host_norm = ""
+        final_port = final_parts.port or (443 if final_parts.scheme == "https" else 80)
+        if final_host_norm and (final_host_norm, final_port, final_parts.path or "/") != (
+            seed_target.hostname,
+            seed_target.port,
+            seed_target.path,
+        ):
+            ok, adopted = is_in_scope_and_same_origin(
+                probe.final_url, seed_target, config, same_host_only=False
+            )
+            if ok and adopted is not None:
+                seed_target = adopted
+                clean_seed_url = urllib.parse.urlunsplit(
+                    (
+                        seed_target.scheme,
+                        seed_target.hostname if seed_target.port in (80, 443) else f"{seed_target.hostname}:{seed_target.port}",
+                        seed_target.path,
+                        seed_target.query,
+                        "",
+                    )
+                )
+                seed_response = probe
+
+    visited_urls: set[str] = set()
+    pages: list[CrawledPage] = []
+    queue: deque[tuple[str, Target, int]] = deque([(clean_seed_url, seed_target, 0)])
+    js_fetches = 0
+    js_budget = max_pages * 3
+
+    def candidate_allowed(url: str) -> bool:
+        """Regex/extension gates applied before the origin/scope policy check."""
+        if in_scope_res and not _matches_any(in_scope_res, url):
+            return False
+        if out_scope_res and _matches_any(out_scope_res, url):
+            return False
+        if ext_filter and _path_extension(url) in ext_filter:
+            return False
+        return True
+
+    def fetch_with_backoff(target: Target) -> NetworkResponse:
+        for attempt in range(throttle_retries + 1):
+            resp = transport.request("GET", target, headers=extra_headers, follow_redirects=True)
+            if resp.status_code not in _THROTTLE_STATUSES or attempt >= throttle_retries:
+                return resp
+            time.sleep(throttle_backoff * (2 ** attempt) + random.uniform(0, throttle_backoff))
+        return resp  # unreachable; satisfies type checkers
+
+    def seed_known_files() -> None:
+        if not known_files:
+            return
+        for known_path in ("/robots.txt", "/sitemap.xml"):
+            known_url = urllib.parse.urlunsplit(
+                (seed_target.scheme, seed_target.hostname if seed_target.port in (80, 443) else f"{seed_target.hostname}:{seed_target.port}", known_path, "", "")
+            )
+            ok, target = is_in_scope_and_same_origin(known_url, seed_target, config, same_host_only=same_host_only)
+            if not ok or target is None:
+                continue
+            try:
+                resp = transport.request("GET", target, headers=extra_headers)
+            except Exception:
+                continue
+            if resp.status_code != 200:
+                continue
+            text = resp.body.decode("utf-8", errors="replace")
+            if known_path == "/robots.txt":
+                robots = parse_robots_txt(text)
+                for path in robots.paths:
+                    candidate = urllib.parse.urljoin(clean_seed_url, path)
+                    attack_surface.add_url(candidate)
+                    if candidate in visited_urls or not candidate_allowed(candidate):
+                        continue
+                    valid, next_target = is_in_scope_and_same_origin(candidate, seed_target, config, same_host_only=same_host_only)
+                    if valid and next_target is not None:
+                        queue.append((candidate, next_target, 1))
+                for sitemap_url in robots.sitemaps[:3]:
+                    _consume_sitemap(sitemap_url)
+            else:
+                for url in parse_sitemap_xml(text):
+                    _seed_discovered(url, depth=1)
+
+    def _consume_sitemap(sitemap_url: str) -> None:
+        ok, target = is_in_scope_and_same_origin(sitemap_url, seed_target, config, same_host_only=same_host_only)
+        if not ok or target is None:
+            return
+        try:
+            resp = transport.request("GET", target, headers=extra_headers)
+        except Exception:
+            return
+        if resp.status_code != 200:
+            return
+        for url in parse_sitemap_xml(resp.body.decode("utf-8", errors="replace")):
+            _seed_discovered(url, depth=1)
+
+    def _seed_discovered(url: str, depth: int) -> None:
+        attack_surface.add_url(url)
+        if url in visited_urls or not candidate_allowed(url):
+            return
+        valid, target = is_in_scope_and_same_origin(url, seed_target, config, same_host_only=same_host_only)
+        if valid and target is not None and len(visited_urls) + len(queue) < max_pages * 5:
+            queue.append((url, target, depth))
+
+    seed_known_files()
+
+    while queue and len(pages) < max_pages:
+        current_url, current_target, depth = queue.popleft() if strategy != "depth-first" else queue.pop()
+
+        if current_url in visited_urls:
+            continue
+
+        # URL-shape dedup: skip endpoints whose shape was already crawled
+        if shape_normalizer is not None and current_url != clean_seed_url:
+            if not shape_normalizer.is_new(current_url):
+                visited_urls.add(current_url)
+                continue
+
+        visited_urls.add(current_url)
+
+        # Enforce scope check before any request
+        try:
+            check_target(current_target, config)
+        except PolicyError as exc:
+            pages.append(
+                CrawledPage(
+                    url=current_url,
+                    target=current_target,
+                    depth=depth,
+                    response=None,
+                    error=f"Policy block: {exc.reason}",
+                )
+            )
+            continue
+
+        resp: NetworkResponse | None = None
+        error_msg: str | None = None
+
+        if current_url == clean_seed_url and seed_response is not None:
+            resp = seed_response
+        else:
+            try:
+                resp = fetch_with_backoff(current_target)
+            except Exception as exc:
+                error_msg = str(exc)
+
+        page_entry = CrawledPage(
+            url=current_url,
+            target=current_target,
+            depth=depth,
+            response=resp,
+            error=error_msg,
+        )
+        pages.append(page_entry)
+        attack_surface.add_url(current_url)
+
+        # Parse HTML pages: forms, links, script assets
+        if resp is not None and 200 <= resp.status_code < 300:
+            ct_list = resp.get_all("Content-Type")
+            content_type = ct_list[0].lower() if ct_list else ""
+            if "text/html" in content_type:
+                try:
+                    html_text = resp.body.decode("utf-8", errors="replace")
+                except Exception:
+                    html_text = ""
+
+                if html_text:
+                    # Parse against the post-redirect URL so relative links
+                    # resolve onto the origin that actually served the page.
+                    page_base = resp.final_url or current_url
+
+                    # Near-duplicate page: record but do not parse/enqueue further
+                    if sim_filter is not None and sim_filter.is_duplicate(html_text):
+                        continue
+
+                    if collect_forms:
+                        try:
+                            form_ex = FormExtractor(page_base, page_base)
+                            form_ex.feed(html_text)
+                            form_ex.close()
+                            for form in form_ex.forms:
+                                attack_surface.add_form(form)
+                        except Exception:
+                            pass
+
+                    if depth < max_depth:
+                        try:
+                            extractor = HTMLLinkExtractor(page_base)
+                            extractor.feed(html_text)
+                            for candidate_link in extractor.links:
+                                if candidate_link in visited_urls or not candidate_allowed(candidate_link):
+                                    continue
+                                attack_surface.add_url(candidate_link)
+                                is_valid, next_target = is_in_scope_and_same_origin(
+                                    candidate_link,
+                                    seed_target,
+                                    config,
+                                    same_host_only=same_host_only,
+                                )
+                                if is_valid and next_target is not None:
+                                    # Check queue limit to avoid unbounded memory growth
+                                    if len(visited_urls) + len(queue) < max_pages * 5:
+                                        queue.append((candidate_link, next_target, depth + 1))
+
+                            # JS bundle mining: fetch same-origin script assets and mine endpoints
+                            if js_mining:
+                                for script_url in extractor.script_srcs:
+                                    if js_fetches >= js_budget:
+                                        break
+                                    ok, script_target = is_in_scope_and_same_origin(
+                                        script_url, seed_target, config, same_host_only=same_host_only
+                                    )
+                                    if not ok or script_target is None:
+                                        continue
+                                    js_fetches += 1
+                                    try:
+                                        js_resp = transport.request("GET", script_target, headers=extra_headers)
+                                    except Exception:
+                                        continue
+                                    if js_resp.status_code != 200:
+                                        continue
+                                    js_text = js_resp.body.decode("utf-8", errors="replace")
+                                    for endpoint in extract_js_endpoints(js_text, script_url):
+                                        ok_ep, ep_target = is_in_scope_and_same_origin(
+                                            endpoint, seed_target, config, same_host_only=same_host_only
+                                        )
+                                        if not ok_ep or ep_target is None:
+                                            continue  # never surface or follow off-origin URLs
+                                        attack_surface.add_js_endpoints([endpoint])
+                                        if endpoint not in visited_urls and candidate_allowed(endpoint):
+                                            if len(visited_urls) + len(queue) < max_pages * 5:
+                                                queue.append((endpoint, ep_target, depth + 1))
+                        except Exception:
+                            pass
+
+    discovered_urls = [p.url for p in pages]
+    return CrawlResult(
+        seed_url=clean_seed_url,
+        pages=pages,
+        discovered_urls=discovered_urls,
+        attack_surface=attack_surface,
+        auth_evidence=auth_evidence,
+    )

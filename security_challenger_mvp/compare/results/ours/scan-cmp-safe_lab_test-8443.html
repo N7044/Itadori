@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Assessment Report - cmp-safe_lab_test-8443</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; background: #f8f9fa; color: #212529; }
+        .container { max-width: 1000px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        h1, h2, h3 { color: #1a202c; }
+        .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 24px; }
+        .meta-card { background: #f1f5f9; padding: 12px; border-radius: 6px; }
+        .meta-card strong { display: block; font-size: 12px; text-transform: uppercase; color: #64748b; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+        .badge-confirmed { background: #fee2e2; color: #991b1b; }
+        .badge-candidate { background: #e0f2fe; color: #075985; }
+        .badge-rejected { background: #dcfce7; color: #166534; }
+        .badge-inconclusive { background: #f3e8ff; color: #6b21a8; }
+        .badge-error { background: #fef3c7; color: #92400e; }
+        .badge-sev-critical, .badge-sev-high { background: #ef4444; color: #fff; }
+        .badge-sev-medium { background: #f97316; color: #fff; }
+        .badge-sev-low { background: #eab308; color: #fff; }
+        .badge-sev-informational { background: #3b82f6; color: #fff; }
+        .finding-card { border: 1px solid #e2e8f0; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+        .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .rationale { font-size: 15px; margin: 8px 0; }
+        .detail-row { font-size: 13px; color: #475569; margin: 4px 0; }
+        .evidence-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px; border-radius: 4px; font-family: monospace; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin-top: 8px; }
+        .disclaimer-banner { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 20px 0; font-size: 14px; color: #1e40af; }
+        .limitations-list { background: #fffbeb; border: 1px solid #fef3c7; border-radius: 6px; padding: 16px 24px; color: #92400e; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Security Assessment Report</h1>
+    
+
+    <div class="meta-grid">
+        <div class="meta-card"><strong>Run ID</strong> cmp-safe_lab_test-8443</div>
+        <div class="meta-card"><strong>Tool Version</strong> 0.1.0</div>
+        <div class="meta-card"><strong>Trust Source</strong> custom</div>
+        <div class="meta-card"><strong>Started</strong> 2026-10-22T11:28:29.163491+00:00</div>
+        <div class="meta-card"><strong>Finished</strong> 2026-10-22T11:28:29.323264+00:00</div>
+    </div>
+
+    <h2>Targets Scanned</h2>
+    <ul>
+        
+        <li><code>https://safe.lab.test:8443/</code></li>
+        
+    </ul>
+
+    <h2>Findings by Status</h2>
+    
+    <h3>Confirmed (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No confirmed findings recorded.</p>
+    
+    
+    
+    <h3>Candidate (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No candidate findings recorded.</p>
+    
+    
+    
+    <h3>Inconclusive (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No inconclusive findings recorded.</p>
+    
+    
+    
+    <h3>Rejected (17)</h3>
+    
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Content-Security-Policy header is present</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>header_present == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-csp</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Strict-Transport-Security header is present with compliant max-age</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>header_present == True and max_age &gt;= 15552000</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-hsts</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: X-Content-Type-Options header is set to nosniff</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>header_value.lower() == &#39;nosniff&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-xcto</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Frame protection is effectively configured</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>has_frame_ancestors or has_xfo_deny_or_sameorigin</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-frame-protection</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[headers]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Referrer-Policy header is present</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>header_present == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-referrer-policy</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Cookie &#39;auth&#39; has Secure flag configured</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>secure == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-cookie-0</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Configuration finding: Cookie &#39;auth&#39; has HttpOnly flag configured</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>httponly == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-cookie-0</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[cookies]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.medium</div>
+        </div>
+        <div class="rationale">Configuration finding: Cookie &#39;auth&#39; has compliant SameSite=Strict configured</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>samesite is not None and (samesite.lower() != &#39;none&#39; or secure == True)</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-cookie-0</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Neither marker origin was reflected (tested simple-request response behavior)</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>origin_reflection_tested == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-cors-e90ce39b, cmp-safe_lab_test-8443-obs-cors-b9de90ce</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[cors]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Origin &#39;null&#39; was not reflected (tested simple-request response behavior)</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>null_origin_tested == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-cors-f0b40239</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;next&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-next-cf36ef</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;url&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-url-db6c92</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;redirect&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-redirect-f7c13f</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;return&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-return-09c177</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;returnUrl&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-returnUrl-362d41</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[open_redirect]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">Parameter &#39;to&#39; did not trigger a 3xx redirect (status 200)</div>
+        
+        <div class="detail-row"><strong>Reason Code:</strong> <code>no_redirect_observed</code></div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>location_host == &#39;redirect-marker.invalid&#39;</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-open-redirect-to-71471b</div>
+    </div>
+    
+    <div class="finding-card">
+        <div class="finding-header">
+            <div>
+                <span class="badge badge-rejected">rejected</span>
+                
+                <strong>[tls_certificate]</strong>
+            </div>
+            <div style="font-size: 12px; color: #64748b;">Confidence: Confidence.high</div>
+        </div>
+        <div class="rationale">TLS certificate is valid and trusted by custom trust store. Valid from 2026-10-21T11:27:27+00:00 to 2027-01-20T11:27:27+00:00.</div>
+        
+        <div class="detail-row"><strong>Verification Predicate:</strong> <code>tls_certificate_verified == True</code></div>
+        <div class="detail-row"><strong>Observation IDs:</strong> cmp-safe_lab_test-8443-obs-tls-6c41befb</div>
+    </div>
+    
+    
+    <h3>Error (0)</h3>
+    
+    <p style="color: #64748b; font-style: italic;">No error findings recorded.</p>
+    
+    
+    
+
+    <h2>Observations &amp; Evidence</h2>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-csp</strong> (Check: <code>headers</code>, Kind: <code>content_security_policy</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.183554+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;count&#34;: 1,
+  &#34;header&#34;: &#34;Content-Security-Policy&#34;,
+  &#34;values&#34;: [
+    &#34;default-src &#39;self&#39;&#34;
+  ]
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-hsts</strong> (Check: <code>headers</code>, Kind: <code>strict_transport_security</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.183675+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;count&#34;: 1,
+  &#34;header&#34;: &#34;Strict-Transport-Security&#34;,
+  &#34;values&#34;: [
+    &#34;max-age=31536000; includeSubDomains&#34;
+  ]
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-xcto</strong> (Check: <code>headers</code>, Kind: <code>x_content_type_options</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.184110+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;count&#34;: 1,
+  &#34;header&#34;: &#34;X-Content-Type-Options&#34;,
+  &#34;values&#34;: [
+    &#34;nosniff&#34;
+  ]
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-frame-protection</strong> (Check: <code>headers</code>, Kind: <code>frame_protection</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.184233+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;has_csp_frame_ancestors&#34;: false,
+  &#34;x_frame_options_count&#34;: 1,
+  &#34;x_frame_options_values&#34;: [
+    &#34;DENY&#34;
+  ]
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-referrer-policy</strong> (Check: <code>headers</code>, Kind: <code>referrer_policy</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.184315+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;count&#34;: 1,
+  &#34;header&#34;: &#34;Referrer-Policy&#34;,
+  &#34;values&#34;: [
+    &#34;no-referrer&#34;
+  ]
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-cookie-0</strong> (Check: <code>cookies</code>, Kind: <code>cookie_security</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.184437+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;httponly&#34;: true,
+  &#34;looks_session&#34;: true,
+  &#34;name&#34;: &#34;auth&#34;,
+  &#34;samesite&#34;: &#34;Strict&#34;,
+  &#34;secure&#34;: true
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-cors-e90ce39b</strong> (Check: <code>cors</code>, Kind: <code>cors_response</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.199614+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;acac&#34;: null,
+  &#34;acao&#34;: null,
+  &#34;origin_sent&#34;: &#34;https://evil.invalid&#34;,
+  &#34;status_code&#34;: 200,
+  &#34;vary_has_origin&#34;: false
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-cors-b9de90ce</strong> (Check: <code>cors</code>, Kind: <code>cors_response</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.213076+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;acac&#34;: null,
+  &#34;acao&#34;: null,
+  &#34;origin_sent&#34;: &#34;https://attacker.invalid&#34;,
+  &#34;status_code&#34;: 200,
+  &#34;vary_has_origin&#34;: false
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-cors-f0b40239</strong> (Check: <code>cors</code>, Kind: <code>cors_response</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.221415+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;acac&#34;: null,
+  &#34;acao&#34;: null,
+  &#34;origin_sent&#34;: &#34;null&#34;,
+  &#34;status_code&#34;: 200,
+  &#34;vary_has_origin&#34;: false
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-next-cf36ef</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.236149+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;next&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-url-db6c92</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.250293+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;url&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-redirect-f7c13f</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.265293+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;redirect&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-return-09c177</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.278028+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;return&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-returnUrl-362d41</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.293101+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;returnUrl&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-open-redirect-to-71471b</strong> (Check: <code>open_redirect</code>, Kind: <code>open_redirect_probe</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.310037+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;location&#34;: null,
+  &#34;marker_url_sent&#34;: &#34;https://redirect-marker.invalid/&#34;,
+  &#34;parameter&#34;: &#34;to&#34;,
+  &#34;status_code&#34;: 200
+}</div>
+    </div>
+    
+    <div class="finding-card">
+        <div><strong>cmp-safe_lab_test-8443-obs-tls-6c41befb</strong> (Check: <code>tls_certificate</code>, Kind: <code>tls_inspection</code>)</div>
+        <div class="detail-row">Timestamp: 2026-10-22T11:28:29.323100+00:00 | Body Truncated: False</div>
+        <div class="evidence-box">{
+  &#34;cause&#34;: &#34;ok&#34;,
+  &#34;certificate_fingerprint&#34;: &#34;14c17e63ec490567e36b81dfc526354f22838867274d6a620b53e6fca4892a2b&#34;,
+  &#34;not_after&#34;: &#34;2027-01-20T11:27:27+00:00&#34;,
+  &#34;not_before&#34;: &#34;2026-10-21T11:27:27+00:00&#34;,
+  &#34;trust_source&#34;: &#34;custom&#34;,
+  &#34;verification_error_code&#34;: null
+}</div>
+    </div>
+    
+
+    
+
+    <h2>Mandatory Limitations</h2>
+    <div class="limitations-list">
+        <ul>
+            
+            <li>HTTPS only; redirects not followed by default</li>
+            
+            <li>CORS preflight behavior not tested</li>
+            
+            <li>open-redirect probes candidate query parameters only; form/POST actions not tested</li>
+            
+            <li>no TLS protocol-version or cipher assessment</li>
+            
+            <li>own-fixture tests only; real-world accuracy not measured</li>
+            
+        </ul>
+    </div>
+</div>
+</body>
+</html>

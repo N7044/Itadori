@@ -1,0 +1,36 @@
+id: phpinfo-exposure
+
+info:
+  name: Exposed PHP info page
+  severity: medium
+  description: >
+    A phpinfo() page is publicly accessible, disclosing PHP version, modules,
+    environment variables, and absolute paths.
+  tags: [config, exposure, debug]
+  references: [CWE-200]
+  cwe_id: CWE-200
+
+phase: delivery
+max_requests: 2
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/phpinfo.php"
+      - "{{BaseURL}}/info.php"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ["PHP Version", "phpinfo()"]
+        condition: or
+    extractors:
+      - type: regex
+        part: body
+        name: php_version
+        regex:
+          - "PHP Version</td><td[^>]*>([^<]+)"
+          - "<title>phpinfo\\(\\)</title>"
+        group: 1

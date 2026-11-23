@@ -1,0 +1,39 @@
+id: git-config-exposure
+
+info:
+  name: Exposed Git repository configuration
+  severity: high
+  description: >
+    The Git repository configuration file is publicly readable, disclosing
+    repository structure and potentially remote credentials.
+  tags: [config, exposure, vcs]
+  references: [CWE-200, CWE-538]
+  cwe_id: CWE-200
+
+phase: delivery
+max_requests: 1
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/.git/config"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ["[core]", "repositoryformatversion", "[remote"]
+        condition: or
+      - type: dsl
+        dsl:
+          - "not contains(tolower(body), '<html')"
+          - "not contains(tolower(body), '<body')"
+        condition: and
+    extractors:
+      - type: regex
+        part: body
+        name: remote_url
+        regex:
+          - "url\\s*=\\s*(\\S+)"
+        group: 1

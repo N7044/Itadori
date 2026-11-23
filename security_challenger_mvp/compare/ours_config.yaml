@@ -1,0 +1,74 @@
+authorization:
+  acknowledged: true
+
+scope:
+  allowed_hosts:
+    - "safe.lab.test"
+    - "bad.lab.test"
+    - "juice.lab.test"
+  allowed_schemes:
+    - "https"
+  allowed_ports_by_scheme:
+    https:
+      - 8443
+      - 9443
+      - 9444
+      - 3000
+
+lab:
+  enabled: true
+  allow_loopback: true
+  allowed_hosts:
+    - "safe.lab.test"
+    - "bad.lab.test"
+    - "juice.lab.test"
+  allowed_ports_by_scheme:
+    https:
+      - 8443
+      - 9443
+      - 9444
+      - 3000
+
+limits:
+  timeout_seconds: 5.0
+  max_response_bytes: 1048576
+  max_header_bytes: 65536
+  max_redirects: 5
+  requests_per_second: 10.0
+  burst: 10
+
+checks:
+  headers:
+    enabled: true
+    accepted_absent: []
+  cookies:
+    enabled: true
+  cors:
+    enabled: true
+  tls_certificate:
+    enabled: true
+  open_redirect:
+    enabled: true
+    parameters:
+      - "next"
+      - "url"
+      - "redirect"
+      - "return"
+      - "returnUrl"
+      - "to"
+
+storage:
+  directory: "./compare/results/ours"
+  database: "./compare/results/ours/comparison.sqlite3"
+
+reporting:
+  severity_threshold: "low"
+  formats:
+    - "json"
+    - "html"
+
+targets:
+  - "https://safe.lab.test:8443/"
+  - "https://bad.lab.test:9443/"
+  - "https://bad.lab.test:9444/"
+  - "https://juice.lab.test:3000/"

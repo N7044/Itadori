@@ -1,0 +1,1134 @@
+# Curated technology fingerprint dataset (native, hand-written).
+#
+# Passive detection signals only: header values, cookie names, body patterns,
+# script source URLs, and meta generator content. All matching is
+# case-insensitive. Signals never trigger active probing; they are evaluated
+# against an already-fetched response. Every entry defines at least one
+# signal and a category; `implies` lists other slugs whose presence follows
+# from this detection (e.g. wordpress -> php).
+
+technologies:
+  # ---- JavaScript frameworks & UI libraries -----------------------------
+  - name: React
+    slug: react
+    category: js_library
+    website: https://react.dev
+    body_regex:
+      - 'data-reactroot'
+      - '<div id="root"'
+    script_src:
+      - 'react(?:\.production)?\.min\.js'
+      - '/react@[0-9]'
+
+  - name: Angular
+    slug: angular
+    category: js_library
+    website: https://angular.io
+    body_regex:
+      - 'ng-app[= >]'
+      - '<app-root[ >]'
+      - 'ng-version='
+    script_src:
+      - 'angular(?:\.min)?\.js'
+
+  - name: Vue.js
+    slug: vue
+    category: js_library
+    website: https://vuejs.org
+    body_regex:
+      - 'data-v-[0-9a-f]{6,}'
+      - '__vue_app__'
+    script_src:
+      - 'vue(?:\.runtime)?(?:\.global)?(?:\.min)?\.js'
+      - '/vue@[0-9]'
+
+  - name: Next.js
+    slug: nextjs
+    category: framework
+    website: https://nextjs.org
+    implies: [react]
+    headers:
+      x-powered-by: 'Next\.js'
+    body_regex:
+      - '/_next/static/'
+      - '__NEXT_DATA__'
+    script_src:
+      - '/_next/'
+
+  - name: Nuxt
+    slug: nuxt
+    category: framework
+    website: https://nuxt.com
+    implies: [vue]
+    body_regex:
+      - '__NUXT__'
+      - '/_nuxt/'
+      - 'id="__nuxt"'
+    script_src:
+      - '/_nuxt/'
+
+  - name: Svelte
+    slug: svelte
+    category: js_library
+    website: https://svelte.dev
+    body_regex:
+      - 'data-sveltekit'
+      - '__svelte'
+
+  - name: Ember.js
+    slug: emberjs
+    category: js_library
+    website: https://emberjs.com
+    body_regex:
+      - 'class="ember-view"'
+      - 'EmberENV'
+    script_src:
+      - 'ember(?:\.min)?\.js'
+
+  - name: Backbone.js
+    slug: backbonejs
+    category: js_library
+    website: https://backbonejs.org
+    script_src:
+      - 'backbone(?:\.min)?\.js'
+
+  - name: jQuery
+    slug: jquery
+    category: js_library
+    website: https://jquery.com
+    script_src:
+      - 'jquery[-.][0-9]'
+      - 'jquery(?:\.min)?\.js'
+      - '/jquery@[0-9]'
+
+  - name: jQuery UI
+    slug: jquery-ui
+    category: js_library
+    website: https://jqueryui.com
+    implies: [jquery]
+    script_src:
+      - 'jquery-ui(?:\.min)?\.js'
+    body_regex:
+      - 'jquery-ui(?:\.min)?\.css'
+      - 'class="[^"]*ui-widget'
+
+  - name: jQuery Migrate
+    slug: jquery-migrate
+    category: js_library
+    website: https://github.com/jquery/jquery-migrate
+    implies: [jquery]
+    script_src:
+      - 'jquery-migrate(?:\.min)?\.js'
+
+  - name: Bootstrap
+    slug: bootstrap
+    category: js_library
+    website: https://getbootstrap.com
+    script_src:
+      - 'bootstrap(?:\.bundle)?(?:\.min)?\.js'
+    body_regex:
+      - 'bootstrap(?:\.min)?\.css'
+
+  - name: Tailwind CSS
+    slug: tailwind
+    category: js_library
+    website: https://tailwindcss.com
+    script_src:
+      - 'cdn\.tailwindcss\.com'
+    body_regex:
+      - 'tailwind(?:\.min)?\.css'
+      - '--tw-[a-z-]+:'
+
+  - name: Lodash
+    slug: lodash
+    category: js_library
+    website: https://lodash.com
+    script_src:
+      - 'lodash(?:\.min)?\.js'
+
+  - name: Moment.js
+    slug: momentjs
+    category: js_library
+    website: https://momentjs.com
+    script_src:
+      - 'moment(?:\.min)?\.js'
+      - 'moment-with-locales'
+
+  - name: Axios
+    slug: axios
+    category: js_library
+    website: https://axios-http.com
+    script_src:
+      - 'axios(?:\.min)?\.js'
+
+  - name: Modernizr
+    slug: modernizr
+    category: js_library
+    website: https://modernizr.com
+    script_src:
+      - 'modernizr(?:[-.][0-9a-z]+)?(?:\.min)?\.js'
+    body_regex:
+      - 'class="[^"]*no-js'
+
+  - name: Select2
+    slug: select2
+    category: js_library
+    website: https://select2.org
+    script_src:
+      - 'select2(?:\.min)?\.js'
+    body_regex:
+      - 'select2(?:\.min)?\.css'
+
+  - name: DataTables
+    slug: datatables
+    category: js_library
+    website: https://datatables.net
+    script_src:
+      - 'dataTables(?:\.min)?\.js'
+      - 'datatables\.net'
+    body_regex:
+      - 'class="[^"]*dataTable'
+
+  - name: Chart.js
+    slug: chartjs
+    category: js_library
+    website: https://www.chartjs.org
+    script_src:
+      - 'chart(?:\.min)?\.js'
+      - 'chartjs'
+      - '/chart\.js@[0-9]'
+
+  - name: D3.js
+    slug: d3js
+    category: js_library
+    website: https://d3js.org
+    script_src:
+      - 'd3(?:\.min)?\.js'
+      - 'd3\.v[0-9]'
+      - '/d3@[0-9]'
+
+  - name: Three.js
+    slug: threejs
+    category: js_library
+    website: https://threejs.org
+    script_src:
+      - 'three(?:\.min)?\.js'
+      - '/three@[0-9]'
+
+  # ---- Build tooling ------------------------------------------------------
+  - name: Webpack
+    slug: webpack
+    category: ci
+    website: https://webpack.js.org
+    body_regex:
+      - '__webpack_require__'
+      - 'webpackJsonp'
+      - '/webpack\.bundle'
+
+  - name: Vite
+    slug: vite
+    category: ci
+    website: https://vitejs.dev
+    body_regex:
+      - '/@vite/client'
+      - 'data-vite-dev-id'
+
+  # ---- CMS ----------------------------------------------------------------
+  - name: WordPress
+    slug: wordpress
+    category: cms
+    website: https://wordpress.org
+    implies: [php]
+    meta_generator:
+      - '^WordPress'
+    body_regex:
+      - 'wp-content/'
+      - 'wp-includes/'
+    cookies:
+      - 'wp-settings-'
+      - 'wordpress_test_cookie'
+
+  - name: WooCommerce
+    slug: woocommerce
+    category: ecommerce
+    website: https://woocommerce.com
+    implies: [wordpress]
+    body_regex:
+      - 'woocommerce'
+    cookies:
+      - 'wp_woocommerce_session_'
+      - 'woocommerce_cart_hash'
+
+  - name: Drupal
+    slug: drupal
+    category: cms
+    website: https://www.drupal.org
+    implies: [php]
+    headers:
+      x-drupal-cache: '.'
+      x-drupal-dynamic-cache: '.'
+      x-generator: '^Drupal'
+    meta_generator:
+      - '^Drupal'
+    body_regex:
+      - '/sites/default/files'
+      - 'Drupal\.settings'
+
+  - name: Joomla
+    slug: joomla
+    category: cms
+    website: https://www.joomla.org
+    implies: [php]
+    meta_generator:
+      - '^Joomla'
+    body_regex:
+      - '/media/jui/'
+      - '[?&]option=com_'
+
+  - name: Magento
+    slug: magento
+    category: ecommerce
+    website: https://business.adobe.com/products/magento/magento-commerce.html
+    implies: [php]
+    headers:
+      x-magento-: '.'
+    body_regex:
+      - 'Mage\.Cookies'
+      - 'data-mage-init'
+      - '/static/version[0-9]+/frontend/'
+      - '/skin/frontend/'
+
+  - name: Shopify
+    slug: shopify
+    category: ecommerce
+    website: https://www.shopify.com
+    headers:
+      x-shopify-stage: '.'
+      x-shopid: '.'
+      x-sorting-hat-podid: '.'
+    body_regex:
+      - 'cdn\.shopify\.com'
+      - 'Shopify\.theme'
+    cookies:
+      - '_shopify_'
+
+  - name: Ghost
+    slug: ghost
+    category: cms
+    website: https://ghost.org
+    implies: [nodejs]
+    meta_generator:
+      - '^Ghost'
+    body_regex:
+      - 'ghost/api/'
+      - '/assets/built/'
+
+  - name: PrestaShop
+    slug: prestashop
+    category: ecommerce
+    website: https://www.prestashop.com
+    implies: [php]
+    meta_generator:
+      - 'PrestaShop'
+    body_regex:
+      - 'prestashop'
+    cookies:
+      - 'PrestaShop-'
+
+  - name: OpenCart
+    slug: opencart
+    category: ecommerce
+    website: https://www.opencart.com
+    implies: [php]
+    body_regex:
+      - 'catalog/view/theme/'
+      - 'index\.php\?route='
+    cookies:
+      - 'OCSESSID'
+
+  - name: MediaWiki
+    slug: mediawiki
+    category: cms
+    website: https://www.mediawiki.org
+    implies: [php]
+    meta_generator:
+      - '^MediaWiki'
+    body_regex:
+      - 'wgServer'
+      - '/skins/[A-Za-z]+/'
+
+  - name: phpBB
+    slug: phpbb
+    category: cms
+    website: https://www.phpbb.com
+    implies: [php]
+    body_regex:
+      - 'phpBB'
+      - 'styles/prosilver/'
+    cookies:
+      - 'phpbb3_'
+
+  - name: TYPO3
+    slug: typo3
+    category: cms
+    website: https://typo3.org
+    implies: [php]
+    meta_generator:
+      - 'TYPO3'
+    body_regex:
+      - 'typo3conf/'
+      - 'typo3temp/'
+
+  - name: Squarespace
+    slug: squarespace
+    category: platform
+    website: https://www.squarespace.com
+    headers:
+      server: 'Squarespace'
+    body_regex:
+      - 'static1\.squarespace\.com'
+      - 'squarespace\.com/universal/scripts-compressed'
+
+  - name: Wix
+    slug: wix
+    category: platform
+    website: https://www.wix.com
+    headers:
+      x-wix-request-id: '.'
+    body_regex:
+      - 'wixstatic\.com'
+      - 'X-Wix-'
+
+  - name: BigCommerce
+    slug: bigcommerce
+    category: ecommerce
+    website: https://www.bigcommerce.com
+    body_regex:
+      - 'cdn[0-9]*\.bigcommerce\.com'
+      - 'bigcommerce\.com/s-'
+
+  # ---- Server-side frameworks ---------------------------------------------
+  - name: Laravel
+    slug: laravel
+    category: framework
+    website: https://laravel.com
+    implies: [php]
+    cookies:
+      - '^laravel_session$'
+      - '^XSRF-TOKEN$'
+    headers:
+      x-powered-by: 'Laravel'
+
+  - name: Django
+    slug: django
+    category: framework
+    website: https://www.djangoproject.com
+    implies: [python]
+    cookies:
+      - '^csrftoken$'
+      - '^django_language$'
+    body_regex:
+      - 'csrfmiddlewaretoken'
+
+  - name: Flask
+    slug: flask
+    category: framework
+    website: https://flask.palletsprojects.com
+    implies: [python]
+    headers:
+      server: 'Werkzeug'
+
+  - name: Ruby on Rails
+    slug: rails
+    category: framework
+    website: https://rubyonrails.org
+    implies: [ruby]
+    headers:
+      x-runtime: '^[0-9.]+$'
+      x-request-id: '.'
+    cookies:
+      - '_session_id'
+    body_regex:
+      - 'csrf-param" content="authenticity_token'
+      - 'data-turbolinks-track'
+      - 'data-turbo-track'
+
+  - name: Express
+    slug: express
+    category: framework
+    website: https://expressjs.com
+    implies: [nodejs]
+    headers:
+      x-powered-by: 'Express'
+    cookies:
+      - '^connect\.sid$'
+
+  - name: ASP.NET
+    slug: aspnet
+    category: framework
+    website: https://dotnet.microsoft.com/apps/aspnet
+    headers:
+      x-powered-by: 'ASP\.NET'
+      x-aspnet-version: '.'
+    cookies:
+      - 'ASP\.NET_SessionId'
+      - 'ASPSessionID'
+    body_regex:
+      - '__VIEWSTATE'
+      - '__EVENTVALIDATION'
+
+  - name: ASP.NET MVC
+    slug: aspnet-mvc
+    category: framework
+    website: https://dotnet.microsoft.com/apps/aspnet
+    implies: [aspnet]
+    headers:
+      x-aspnetmvc-version: '.'
+
+  - name: Spring Framework
+    slug: spring
+    category: framework
+    website: https://spring.io
+    implies: [java]
+    headers:
+      x-application-context: '.'
+    body_regex:
+      - 'Whitelabel Error Page'
+
+  # ---- Web servers / reverse proxies ---------------------------------------
+  - name: nginx
+    slug: nginx
+    category: server
+    website: https://nginx.org
+    headers:
+      server: 'nginx'
+
+  - name: Apache HTTP Server
+    slug: apache
+    category: server
+    website: https://httpd.apache.org
+    headers:
+      server: 'Apache'
+
+  - name: Microsoft IIS
+    slug: iis
+    category: server
+    website: https://www.iis.net
+    headers:
+      server: 'Microsoft-IIS'
+
+  - name: Caddy
+    slug: caddy
+    category: server
+    website: https://caddyserver.com
+    implies: [go]
+    headers:
+      server: 'Caddy'
+
+  - name: LiteSpeed
+    slug: litespeed
+    category: server
+    website: https://www.litespeedtech.com
+    headers:
+      server: 'LiteSpeed'
+
+  - name: OpenResty
+    slug: openresty
+    category: server
+    website: https://openresty.org
+    implies: [nginx]
+    headers:
+      server: 'openresty'
+
+  - name: HAProxy
+    slug: haproxy
+    category: server
+    website: https://www.haproxy.org
+    headers:
+      via: 'haproxy'
+    body_regex:
+      - 'Statistics Report for HAProxy'
+      - 'HAProxy version'
+
+  - name: Envoy
+    slug: envoy
+    category: server
+    website: https://www.envoyproxy.io
+    headers:
+      server: 'envoy'
+      x-envoy-: '.'
+
+  - name: Traefik
+    slug: traefik
+    category: server
+    website: https://traefik.io
+    headers:
+      x-traefik-: '.'
+      server: 'Traefik'
+
+  - name: Kong
+    slug: kong
+    category: server
+    website: https://konghq.com
+    headers:
+      x-kong-: '.'
+      via: 'kong'
+      server: 'kong'
+
+  - name: Apache Tomcat
+    slug: tomcat
+    category: server
+    website: https://tomcat.apache.org
+    implies: [java]
+    headers:
+      server: 'Apache-Coyote'
+    body_regex:
+      - 'Apache Tomcat/[0-9]'
+
+  - name: Jetty
+    slug: jetty
+    category: server
+    website: https://jetty.org
+    implies: [java]
+    headers:
+      server: 'Jetty'
+
+  - name: Gunicorn
+    slug: gunicorn
+    category: server
+    website: https://gunicorn.org
+    implies: [python]
+    headers:
+      server: 'gunicorn'
+
+  - name: Uvicorn
+    slug: uvicorn
+    category: server
+    website: https://www.uvicorn.org
+    implies: [python]
+    headers:
+      server: 'uvicorn'
+
+  - name: Werkzeug
+    slug: werkzeug
+    category: server
+    website: https://werkzeug.palletsprojects.com
+    implies: [python]
+    headers:
+      server: 'Werkzeug'
+
+  - name: uWSGI
+    slug: uwsgi
+    category: server
+    website: https://uwsgi-docs.readthedocs.io
+    implies: [python]
+    headers:
+      server: 'uWSGI'
+
+  - name: Puma
+    slug: puma
+    category: server
+    website: https://puma.io
+    implies: [ruby]
+    headers:
+      server: 'puma'
+
+  - name: Unicorn
+    slug: unicorn
+    category: server
+    website: https://yhbt.net/unicorn/
+    implies: [ruby]
+    headers:
+      server: 'unicorn'
+
+  - name: Phusion Passenger
+    slug: passenger
+    category: server
+    website: https://www.phusionpassenger.com
+    headers:
+      server: 'Phusion Passenger'
+      x-powered-by: 'Phusion Passenger'
+
+  - name: Kestrel
+    slug: kestrel
+    category: server
+    website: https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel
+    implies: [aspnet]
+    headers:
+      server: 'Kestrel'
+
+  # ---- CDN / edge / hosting -------------------------------------------------
+  - name: Cloudflare
+    slug: cloudflare
+    category: cdn
+    website: https://www.cloudflare.com
+    headers:
+      cf-ray: '.'
+      cf-cache-status: '.'
+      server: '^cloudflare$'
+    cookies:
+      - '__cf_bm'
+      - 'cf_clearance'
+
+  - name: Akamai
+    slug: akamai
+    category: cdn
+    website: https://www.akamai.com
+    headers:
+      server: 'AkamaiGHost'
+      x-akamai-: '.'
+      akamai-: '.'
+
+  - name: Fastly
+    slug: fastly
+    category: cdn
+    website: https://www.fastly.com
+    headers:
+      x-fastly-request-id: '.'
+      fastly-: '.'
+      x-served-by: 'cache-'
+      x-cache-hits: '.'
+
+  - name: Varnish
+    slug: varnish
+    category: cdn
+    website: https://varnish-cache.org
+    headers:
+      x-varnish: '.'
+      via: 'Varnish'
+
+  - name: Amazon CloudFront
+    slug: cloudfront
+    category: cdn
+    website: https://aws.amazon.com/cloudfront/
+    headers:
+      x-amz-cf-id: '.'
+      x-amz-cf-pop: '.'
+      via: 'CloudFront'
+
+  - name: Vercel
+    slug: vercel
+    category: hosting
+    website: https://vercel.com
+    headers:
+      x-vercel-id: '.'
+      x-vercel-cache: '.'
+      server: 'Vercel'
+
+  - name: Netlify
+    slug: netlify
+    category: hosting
+    website: https://www.netlify.com
+    headers:
+      x-nf-request-id: '.'
+      server: 'Netlify'
+
+  - name: GitHub Pages
+    slug: github-pages
+    category: hosting
+    website: https://pages.github.com
+    headers:
+      x-github-request-id: '.'
+      server: 'GitHub\.com'
+
+  # ---- Languages / runtimes -------------------------------------------------
+  - name: PHP
+    slug: php
+    category: language
+    website: https://www.php.net
+    headers:
+      x-powered-by: 'PHP'
+    cookies:
+      - '^PHPSESSID$'
+
+  - name: Node.js
+    slug: nodejs
+    category: language
+    website: https://nodejs.org
+    headers:
+      x-powered-by: 'Node\.js'
+
+  - name: Python
+    slug: python
+    category: language
+    website: https://www.python.org
+    headers:
+      x-powered-by: 'Python'
+
+  - name: Ruby
+    slug: ruby
+    category: language
+    website: https://www.ruby-lang.org
+    headers:
+      x-powered-by: 'Ruby'
+    cookies:
+      - 'rack\.session'
+
+  - name: Java
+    slug: java
+    category: language
+    website: https://www.java.com
+    headers:
+      x-powered-by: 'Servlet|JSP'
+    cookies:
+      - '^JSESSIONID$'
+
+  - name: Go
+    slug: go
+    category: language
+    website: https://go.dev
+    headers:
+      x-powered-by: '\bgo[ /]'
+
+  # ---- Analytics ------------------------------------------------------------
+  - name: Google Analytics
+    slug: google-analytics
+    category: analytics
+    website: https://analytics.google.com
+    script_src:
+      - 'google-analytics\.com/(ga|analytics)\.js'
+      - 'googletagmanager\.com/gtag/js'
+    body_regex:
+      - 'GoogleAnalyticsObject'
+      - '\bUA-[0-9]+-[0-9]+\b'
+      - '\bG-[A-Z0-9]{8,}\b'
+
+  - name: Google Tag Manager
+    slug: google-tag-manager
+    category: analytics
+    website: https://tagmanager.google.com
+    script_src:
+      - 'googletagmanager\.com/gtm\.js'
+    body_regex:
+      - '\bGTM-[A-Z0-9]+\b'
+
+  - name: Matomo
+    slug: matomo
+    category: analytics
+    website: https://matomo.org
+    script_src:
+      - 'matomo\.js'
+      - 'piwik\.js'
+    body_regex:
+      - '_paq\.push'
+      - 'matomo\.php'
+      - 'piwik\.php'
+
+  - name: Umami
+    slug: umami
+    category: analytics
+    website: https://umami.is
+    script_src:
+      - 'umami(?:\.min)?\.js'
+      - 'umami\.is/script\.js'
+    body_regex:
+      - 'data-website-id="[^"]*"[^>]*umami|umami[^>]*data-website-id'
+
+  - name: Plausible
+    slug: plausible
+    category: analytics
+    website: https://plausible.io
+    script_src:
+      - 'plausible\.io/js/'
+    body_regex:
+      - 'plausible\.io'
+
+  - name: Hotjar
+    slug: hotjar
+    category: analytics
+    website: https://www.hotjar.com
+    script_src:
+      - 'static\.hotjar\.com'
+    body_regex:
+      - 'hjSiteSettings|hotjar'
+
+  - name: DataDog RUM
+    slug: datadog-rum
+    category: analytics
+    website: https://www.datadoghq.com/product/real-user-monitoring/
+    script_src:
+      - 'datadoghq\.com/.*rum'
+    body_regex:
+      - 'DD_RUM'
+
+  # ---- Payments -------------------------------------------------------------
+  - name: Stripe
+    slug: stripe
+    category: payment
+    website: https://stripe.com
+    script_src:
+      - 'js\.stripe\.com'
+    body_regex:
+      - 'Stripe\('
+      - 'pk_live_[0-9A-Za-z]+'
+
+  - name: PayPal
+    slug: paypal
+    category: payment
+    website: https://www.paypal.com
+    script_src:
+      - 'paypal\.com/sdk/js'
+      - 'paypalobjects\.com'
+    body_regex:
+      - 'paypal\.Buttons'
+
+  # ---- Security / anti-bot ---------------------------------------------------
+  - name: reCAPTCHA
+    slug: recaptcha
+    category: security
+    website: https://www.google.com/recaptcha
+    script_src:
+      - 'google\.com/recaptcha/'
+      - 'gstatic\.com/recaptcha/'
+      - 'recaptcha/api\.js'
+    body_regex:
+      - 'g-recaptcha'
+      - 'grecaptcha\.'
+
+  - name: hCaptcha
+    slug: hcaptcha
+    category: security
+    website: https://www.hcaptcha.com
+    script_src:
+      - 'hcaptcha\.com/1/api\.js'
+    body_regex:
+      - 'h-captcha'
+
+  - name: Cloudflare Turnstile
+    slug: cloudflare-turnstile
+    category: security
+    website: https://www.cloudflare.com/products/turnstile/
+    implies: [cloudflare]
+    script_src:
+      - 'challenges\.cloudflare\.com/turnstile'
+    body_regex:
+      - 'cf-turnstile'
+
+  - name: Sentry
+    slug: sentry
+    category: security
+    website: https://sentry.io
+    script_src:
+      - 'sentry-cdn\.com'
+    body_regex:
+      - 'Sentry\.init'
+      - '@sentry/'
+      - 'o[0-9]+\.ingest\.sentry\.io'
+
+  # ---- Customer engagement ---------------------------------------------------
+  - name: Intercom
+    slug: intercom
+    category: other
+    website: https://www.intercom.com
+    script_src:
+      - 'widget\.intercom\.io'
+      - 'js\.intercomcdn\.com'
+    body_regex:
+      - 'intercomSettings'
+      - 'window\.Intercom'
+
+  - name: Zendesk
+    slug: zendesk
+    category: other
+    website: https://www.zendesk.com
+    script_src:
+      - 'static\.zdassets\.com'
+    body_regex:
+      - 'zE\('
+      - 'zendesk\.com'
+
+  - name: HubSpot
+    slug: hubspot
+    category: other
+    website: https://www.hubspot.com
+    script_src:
+      - 'js\.hs-scripts\.com'
+      - 'js\.hsforms\.net'
+      - 'js\.hubspot\.com'
+    body_regex:
+      - 'hs-scripts'
+
+  # ---- Fonts / maps / video / comments / search ------------------------------
+  - name: Font Awesome
+    slug: font-awesome
+    category: font
+    website: https://fontawesome.com
+    script_src:
+      - 'fontawesome'
+      - 'use\.fontawesome\.com'
+    body_regex:
+      - 'font[-]?awesome(?:\.min)?\.css'
+      - 'kit\.fontawesome\.com'
+
+  - name: Google Fonts
+    slug: google-fonts
+    category: font
+    website: https://fonts.google.com
+    body_regex:
+      - 'fonts\.googleapis\.com'
+      - 'fonts\.gstatic\.com'
+
+  - name: Leaflet
+    slug: leaflet
+    category: map
+    website: https://leafletjs.com
+    script_src:
+      - 'leaflet(?:\.min)?\.js'
+    body_regex:
+      - 'leaflet\.css'
+      - 'class="[^"]*leaflet-'
+
+  - name: Video.js
+    slug: videojs
+    category: video
+    website: https://videojs.com
+    script_src:
+      - 'video(?:\.min)?\.js'
+      - 'video-js(?:\.min)?\.(js|css)'
+    body_regex:
+      - 'class="[^"]*video-js'
+
+  - name: Disqus
+    slug: disqus
+    category: comment
+    website: https://disqus.com
+    script_src:
+      - 'disqus\.com/(embed|forums)'
+      - 'disquscdn\.com'
+    body_regex:
+      - 'disqus_thread'
+
+  - name: Algolia
+    slug: algolia
+    category: search
+    website: https://www.algolia.com
+    script_src:
+      - 'algolia'
+    body_regex:
+      - 'algolia'
+
+  # ---- Datastores / admin / observability ------------------------------------
+  - name: Elasticsearch
+    slug: elasticsearch
+    category: database
+    website: https://www.elastic.co/elasticsearch
+    body_regex:
+      - '"tagline"\s*:\s*"You Know, for Search"'
+      - '"cluster_uuid"\s*:'
+      - '"number"\s*:\s*"[0-9.]+\s*",\s*"build_flavor"'
+
+  - name: Redis
+    slug: redis
+    category: database
+    website: https://redis.io
+    body_regex:
+      - 'redis_version:[0-9]'
+      - '-ERR unknown command'
+
+  - name: phpMyAdmin
+    slug: phpmyadmin
+    category: database
+    website: https://www.phpmyadmin.net
+    implies: [php]
+    cookies:
+      - 'phpMyAdmin'
+      - 'pma_'
+    body_regex:
+      - 'phpmyadmin\.css\.php'
+      - 'pma_navigation'
+
+  - name: Kibana
+    slug: kibana
+    category: other
+    website: https://www.elastic.co/kibana
+    headers:
+      kbn-name: '.'
+      kbn-version: '.'
+    body_regex:
+      - 'kibanaWelcomeView'
+      - 'kbn-injected-metadata'
+
+  - name: Grafana
+    slug: grafana
+    category: other
+    website: https://grafana.com
+    cookies:
+      - 'grafana_session'
+    body_regex:
+      - 'grafana-app'
+      - '<title>Grafana</title>'
+
+  - name: Prometheus
+    slug: prometheus
+    category: other
+    website: https://prometheus.io
+    body_regex:
+      - '<title>Prometheus'
+      - 'Prometheus Time Series'
+
+  # ---- CI / forge -------------------------------------------------------------
+  - name: Jenkins
+    slug: jenkins
+    category: ci
+    website: https://www.jenkins.io
+    headers:
+      x-jenkins: '.'
+      x-jenkins-session: '.'
+    body_regex:
+      - 'data-jenkins'
+      - 'jenkins-Crumb'
+
+  - name: GitLab
+    slug: gitlab
+    category: ci
+    website: https://about.gitlab.com
+    body_regex:
+      - 'content="GitLab"'
+      - '/assets/webpack/'
+    cookies:
+      - '_gitlab_session'
+
+  # ---- APIs / docs -------------------------------------------------------------
+  - name: GraphQL
+    slug: graphql
+    category: other
+    website: https://graphql.org
+    body_regex:
+      - '["(]/graphql["?)\s]'
+      - 'application/graphql'
+      - 'Cannot query field'
+
+  - name: Swagger UI
+    slug: swagger-ui
+    category: other
+    website: https://swagger.io/tools/swagger-ui/
+    script_src:
+      - 'swagger-ui(?:\.min)?\.js'
+      - 'swagger-ui-bundle\.js'
+    body_regex:
+      - 'SwaggerUIBundle'
+      - 'swagger-ui\.css'
+
+  # ---- Forums / communities -----------------------------------------------------
+  - name: Discourse
+    slug: discourse
+    category: comment
+    website: https://www.discourse.org
+    implies: [ruby]
+    meta_generator:
+      - '^Discourse'
+    body_regex:
+      - 'discourse\.js'
+      - 'data-discourse-setup'
+    script_src:
+      - 'discourse'
+
+  # ---- Mail / misc ---------------------------------------------------------------
+  - name: Roundcube
+    slug: roundcube
+    category: other
+    website: https://roundcube.net
+    implies: [php]
+    body_regex:
+      - 'roundcube'
+      - 'rcmail\.'

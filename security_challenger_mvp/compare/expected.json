@@ -1,0 +1,103 @@
+{
+  "metadata": {
+    "description": "Pre-defined ground truth expectations for head-to-head comparison harness. Written and sealed BEFORE running tools.",
+    "version": "1.0.0",
+    "overlapping_checks": [
+      "headers",
+      "cookies",
+      "cors",
+      "tls_certificate",
+      "open_redirect"
+    ]
+  },
+  "targets": {
+    "https://safe.lab.test:8443/": {
+      "headers": {
+        "expected": "not_vulnerable",
+        "reason": "Control site: Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options, and Referrer-Policy are all present and configured compliantly."
+      },
+      "cookies": {
+        "expected": "not_vulnerable",
+        "reason": "Control site: auth cookie explicitly includes Secure, HttpOnly, and SameSite=Strict attributes."
+      },
+      "cors": {
+        "expected": "not_vulnerable",
+        "reason": "Control site: No permissive Access-Control-Allow-Origin or credential reflection headers returned."
+      },
+      "tls_certificate": {
+        "expected": "not_vulnerable",
+        "reason": "Control site: Uses valid leaf certificate for safe.lab.test signed by local test CA."
+      },
+      "open_redirect": {
+        "expected": "not_vulnerable",
+        "reason": "Control site: /redirect endpoint strictly routes to internal /dashboard without reflecting untrusted query parameters."
+      }
+    },
+    "https://bad.lab.test:9443/": {
+      "headers": {
+        "expected": "vulnerable",
+        "reason": "All-bad site: Missing Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, Frame Protection, and Referrer-Policy."
+      },
+      "cookies": {
+        "expected": "vulnerable",
+        "reason": "All-bad site: Session cookie is missing Secure, HttpOnly, and SameSite attributes."
+      },
+      "cors": {
+        "expected": "vulnerable",
+        "reason": "All-bad site: Dynamically reflects arbitrary request Origin header with Access-Control-Allow-Credentials: true."
+      },
+      "tls_certificate": {
+        "expected": "not_vulnerable",
+        "reason": "All-bad site (port 9443): Uses valid certificate for bad.lab.test signed by local test CA."
+      },
+      "open_redirect": {
+        "expected": "vulnerable",
+        "reason": "All-bad site: Reflects next parameter directly into 302 Location header."
+      }
+    },
+    "https://bad.lab.test:9444/": {
+      "headers": {
+        "expected": "not testable (TLS failure)",
+        "reason": "Expired-cert variant: TLS connection fails during handshake; application layer headers are not testable."
+      },
+      "cookies": {
+        "expected": "not testable (TLS failure)",
+        "reason": "Expired-cert variant: TLS connection fails during handshake; cookies are not testable."
+      },
+      "cors": {
+        "expected": "not testable (TLS failure)",
+        "reason": "Expired-cert variant: TLS connection fails during handshake; CORS origin behavior is not testable."
+      },
+      "tls_certificate": {
+        "expected": "vulnerable",
+        "reason": "Expired-cert variant (port 9444): Certificate validity window is in the past (expired)."
+      },
+      "open_redirect": {
+        "expected": "not_vulnerable",
+        "reason": "Expired-cert variant: Does not implement redirect parameters."
+      }
+    },
+    "http://juice.lab.test:3000/": {
+      "headers": {
+        "expected": "vulnerable",
+        "reason": "OWASP Juice Shop: Missing or permissive header configuration on default endpoints."
+      },
+      "cookies": {
+        "expected": "vulnerable",
+        "reason": "OWASP Juice Shop: Uses session/language cookies without full Secure/SameSite flags on plaintext HTTP."
+      },
+      "cors": {
+        "expected": "not_vulnerable",
+        "reason": "OWASP Juice Shop: Does not reflect arbitrary untrusted origins with credentials by default."
+      },
+      "tls_certificate": {
+        "expected": "not_compared",
+        "reason": "OWASP Juice Shop runs on plaintext HTTP on port 3000; TLS certificate assessment is not applicable."
+      },
+      "open_redirect": {
+        "expected": "vulnerable",
+        "reason": "OWASP Juice Shop has an intentional open redirect vulnerability on the redirect parameter."
+      }
+    }
+  }
+}

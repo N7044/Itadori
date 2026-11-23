@@ -1,0 +1,33 @@
+id: env-file-exposure
+
+info:
+  name: Exposed environment variable file
+  severity: high
+  description: >
+    A dotenv-style file is publicly readable. Such files routinely contain
+    credentials, tokens, and internal configuration.
+  tags: [config, exposure, credentials]
+  references: [CWE-200, CWE-538]
+  cwe_id: CWE-200
+
+phase: delivery
+max_requests: 2
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/.env"
+      - "{{BaseURL}}/.env.production"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        part: body
+        regex:
+          - "(?m)^[A-Z][A-Z0-9_]{2,}=\\S+"
+      - type: dsl
+        dsl:
+          - "not contains(tolower(body), '<html')"
+          - "len(body) > 0"
+        condition: and

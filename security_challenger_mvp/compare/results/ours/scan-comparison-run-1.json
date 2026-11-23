@@ -1,0 +1,424 @@
+{
+  "audit_events": [
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": "untrusted_chain_cause_unknown",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.549933+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage2",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": "handshake_only",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.575451+00:00"
+    },
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": "untrusted_chain_cause_unknown",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.600458+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage2",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": "handshake_only",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.630561+00:00"
+    },
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9444,
+      "reason_code": "untrusted_chain_cause_unknown",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.662764+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage2",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9444,
+      "reason_code": "handshake_only",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.677884+00:00"
+    },
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "juice.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 3000,
+      "reason_code": "untrusted_chain_cause_unknown",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:24:22.708816+00:00"
+    }
+  ],
+  "config_summary": {
+    "allowed_hosts": [
+      "safe.lab.test",
+      "bad.lab.test",
+      "juice.lab.test"
+    ],
+    "max_response_bytes": 1048576,
+    "requests_per_second": 10.0,
+    "severity_threshold": "low",
+    "storage_directory": "compare\\results\\ours",
+    "timeout_seconds": 5.0
+  },
+  "findings": [
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "comparison-run-1-headers-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.541461+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "comparison-run-1-cookies-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.541516+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "comparison-run-1-cors-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.541535+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "comparison-run-1-open_redirect-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.541558+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "medium",
+      "id": "comparison-run-1-find-tls-cert-safe.lab.test-8443",
+      "observation_ids": [
+        "comparison-run-1-obs-tls-4902df86"
+      ],
+      "rationale": "TLS certificate verification failed with untrusted chain (trust source: custom)",
+      "reason_code": "untrusted_chain_cause_unknown",
+      "run_id": "comparison-run-1",
+      "severity": "medium",
+      "status": "confirmed",
+      "timestamp": "2026-10-22T11:24:22.575594+00:00",
+      "verification_predicate": "tls_certificate_verified == True"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "comparison-run-1-headers-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.583187+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "comparison-run-1-cookies-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.583235+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "comparison-run-1-cors-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.583249+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "comparison-run-1-open_redirect-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.583260+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "medium",
+      "id": "comparison-run-1-find-tls-cert-bad.lab.test-9443",
+      "observation_ids": [
+        "comparison-run-1-obs-tls-a6e2a79b"
+      ],
+      "rationale": "TLS certificate verification failed with untrusted chain (trust source: custom)",
+      "reason_code": "untrusted_chain_cause_unknown",
+      "run_id": "comparison-run-1",
+      "severity": "medium",
+      "status": "confirmed",
+      "timestamp": "2026-10-22T11:24:22.630698+00:00",
+      "verification_predicate": "tls_certificate_verified == True"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "comparison-run-1-headers-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.638040+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "comparison-run-1-cookies-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.638088+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "comparison-run-1-cors-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.638102+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "comparison-run-1-open_redirect-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.638114+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "medium",
+      "id": "comparison-run-1-find-tls-cert-bad.lab.test-9444",
+      "observation_ids": [
+        "comparison-run-1-obs-tls-52415fca"
+      ],
+      "rationale": "TLS certificate verification failed with untrusted chain (trust source: custom)",
+      "reason_code": "untrusted_chain_cause_unknown",
+      "run_id": "comparison-run-1",
+      "severity": "medium",
+      "status": "confirmed",
+      "timestamp": "2026-10-22T11:24:22.678003+00:00",
+      "verification_predicate": "tls_certificate_verified == True"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "comparison-run-1-headers-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.694399+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "comparison-run-1-cookies-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.694463+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "comparison-run-1-cors-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.694481+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "comparison-run-1-open_redirect-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.694492+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "high",
+      "id": "comparison-run-1-tls_certificate-error",
+      "observation_ids": [],
+      "rationale": "Check execution error: TLS inspection failed due to connection or network error",
+      "reason_code": "inspection_failed",
+      "run_id": "comparison-run-1",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:24:22.722686+00:00",
+      "verification_predicate": "check_executed == True"
+    }
+  ],
+  "finished_at": "2026-10-22T11:24:22.722745+00:00",
+  "limitations": [
+    "HTTPS only; redirects not followed by default",
+    "CORS preflight behavior not tested",
+    "open-redirect probes candidate query parameters only; form/POST actions not tested",
+    "no TLS protocol-version or cipher assessment",
+    "own-fixture tests only; real-world accuracy not measured"
+  ],
+  "observations": [
+    {
+      "body_truncated": false,
+      "check": "tls_certificate",
+      "evidence": {
+        "cause": "untrusted_chain_cause_unknown",
+        "certificate_fingerprint": "cd354dc5999dc9c405808a83a7cfdfc4972a2b2299006702aa1d28c2a2e981d7",
+        "not_after": "2027-01-20T11:09:41+00:00",
+        "not_before": "2026-10-21T11:09:41+00:00",
+        "trust_source": "custom",
+        "verification_error_code": 85
+      },
+      "id": "comparison-run-1-obs-tls-4902df86",
+      "kind": "tls_inspection",
+      "run_id": "comparison-run-1",
+      "timestamp": "2026-10-22T11:24:22.575551+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "tls_certificate",
+      "evidence": {
+        "cause": "untrusted_chain_cause_unknown",
+        "certificate_fingerprint": "f4ac299870ed603abc4e04f2e21ea4c58826e72ea8f394bfe8cb7e966f1bd2cd",
+        "not_after": "2027-01-20T11:09:41+00:00",
+        "not_before": "2026-10-21T11:09:41+00:00",
+        "trust_source": "custom",
+        "verification_error_code": 85
+      },
+      "id": "comparison-run-1-obs-tls-a6e2a79b",
+      "kind": "tls_inspection",
+      "run_id": "comparison-run-1",
+      "timestamp": "2026-10-22T11:24:22.630658+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "tls_certificate",
+      "evidence": {
+        "cause": "untrusted_chain_cause_unknown",
+        "certificate_fingerprint": "dc1aa151347892b4ef967c4b9852850fd7302ede39e9d83095d29059aff131f2",
+        "not_after": "2026-10-21T11:09:41+00:00",
+        "not_before": "2026-09-22T11:09:41+00:00",
+        "trust_source": "custom",
+        "verification_error_code": 85
+      },
+      "id": "comparison-run-1-obs-tls-52415fca",
+      "kind": "tls_inspection",
+      "run_id": "comparison-run-1",
+      "timestamp": "2026-10-22T11:24:22.677969+00:00"
+    }
+  ],
+  "policy_blocks": [],
+  "run_id": "comparison-run-1",
+  "started_at": "2026-10-22T11:24:22.514285+00:00",
+  "targets_scanned": [
+    "https://safe.lab.test:8443/",
+    "https://bad.lab.test:9443/",
+    "https://bad.lab.test:9444/",
+    "https://juice.lab.test:3000/"
+  ],
+  "tool_version": "0.1.0",
+  "trust_source": "custom",
+  "unsupported_checks": []
+}

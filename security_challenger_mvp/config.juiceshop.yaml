@@ -1,0 +1,111 @@
+authorization:
+  acknowledged: true
+
+scope:
+  allowed_hosts:
+    - juice-shop.herokuapp.com
+  allowed_schemes:
+    - https
+  allowed_ports_by_scheme:
+    https:
+      - 443
+    http:
+      - 80
+
+lab:
+  enabled: false
+  allow_loopback: false
+
+limits:
+  timeout_seconds: 15.0
+  connect_timeout_seconds: 5.0
+  max_response_bytes: 2097152
+  max_header_bytes: 65536
+  max_redirects: 5
+  requests_per_second: 2.0
+  burst: 3
+
+checks:
+  headers:
+    enabled: true
+    accepted_absent: []
+  cookies:
+    enabled: true
+  cors:
+    enabled: true
+  tls_certificate:
+    enabled: true
+  open_redirect:
+    enabled: true
+    parameters:
+      - next
+      - url
+      - redirect
+      - return
+      - returnUrl
+  fingerprint_tech:
+    enabled: true
+  ssrf:
+    enabled: true
+    parameters:
+      - webhook_url
+      - image_url
+      - callback
+      - url
+    timeout_seconds: 2.0
+    callback_host: 127.0.0.1
+  xss:
+    enabled: true
+    parameters:
+      - q
+      - search
+      - query
+    stored_check_enabled: true
+    stored_form_endpoint: "/api/Feedbacks/"
+    stored_readback_url: "/api/Feedbacks/"
+    stored_param: "comment"          # Juice Shop's feedback field is named
+                                      # "comment" in its API body, not "content"
+                                      # (the schema default) — verify this against
+                                      # the actual request shape before trusting
+                                      # a confirmed/rejected result
+  sqli:
+    enabled: true
+    parameters:
+      - id
+      - q
+      - query
+    boolean_pair_enabled: true
+  jwt_analysis:
+    enabled: true
+  graphql_introspection:
+    enabled: false                   # correctly left off — Juice Shop has no
+                                      # GraphQL endpoint, confirmed by search
+    paths: []
+  cache_poisoning_headers:
+    enabled: true
+
+crawler:
+  enabled: true
+  max_pages: 5
+  max_depth: 1
+  same_host_only: true
+
+storage:
+  directory: ./data
+  database: ./data/scans.sqlite3
+
+reporting:
+  severity_threshold: informational
+  formats:
+    - json
+    - html
+    - sarif
+    - markdown
+    - txt
+    - pdf
+
+ai:
+  enabled: false
+
+targets:
+  - https://juice-shop.herokuapp.com/

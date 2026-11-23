@@ -1,0 +1,28 @@
+id: server-status-exposure
+
+info:
+  name: Exposed server status page
+  severity: medium
+  description: >
+    A web server status page is publicly accessible, disclosing uptime, load,
+    vhosts, and current request details including client addresses and URLs.
+  tags: [config, exposure, debug]
+  references: [CWE-200]
+  cwe_id: CWE-200
+
+phase: delivery
+max_requests: 2
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/server-status"
+      - "{{BaseURL}}/nginx_status"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ["Server uptime", "Apache Status", "Active connections"]
+        condition: or

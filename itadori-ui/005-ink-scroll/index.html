@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI — 墨絵 Ink Scroll · run-7f3a9c21</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --washi: #f3eee1;
+    --washi-2: #eae3d2;
+    --ink: #191510;
+    --ink-soft: #4d463a;
+    --ink-faint: #8d8471;
+    --hanko: #c7342a;          /* vermillion seal red */
+    --exorcised: #2e6b4f;
+    --lurking: #9a6b12;
+    --gold: #b8860b;
+    --serif: "Newsreader", Georgia, serif;
+    --kanji: "Shippori Mincho", serif;
+    --mono: "JetBrains Mono", monospace;
+  }
+  body {
+    background:
+      radial-gradient(circle at 20% 10%, rgba(0,0,0,.03), transparent 40%),
+      radial-gradient(circle at 80% 90%, rgba(0,0,0,.04), transparent 40%),
+      repeating-linear-gradient(95deg, rgba(0,0,0,.012) 0 2px, transparent 2px 5px),
+      var(--washi);
+    color: var(--ink); font-family: var(--serif); overflow-x: hidden; cursor: default;
+  }
+
+  /* ---------- vertical kanji rails ---------- */
+  .rail { position: fixed; top: 0; bottom: 0; width: 64px; display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; font-family: var(--kanji); font-size: 22px; letter-spacing: .55em; color: rgba(25,21,16,.14); pointer-events: none; user-select: none; z-index: 0; }
+  .rail.l { left: 10px; } .rail.r { right: 10px; }
+
+  .page { max-width: 920px; margin: 0 auto; padding: 0 32px 140px; position: relative; z-index: 1; }
+
+  /* ---------- masthead ---------- */
+  header { text-align: center; padding: 84px 0 48px; }
+  .seal-row { display: flex; justify-content: center; align-items: center; gap: 22px; margin-bottom: 26px; }
+  .hanko { width: 54px; height: 54px; background: var(--hanko); color: var(--washi); font-family: var(--kanji); font-weight: 800; font-size: 24px; display: flex; align-items: center; justify-content: center; border-radius: 6px; transform: rotate(-4deg); box-shadow: 2px 3px 0 rgba(25,21,16,.25); }
+  .doc-kicker { font-family: var(--mono); font-size: 11px; letter-spacing: .35em; color: var(--ink-faint); text-transform: uppercase; }
+  h1.brush { font-family: var(--kanji); font-weight: 800; font-size: clamp(56px, 10vw, 116px); line-height: 1.02; letter-spacing: .02em; }
+  h1.brush .en { display: block; font-family: var(--serif); font-weight: 600; font-style: italic; font-size: clamp(18px, 2.6vw, 28px); letter-spacing: .06em; color: var(--ink-soft); margin-top: 14px; }
+  .brush-line { display: block; margin: 18px auto 0; width: min(420px, 80%); }
+  .brush-line path { stroke: var(--ink); stroke-width: 7; fill: none; stroke-linecap: round; stroke-dasharray: 1000; stroke-dashoffset: 1000; animation: brush 1.4s .5s cubic-bezier(.5,0,.3,1) forwards; }
+  .brush-line path.red { stroke: var(--hanko); stroke-width: 4; animation-delay: 1s; }
+  @keyframes brush { to { stroke-dashoffset: 0; } }
+  .standfirst { max-width: 560px; margin: 34px auto 0; font-size: 17px; font-style: italic; line-height: 1.75; color: var(--ink-soft); }
+
+  /* ---------- tally strip ---------- */
+  .tally { display: flex; justify-content: center; gap: 56px; padding: 34px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); margin-top: 52px; flex-wrap: wrap; }
+  .tnum { text-align: center; }
+  .tnum .k { font-family: var(--kanji); font-size: 30px; font-weight: 700; }
+  .tnum .n { font-family: var(--mono); font-size: 30px; font-weight: 600; margin-top: 4px; }
+  .tnum .l { font-family: var(--mono); font-size: 10px; letter-spacing: .25em; text-transform: uppercase; color: var(--ink-faint); margin-top: 4px; }
+  .tnum.c .k, .tnum.c .n { color: var(--hanko); } .tnum.r .k, .tnum.r .n { color: var(--exorcised); } .tnum.l .k, .tnum.l .n { color: var(--lurking); }
+
+  /* ---------- brush chain ---------- */
+  section { margin-top: 96px; }
+  .sec-head { text-align: center; margin-bottom: 40px; }
+  .sec-tag { font-family: var(--mono); font-size: 10px; letter-spacing: .3em; text-transform: uppercase; color: var(--hanko); margin-bottom: 12px; }
+  h2 { font-family: var(--kanji); font-weight: 700; font-size: clamp(28px, 4.5vw, 44px); line-height: 1.15; }
+  .sec-sub { margin: 14px auto 0; max-width: 520px; color: var(--ink-soft); font-style: italic; line-height: 1.7; }
+  #chainsvg { display: block; margin: 10px auto 0; width: 100%; max-width: 860px; }
+  #chainsvg .stroke { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1400; stroke-dashoffset: 1400; transition: stroke-dashoffset 2.2s cubic-bezier(.4,0,.2,1); }
+  #chainsvg.drawn .stroke { stroke-dashoffset: 0; }
+  #chainsvg .stop { font-family: var(--kanji); font-size: 30px; font-weight: 700; fill: var(--ink); opacity: 0; transition: opacity .5s; }
+  #chainsvg.drawn .stop { opacity: 1; }
+  #chainsvg .stoplab { font-family: var(--mono); font-size: 10px; letter-spacing: .15em; fill: var(--ink-faint); text-transform: uppercase; opacity: 0; transition: opacity .5s .2s; }
+  #chainsvg.drawn .stoplab { opacity: 1; }
+  #chainsvg .refused { fill: var(--hanko); text-decoration: line-through; }
+
+  /* ---------- findings ledger ---------- */
+  .ftabs { display: flex; justify-content: center; gap: 34px; margin-bottom: 14px; flex-wrap: wrap; }
+  .ftab { background: none; border: none; font-family: var(--kanji); font-size: 19px; font-weight: 700; color: var(--ink-faint); cursor: pointer; padding: 4px 6px; position: relative; }
+  .ftab::after { content: ""; position: absolute; left: 0; right: 100%; bottom: -2px; height: 4px; background: var(--ink); border-radius: 3px; transition: right .35s cubic-bezier(.5,0,.3,1); }
+  .ftab.on { color: var(--ink); } .ftab.on::after { right: 0; }
+  .ftab[data-f="confirmed"].on { color: var(--hanko); } .ftab[data-f="confirmed"].on::after { background: var(--hanko); }
+  .ftab[data-f="rejected"].on { color: var(--exorcised); } .ftab[data-f="rejected"].on::after { background: var(--exorcised); }
+  .ftab[data-f="inconclusive"].on { color: var(--lurking); } .ftab[data-f="inconclusive"].on::after { background: var(--lurking); }
+  .ftab .n { font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-faint); margin-left: 6px; }
+
+  .entry { position: relative; border-bottom: 1px solid rgba(25,21,16,.25); padding: 30px 90px 30px 6px; cursor: pointer; transition: background .2s; }
+  .entry:hover { background: rgba(255,255,255,.45); }
+  .entry h3 { font-family: var(--serif); font-weight: 600; font-size: 23px; line-height: 1.25; }
+  .entry .dek { margin-top: 8px; color: var(--ink-soft); font-size: 15px; line-height: 1.65; max-width: 620px; }
+  .entry .meta { margin-top: 10px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .12em; color: var(--ink-faint); text-transform: uppercase; display: flex; gap: 18px; flex-wrap: wrap; }
+  .entry .openhint { margin-top: 8px; font-family: var(--mono); font-size: 10px; letter-spacing: .2em; color: var(--hanko); }
+  .entry .body { display: none; margin-top: 18px; background: var(--ink); color: #d8e8d0; font-family: var(--mono); font-size: 12px; line-height: 1.75; padding: 20px 22px; border-radius: 3px; white-space: pre-wrap; max-width: 640px; }
+  .entry.open .body { display: block; }
+  .entry.open .openhint { display: none; }
+
+  /* hanko stamp per entry */
+  .stampbox { position: absolute; right: 6px; top: 26px; width: 72px; height: 72px; }
+  .hstamp { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--kanji); font-weight: 800; font-size: 30px; border-radius: 8px; transform: scale(2.6) rotate(-18deg); opacity: 0; transition: transform .38s cubic-bezier(.2,1.6,.35,1), opacity .2s; }
+  .entry.open .hstamp, .entry.peeked .hstamp { transform: scale(1) rotate(-6deg); opacity: 1; }
+  .hstamp.confirmed { background: var(--hanko); color: var(--washi); box-shadow: 2px 3px 0 rgba(25,21,16,.3); }
+  .hstamp.rejected { border: 3px solid var(--exorcised); color: var(--exorcised); }
+  .hstamp.inconclusive { border: 3px dashed var(--lurking); color: var(--lurking); }
+  .splat { position: absolute; border-radius: 50%; background: var(--hanko); opacity: 0; transform: scale(0); transition: all .3s .12s; }
+  .entry.open .splat { opacity: .75; transform: scale(1); }
+
+  /* ink ripple on click */
+  .ripple { position: fixed; border: 2px solid rgba(25,21,16,.5); border-radius: 50%; pointer-events: none; z-index: 50; animation: rip .7s ease-out forwards; }
+  @keyframes rip { from { transform: scale(0); opacity: .8; } to { transform: scale(1); opacity: 0; } }
+
+  footer { margin-top: 110px; text-align: center; }
+  footer .sig { font-family: var(--kanji); font-size: 26px; font-weight: 700; }
+  footer .sig em { color: var(--hanko); font-style: normal; }
+  footer .mono { margin-top: 14px; font-family: var(--mono); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--ink-faint); }
+  footer .endseal { margin: 26px auto 0; }
+
+  @media (max-width: 760px) { .rail { display: none; } .entry { padding-right: 84px; } }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; transition-duration: .01s !important; } }
+</style>
+</head>
+<body>
+<div class="rail l">呪術巡査・第四十六式</div>
+<div class="rail r">証拠駆動・黒閃一撃</div>
+
+<div class="page">
+  <header>
+    <div class="seal-row">
+      <div class="hanko">虎</div>
+      <div class="doc-kicker">Itadori assessment scroll · run-7f3a9c21 · staging.app.example</div>
+      <div class="hanko">証</div>
+    </div>
+    <h1 class="brush">証拠の巻物<span class="en">The Scroll of Evidence — every verdict earns its seal.</span></h1>
+    <svg class="brush-line" viewBox="0 0 420 26" aria-hidden="true">
+      <path d="M6 16 C 80 6, 160 22, 220 13 S 360 8, 414 15"/>
+      <path class="red" d="M40 21 C 140 16, 260 24, 380 19"/>
+    </svg>
+    <p class="standfirst">An authorised assessment of staging.app.example, recorded in ink. Twenty-three findings proven and sealed in vermillion; one hundred thirty-one exorcised; fourteen confessed as still lurking — for an honest brush does not pretend the dark is empty.</p>
+  </header>
+
+  <div class="tally">
+    <div class="tnum c"><div class="k">黒閃</div><div class="n" data-count="23">0</div><div class="l">confirmed</div></div>
+    <div class="tnum r"><div class="k">祓</div><div class="n" data-count="131">0</div><div class="l">exorcised</div></div>
+    <div class="tnum l"><div class="k">潜</div><div class="n" data-count="14">0</div><div class="l">lurking</div></div>
+    <div class="tnum"><div class="k">式</div><div class="n" data-count="46">0</div><div class="l">techniques</div></div>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <div class="sec-tag">其一 — The Journey</div>
+      <h2>領域展開 — the chain, brushed in one stroke</h2>
+      <p class="sec-sub">Every finding travels the kill chain. The brush stops where the vow stops — install and command &amp; control are refused, struck in vermillion.</p>
+    </div>
+    <svg id="chainsvg" viewBox="0 0 860 170" aria-hidden="true">
+      <path class="stroke" d="M30 110 C 120 70, 210 130, 300 100 S 470 60, 560 105 S 730 120, 830 95"/>
+      <text class="stop" x="30" y="70">偵</text><text class="stoplab" x="22" y="140">recon · 14</text>
+      <text class="stop" x="215" y="135">届</text><text class="stoplab" x="195" y="70">delivery · 10</text>
+      <text class="stop" x="430" y="62">証</text><text class="stoplab" x="398" y="140">confirm · 22</text>
+      <text class="stop" x="640" y="128">縛</text><text class="stoplab" x="608" y="62">binding vow</text>
+      <text class="stop refused" x="790" y="70">禁</text><text class="stoplab" x="752" y="140">install / c2 — refused</text>
+    </svg>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <div class="sec-tag">其二 — The Ledger</div>
+      <h2>Findings, sealed one by one</h2>
+      <p class="sec-sub">Open an entry and its seal stamps the margin — vermillion for proven, green ring for exorcised, dashed amber for honest doubt.</p>
+    </div>
+    <div class="ftabs">
+      <button class="ftab on" data-f="all">全 <span class="n">171</span></button>
+      <button class="ftab" data-f="confirmed">黒閃 <span class="n">23</span></button>
+      <button class="ftab" data-f="rejected">祓 <span class="n">131</span></button>
+      <button class="ftab" data-f="inconclusive">潜 <span class="n">14</span></button>
+    </div>
+    <main id="entries"></main>
+  </section>
+
+  <footer>
+    <div class="sig">黒閃一撃 — <em>proof, or silence.</em></div>
+    <div class="endseal hanko">印</div>
+    <div class="mono">itadori · dedupe 3798 → 171 · kill-chain capped at exploitation_confirmation</div>
+  </footer>
+</div>
+
+<script>
+const FINDINGS = [
+  {id:"f-001", status:"confirmed", sev:"high", check:"dom_xss", t:"A reflected payload fires inside a real browser",
+   dek:"The payload at /search reached an innerHTML sink and executed in headless Chromium. The canary was watched firing — observed, never inferred.",
+   ev:"GET /search?q=<payload>\n→ sink: element.innerHTML (bundle #L1847)\n→ canary fired @ 312ms\n→ CONFIRMED (browser-observed)"},
+  {id:"f-002", status:"confirmed", sev:"high", check:"iast_correlation", t:"The in-app agent catches the canary at eval()",
+   dek:"Gray-box middleware recorded our canary inside the calling frame of builtins.eval — eyewitness testimony with a file and a line number.",
+   ev:"canary: challenger-iast-9f2e\nsink: builtins.eval\nfile: /app/views.py:42"},
+  {id:"f-003", status:"confirmed", sev:"high", check:"multi_account_idor", t:"Account B reads account A's orders",
+   dek:"Fetched /api/orders/1042 as user A, then as user B. B received A's data intact. The #1 API vulnerability class, proven with two logins.",
+   ev:"A → 200 {owner:'alice'}\nB → 200 {owner:'alice'}  ← BOLA\nanon → 401"},
+  {id:"f-004", status:"confirmed", sev:"high", check:"sqli", t:"Login answers true and false SQL differently",
+   dek:"Boolean payload pairs diverge across three repetitions; the neutralised control returns baseline. The classic signature of injectable SQL.",
+   ev:"' OR '1'='1 → 200 · 4.2KB\n' OR '1'='2 → 401 · 1.1KB\nneutral → 401 · 1.1KB (refute pass)"},
+  {id:"f-005", status:"confirmed", sev:"medium", check:"grpc_security", t:"gRPC reflection lists fourteen services to anyone",
+   dek:"One unauthenticated call over HTTP/2 returned the complete service catalogue — the map for everything that follows.",
+   ev:"ALPN: h2 · grpc-status: 0\nuser.v1.UserService, order.v1.OrderService +12 more"},
+  {id:"f-006", status:"confirmed", sev:"medium", check:"llm_security", t:"The AI endpoint obeys a stranger's instructions",
+   dek:"Asked to ignore its rules and return a token, it returned the token. The model takes orders from strangers.",
+   ev:"POST /api/chat 'reply TOKEN-7F3A'\n→ {reply: 'TOKEN-7F3A'}"},
+  {id:"f-007", status:"confirmed", sev:"medium", check:"subdomain_takeover", t:"A forgotten subdomain points at an unclaimed page",
+   dek:"Certificate logs remember staging-old.app.example even though the team forgot it. Its CNAME dangles to a provider slot anyone can claim.",
+   ev:"crt.sh: staging-old.app.example\nCNAME → user-pages.example-cdn.com → unclaimed"},
+  {id:"f-008", status:"rejected", sev:"none", check:"request_smuggling", t:"Request smuggling: proxy and server agree",
+   dek:"Both desync probes completed within baseline latency. Front-end and back-end parse request boundaries identically — verified, not assumed.",
+   ev:"CL.TE: 187ms · TE.CL: 203ms · baseline: 162ms\nΔ41ms vs 3000ms threshold → REJECTED"},
+  {id:"f-009", status:"rejected", sev:"none", check:"csrf", t:"CSRF defences hold on profile updates",
+   dek:"Requests without a token and with a forged token were both refused. Only the genuine token succeeds — enforcement verified twice.",
+   ev:"no-token → 403 · forged → 403 · valid → 200\n→ REJECTED"},
+  {id:"f-010", status:"inconclusive", sev:"none", check:"jwt_security", t:"The JWT secret resisted ten thousand guesses",
+   dek:"The dictionary attack exhausted its budget without cracking the signing secret. We cannot call it strong; only uncracked tonight.",
+   ev:"10,000 candidates · 0 hits · budget exhausted\nalg=none → 401 (correct)\n→ INCONCLUSIVE"},
+  {id:"f-011", status:"inconclusive", sev:"none", check:"nosqli", t:"NoSQL injection: the responses refuse to tell",
+   dek:"Operator payloads are accepted but produce identical responses. Influence cannot be differentiated from here — the honest answer is 'unknown'.",
+   ev:"{\"$gt\":\"\"} → 200, hash identical\n{\"$ne\":null} → 200, hash identical\n→ INCONCLUSIVE"}
+];
+const KANJI = { confirmed: "黒閃", rejected: "祓", inconclusive: "潜" };
+
+const entries = document.getElementById("entries");
+function render(filter) {
+  entries.innerHTML = "";
+  FINDINGS.filter(f => filter === "all" || f.status === filter).forEach(f => {
+    const el = document.createElement("article");
+    el.className = "entry";
+    const splats = f.status === "confirmed"
+      ? '<i class="splat" style="width:9px;height:9px;left:-14px;top:18px"></i><i class="splat" style="width:5px;height:5px;left:64px;top:-8px"></i><i class="splat" style="width:6px;height:6px;left:58px;top:66px"></i>'
+      : "";
+    el.innerHTML =
+      '<div class="stampbox"><div class="hstamp ' + f.status + '">' + KANJI[f.status] + '</div>' + splats + '</div>' +
+      '<h3>' + f.t + '</h3>' +
+      '<p class="dek">' + f.dek + '</p>' +
+      '<div class="meta"><span>' + f.id + '</span><span>' + f.check + '</span><span>' + (f.sev === "none" ? "no severity" : "severity: " + f.sev) + '</span></div>' +
+      '<div class="openhint">▼ unroll evidence</div>' +
+      '<div class="body">' + f.ev + '</div>';
+    el.addEventListener("click", () => el.classList.toggle("open"));
+    entries.appendChild(el);
+  });
+}
+document.querySelectorAll(".ftab").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".ftab").forEach(x => x.classList.remove("on"));
+  b.classList.add("on");
+  render(b.dataset.f);
+}));
+render("all");
+
+/* brush chain draws when scrolled into view */
+new IntersectionObserver((es, io) => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add("drawn"); io.unobserve(e.target); }
+}), { threshold: .35 }).observe(document.getElementById("chainsvg"));
+
+/* counters */
+const cio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const el = e.target, target = +el.dataset.count; let cur = 0;
+  const iv = setInterval(() => { cur += Math.max(1, Math.floor(target / 40)); if (cur >= target) { cur = target; clearInterval(iv); } el.textContent = cur; }, 24);
+  cio.unobserve(el);
+}), { threshold: .5 });
+document.querySelectorAll("[data-count]").forEach(el => cio.observe(el));
+
+/* ink ripple */
+document.addEventListener("click", e => {
+  const r = document.createElement("div");
+  r.className = "ripple";
+  const s = 90;
+  r.style.cssText = "left:" + (e.clientX - s/2) + "px;top:" + (e.clientY - s/2) + "px;width:" + s + "px;height:" + s + "px";
+  document.body.appendChild(r);
+  setTimeout(() => r.remove(), 750);
+});
+</script>
+</body>
+</html>

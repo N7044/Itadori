@@ -1,0 +1,27 @@
+# dependencies / virtualenvs
+node_modules/
+.venv/
+venv/
+
+# runtime data: scan reports, sqlite stores, intel caches (209M+ of local artifacts)
+data/
+
+# build outputs
+dist/
+build/
+*.egg-info/
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# secrets — never commit
+.env
+.env.*
+*.pem
+*.key
+
+# embedded test fixture with its own .git
+gitscan-demo/

@@ -1,0 +1,15 @@
+authorization:
+  acknowledged: false
+scope:
+  allowed_hosts:
+  - lab.test
+  allowed_ports_by_scheme:
+    https:
+    - 443
+  allowed_schemes:
+  - https
+storage:
+  database: temp_test\data\scans.sqlite3
+  directory: temp_test\data
+targets:
+- https://lab.test/

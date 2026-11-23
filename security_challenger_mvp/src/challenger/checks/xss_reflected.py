@@ -1,0 +1,512 @@
+import html
+import urllib.parse
+import uuid
+
+from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
+from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
+from challenger.net.transport import Target
+
+
+class XSSReflectedCheck(Check):
+    """Reflected Cross-Site Scripting (XSS) Detection Check.
+
+    SAFETY & OPERATIONAL GUARANTEES:
+    - Disabled by default; requires explicit opt-in (checks.xss.enabled) and authorization.acknowledged.
+    - INERT PAYLOADS ONLY: Probes send unique synthetic XML/HTML markers (e.g. <challenger-xss-{token}>).
+    - NEVER sends executable JavaScript, event handlers (onload, onerror), or exploit payloads.
+    - Detection is purely syntactic: checks whether the inert marker is reflected unescaped in response.
+    - Context classifier differentiates script context (High severity) from attribute/HTML context (Medium severity).
+    - Strictly tests parameters present in target query string or explicitly listed in config.
+    - Evidence captures only the marker, parameter name, classified context, and max 200 chars of surrounding snippet.
+      Full response bodies and cookies are NEVER stored.
+    """
+
+    name: str = "xss"
+    required: bool = False
+
+    def run(self, ctx: CheckContext) -> CheckResult:
+        if not getattr(ctx.config.checks, "xss", None) or not ctx.config.checks.xss.enabled:
+            return CheckResult()
+
+        if not ctx.config.authorization.acknowledged:
+            return CheckResult(
+                findings=[
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="authorization_required",
+                        message="Active injection testing requires explicit authorization.acknowledged=true",
+                    )
+                ]
+            )
+
+        if ctx.transport is None:
+            return CheckResult(
+                findings=[
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="transport_unavailable",
+                        message="Transport not provided in check context",
+                    )
+                ]
+            )
+
+        # 1. Identify candidate parameters
+        candidate_params: list[str] = []
+        if ctx.target.query:
+            qsl = urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
+            for k, _ in qsl:
+                if k not in candidate_params:
+                    candidate_params.append(k)
+
+        config_params = getattr(ctx.config.checks.xss, "parameters", None) or []
+        for p in config_params:
+            if p not in candidate_params:
+                candidate_params.append(p)
+
+        observations: list[Observation] = []
+        findings: list[Finding] = []
+
+        stored_enabled = getattr(ctx.config.checks.xss, "stored_check_enabled", False)
+        form_ep = getattr(ctx.config.checks.xss, "stored_form_endpoint", None)
+        readback_url = getattr(ctx.config.checks.xss, "stored_readback_url", None)
+
+        if not candidate_params and not (stored_enabled and form_ep and readback_url):
+            # No parameters and no stored XSS configured
+            return CheckResult()
+
+        # 2. Baseline request verification (if reflected candidate params present)
+        if candidate_params:
+            baseline_resp = ctx.response
+            if baseline_resp is None:
+                try:
+                    baseline_resp = ctx.transport.request("GET", ctx.target)
+                except Exception as exc:
+                    return CheckResult(
+                        findings=[
+                            make_error_finding(
+                                ctx,
+                                check_name=self.name,
+                                reason_code="baseline_request_failed",
+                                message=f"Baseline request failed: {exc}",
+                            )
+                        ]
+                    )
+
+        # 3. Probe each parameter with an inert marker
+        for param in candidate_params:
+            token = uuid.uuid4().hex[:8]
+            marker = f"<challenger-xss-{token}>"
+
+            # Build query with marker
+            existing_qsl = (
+                urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
+                if ctx.target.query
+                else []
+            )
+            has_param = False
+            new_qsl: list[tuple[str, str]] = []
+            for k, v in existing_qsl:
+                if k == param:
+                    new_qsl.append((k, marker))
+                    has_param = True
+                else:
+                    new_qsl.append((k, v))
+            if not has_param:
+                new_qsl.append((param, marker))
+
+            probe_query = urllib.parse.urlencode(new_qsl)
+            probe_target = Target(
+                scheme=ctx.target.scheme,
+                hostname=ctx.target.hostname,
+                port=ctx.target.port,
+                path=ctx.target.path,
+                query=probe_query,
+            )
+
+            try:
+                probe_resp = ctx.transport.request("GET", probe_target)
+            except Exception as exc:
+                err_obs = Observation(
+                    id=f"{ctx.run_id}-obs-xss-{param}-{uuid.uuid4().hex[:6]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="xss_probe_error",
+                    evidence={
+                        "parameter": param,
+                        "error": str(exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"XSS probe for parameter '{param}' failed: {exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
+            body_text = probe_resp.body.decode("utf-8", errors="replace")
+            escaped_variants = [
+                f"&lt;challenger-xss-{token}&gt;",
+                f"&#60;challenger-xss-{token}&#62;",
+                f"&#x3c;challenger-xss-{token}&#x3e;",
+                f"&#x3C;challenger-xss-{token}&#x3E;",
+                html.escape(marker),
+            ]
+
+            obs_id = f"{ctx.run_id}-obs-xss-{param}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-xss-{param}"
+            stable_key = f"xss_{param}"
+
+            # Content-type evaluation: only text/html and application/xhtml+xml can be confirmed
+            ct_headers = probe_resp.get_all("content-type")
+            ct_raw = ct_headers[0].split(";")[0].strip().lower() if ct_headers else ""
+            is_html_content_type = ct_raw in ("text/html", "application/xhtml+xml")
+
+            if marker in body_text:
+                idx = body_text.find(marker)
+                snip_start = max(0, idx - 50)
+                snip_end = min(len(body_text), idx + len(marker) + 50)
+                snippet = body_text[snip_start:snip_end][:200]
+
+                if not is_html_content_type:
+                    # Non-HTML content type (e.g. application/json, text/plain) cannot be confirmed
+                    obs = Observation(
+                        id=obs_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        kind="xss_non_html_reflection",
+                        evidence={
+                            "parameter": param,
+                            "marker": marker,
+                            "content_type": ct_raw,
+                            "surrounding_snippet": snippet,
+                        },
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                    observations.append(obs)
+
+                    findings.append(
+                        Finding(
+                            id=finding_id,
+                            run_id=ctx.run_id,
+                            check=self.name,
+                            status=FindingStatus.rejected,
+                            severity=None,
+                            confidence=Confidence.high,
+                            rationale=(
+                                f"Inert probe marker for parameter '{param}' was reflected in non-HTML response "
+                                f"({ct_raw or 'missing Content-Type'}); not an executable HTML context. "
+                                "Script execution is not tested; this finding shows unescaped reflection only."
+                            ),
+                            verification_predicate="content_type_is_html == False",
+                            observation_ids=[obs_id],
+                            reason_code="non_html_content_type",
+                            timestamp=ctx.current_iso_timestamp,
+                            rule_id="xss_reflected",
+                            target_origin=ctx.target.origin,
+                            stable_key=stable_key,
+                        )
+                    )
+                else:
+                    # Unescaped reflection detected in HTML context
+                    before = body_text[:idx].lower()
+                    disclaimer = "Script execution is not tested; this finding shows unescaped reflection only."
+
+                    # Context classification
+                    last_script_open = before.rfind("<script")
+                    last_script_close = before.rfind("</script")
+
+                    if last_script_open != -1 and last_script_open > last_script_close:
+                        context = "script"
+                        severity = Severity.high
+                        rationale = (
+                            f"Inert probe marker for parameter '{param}' reflected unescaped inside executable "
+                            f"script context. {disclaimer}"
+                        )
+                    else:
+                        last_tag_open = before.rfind("<")
+                        last_tag_close = before.rfind(">")
+                        if last_tag_open != -1 and last_tag_open > last_tag_close:
+                            context = "attribute"
+                            severity = Severity.medium
+                            rationale = (
+                                f"Inert probe marker for parameter '{param}' reflected unescaped inside HTML "
+                                f"attribute/tag context. {disclaimer}"
+                            )
+                        else:
+                            context = "html"
+                            severity = Severity.medium
+                            rationale = (
+                                f"Inert probe marker for parameter '{param}' reflected unescaped in HTML body "
+                                f"context. {disclaimer}"
+                            )
+
+                    obs = Observation(
+                        id=obs_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        kind="xss_reflection_detected",
+                        evidence={
+                            "parameter": param,
+                            "marker": marker,
+                            "context": context,
+                            "content_type": ct_raw,
+                            "surrounding_snippet": snippet,
+                        },
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                    observations.append(obs)
+
+                    # Optional unified verification: refute-vote protocol.
+                    final_status = FindingStatus.confirmed
+                    final_reason = "xss_marker_reflected"
+                    final_rationale = rationale
+                    verification_cfg = getattr(ctx.config, "verification", None)
+                    if verification_cfg is not None and verification_cfg.refute_votes_enabled:
+                        from challenger.verification import RefuteVerdict, run_refute_votes
+
+                        outcome = run_refute_votes(
+                            ctx,
+                            param=param,
+                            signal_fn=lambda r: marker in r.body.decode("utf-8", errors="replace"),
+                            retries=verification_cfg.retries,
+                            backoff_seconds=verification_cfg.backoff_seconds,
+                        )
+                        obs.evidence["refute_votes"] = [
+                            {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
+                            for v in outcome.votes
+                        ]
+                        if outcome.verdict is RefuteVerdict.REFUTED:
+                            final_status = FindingStatus.rejected
+                            severity = None
+                            final_reason = "xss_refute_vote_reproduced"
+                            final_rationale = (
+                                f"Marker reflection for parameter '{param}' was refuted: the endpoint "
+                                "reproduces the signal for inert/canary values, so reflection is not "
+                                "proof of injection."
+                            )
+                        elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
+                            final_status = FindingStatus.inconclusive
+                            severity = None
+                            final_reason = "xss_target_unhealthy"
+                            final_rationale = (
+                                f"Marker reflection for parameter '{param}' could not be verified: "
+                                "target became unhealthy during refute-vote baseline repeat."
+                            )
+
+                    findings.append(
+                        Finding(
+                            id=finding_id,
+                            run_id=ctx.run_id,
+                            check=self.name,
+                            status=final_status,
+                            severity=severity,
+                            confidence=Confidence.high,
+                            rationale=final_rationale,
+                            verification_predicate="probe_marker_reflected_unescaped == True",
+                            observation_ids=[obs_id],
+                            reason_code=final_reason,
+                            timestamp=ctx.current_iso_timestamp,
+                            rule_id="xss_reflected",
+                            target_origin=ctx.target.origin,
+                            stable_key=stable_key,
+                        )
+                    )
+            else:
+                # Marker not reflected unescaped. Check if escaped or absent.
+                is_escaped = any(ev in body_text for ev in escaped_variants) or (
+                    token in body_text and marker not in body_text
+                )
+                reason_code = "xss_marker_escaped" if is_escaped else "xss_marker_not_reflected"
+                rationale = (
+                    f"Probe marker for parameter '{param}' was properly sanitized or escaped in response"
+                    if is_escaped
+                    else f"Probe marker for parameter '{param}' was not reflected in response"
+                )
+
+                obs = Observation(
+                    id=obs_id,
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="xss_probe_result",
+                    evidence={
+                        "parameter": param,
+                        "marker": marker,
+                        "escaped": is_escaped,
+                        "reflected": False,
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(obs)
+
+                findings.append(
+                    Finding(
+                        id=finding_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        status=FindingStatus.rejected,
+                        severity=None,
+                        confidence=Confidence.high,
+                        rationale=rationale,
+                        verification_predicate="probe_marker_reflected_unescaped == False",
+                        observation_ids=[obs_id],
+                        reason_code=reason_code,
+                        timestamp=ctx.current_iso_timestamp,
+                        rule_id="xss_reflected",
+                        target_origin=ctx.target.origin,
+                        stable_key=stable_key,
+                    )
+                )
+
+        # 4. Optional Stored-Context Mode (Task J2)
+        if stored_enabled and form_ep and readback_url:
+            param = getattr(ctx.config.checks.xss, "stored_param", "content")
+            token = uuid.uuid4().hex[:8]
+            marker = f"<challenger-xss-{token}>"
+
+            def _parse_endpoint_to_target(ep: str) -> Target:
+                if ep.startswith("http://") or ep.startswith("https://"):
+                    p = urllib.parse.urlsplit(ep)
+                    port = p.port or (443 if p.scheme == "https" else 80)
+                    return Target(scheme=p.scheme, hostname=p.hostname or ctx.target.hostname, port=port, path=p.path or "/", query=p.query)
+                else:
+                    return Target(scheme=ctx.target.scheme, hostname=ctx.target.hostname, port=ctx.target.port, path="/" + ep.lstrip("/"))
+
+            form_target = _parse_endpoint_to_target(form_ep)
+            readback_target = _parse_endpoint_to_target(readback_url)
+
+            # Request 1: Submit marker via POST to form endpoint
+            post_ok = True
+            try:
+                post_body = urllib.parse.urlencode({param: marker}).encode("utf-8")
+                ctx.transport.request(
+                    "POST",
+                    form_target,
+                    headers=[("Content-Type", "application/x-www-form-urlencoded")],
+                    body=post_body,
+                )
+            except Exception:
+                post_ok = False
+
+            # Request 2: Read back from readback URL
+            stored_obs_id = f"{ctx.run_id}-obs-stored-xss-{token}"
+            stored_find_id = f"{ctx.run_id}-find-stored-xss"
+            stored_stable_key = f"stored_xss_{form_ep}_{readback_url}"
+
+            if post_ok:
+                try:
+                    read_resp = ctx.transport.request("GET", readback_target)
+                    ct_list = read_resp.get_all("Content-Type") if hasattr(read_resp, "get_all") else []
+                    ct_raw = ct_list[0] if ct_list else ""
+                    is_html = "text/html" in ct_raw.lower() or "application/xhtml+xml" in ct_raw.lower()
+                    body_text = (read_resp.body or b"").decode("utf-8", errors="replace")
+
+                    if marker in body_text:
+                        if not is_html:
+                            # Reflected in non-HTML -> rejected
+                            obs = Observation(
+                                id=stored_obs_id,
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                kind="stored_xss_non_html",
+                                evidence={
+                                    "form_endpoint": form_ep,
+                                    "readback_url": readback_url,
+                                    "marker": marker,
+                                    "content_type": ct_raw,
+                                },
+                                timestamp=ctx.current_iso_timestamp,
+                            )
+                            observations.append(obs)
+                            findings.append(
+                                Finding(
+                                    id=stored_find_id,
+                                    run_id=ctx.run_id,
+                                    check=self.name,
+                                    status=FindingStatus.rejected,
+                                    severity=None,
+                                    confidence=Confidence.high,
+                                    rationale=f"Inert marker was reflected in stored readback URL, but Content-Type is '{ct_raw}' (non-HTML); HTML injection is not possible",
+                                    verification_predicate="stored_marker_reflected_unescaped == False",
+                                    observation_ids=[obs.id],
+                                    reason_code="non_html_content_type",
+                                    timestamp=ctx.current_iso_timestamp,
+                                    rule_id="xss_stored_marker_reflected",
+                                    target_origin=ctx.target.origin,
+                                    stable_key=stored_stable_key,
+                                )
+                            )
+                        else:
+                            # Classified context
+                            idx = body_text.find(marker)
+                            snippet = body_text[max(0, idx - 50) : min(len(body_text), idx + len(marker) + 50)].strip()[:200]
+                            lower_before = body_text[:idx].lower()
+                            in_script = ("<script" in lower_before) and (lower_before.rfind("<script") > lower_before.rfind("</script"))
+
+                            severity = Severity.high if in_script else Severity.medium
+                            ctx_desc = "script tag" if in_script else "HTML content"
+
+                            obs = Observation(
+                                id=stored_obs_id,
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                kind="stored_xss_reflection_detected",
+                                evidence={
+                                    "form_endpoint": form_ep,
+                                    "readback_url": readback_url,
+                                    "marker": marker,
+                                    "context": ctx_desc,
+                                    "surrounding_snippet": snippet,
+                                },
+                                timestamp=ctx.current_iso_timestamp,
+                            )
+                            observations.append(obs)
+                            findings.append(
+                                Finding(
+                                    id=stored_find_id,
+                                    run_id=ctx.run_id,
+                                    check=self.name,
+                                    status=FindingStatus.confirmed,
+                                    severity=severity,
+                                    confidence=Confidence.high,
+                                    rationale=f"Inert marker submitted to '{form_ep}' was stored and reflected unescaped in {ctx_desc} on readback page '{readback_url}'. Script execution was not tested. (CWE-79)",
+                                    verification_predicate="stored_marker_reflected_unescaped == True",
+                                    observation_ids=[obs.id],
+                                    reason_code="stored_xss_marker_reflected",
+                                    timestamp=ctx.current_iso_timestamp,
+                                    rule_id="xss_stored_marker_reflected",
+                                    target_origin=ctx.target.origin,
+                                    stable_key=stored_stable_key,
+                                    references=["CWE-79"],
+                                )
+                            )
+                    else:
+                        findings.append(
+                            Finding(
+                                id=stored_find_id,
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                status=FindingStatus.rejected,
+                                severity=None,
+                                confidence=Confidence.high,
+                                rationale=f"Inert marker submitted to '{form_ep}' was not reflected in readback page '{readback_url}'",
+                                verification_predicate="stored_marker_reflected_unescaped == False",
+                                observation_ids=[],
+                                reason_code="stored_xss_not_reflected",
+                                timestamp=ctx.current_iso_timestamp,
+                                rule_id="xss_stored_marker_reflected",
+                                target_origin=ctx.target.origin,
+                                stable_key=stored_stable_key,
+                            )
+                        )
+                except Exception:
+                    pass
+
+        return CheckResult(observations=observations, findings=findings)

@@ -1,0 +1,10 @@
+﻿git : Cloning into 'D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\compare\sukuna'...
+At D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\compare\run_sukuna.ps1:11 char:16
++ $cloneOutput = git clone $RepoUrl $DestDir 2>&1 | Out-String
++                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Cloning into 'D...pare\sukuna'...:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+remote: Repository not found.
+fatal: repository 'https://github.com/OpenScanAI/Sukuna/' not found
+

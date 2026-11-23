@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI — Find the Threats Beneath the Surface</title>
+<meta name="description" content="An evidence-driven security assessment platform built to discover, verify, and explain vulnerabilities with precision.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/brand.css">
+<style>
+  :root { --serif-accent: "Shippori Mincho", serif; }
+
+  body { overflow-x: hidden; }
+
+  /* ---------- nav ---------- */
+  .nav {
+    position: fixed; inset: 0 0 auto 0; z-index: 50;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px var(--margin);
+    background: color-mix(in srgb, var(--ground) 82%, transparent);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid transparent;
+    transition: border-color .3s;
+  }
+  .nav.scrolled { border-bottom-color: var(--line); }
+  .wordmark { display: flex; align-items: center; gap: 12px; font-family: var(--font-display); font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+  .wordmark svg { display: block; }
+  .wordmark .jp { font-family: var(--serif-accent); color: var(--vermilion); font-size: 15px; margin-left: 2px; }
+  .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14.5px; }
+  .nav-links a { color: var(--ink-2); transition: color .2s; }
+  .nav-links a:hover { color: var(--ink); }
+  .nav-cta { padding: 10px 20px; font-size: 14px; }
+  @media (max-width: 860px) { .nav-links a:not(.nav-cta) { display: none; } }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; min-height: 100vh; display: flex; align-items: center; }
+  #roots-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .hero-inner { position: relative; z-index: 2; padding: 140px var(--margin) 80px; max-width: 980px; pointer-events: none; }
+  .hero-inner .btn, .hero-inner .probe-hint { pointer-events: auto; }
+  .hero h1 { font-size: clamp(44px, 7.2vw, 96px); line-height: 0.98; letter-spacing: -0.04em; max-width: 12ch; }
+  .hero h1 .char { display: inline-block; }
+  .hero-sub { margin-top: 34px; font-size: clamp(16px, 1.6vw, 20px); color: var(--ink-2); max-width: 52ch; }
+  .hero-actions { margin-top: 44px; display: flex; gap: 16px; flex-wrap: wrap; }
+  .probe-hint { margin-top: 26px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); letter-spacing: 0.05em; }
+  .hero-scroll { position: absolute; bottom: 28px; left: var(--margin); z-index: 2; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); letter-spacing: 0.14em; display: flex; align-items: center; gap: 12px; }
+  .hero-scroll::after { content: ""; width: 44px; height: 1px; background: var(--ink-3); animation: scrollpulse 2.2s infinite; }
+  @keyframes scrollpulse { 50% { opacity: 0.2; } }
+
+  /* ---------- generic section frame ---------- */
+  section.block { padding: 0 var(--margin); margin: var(--section-gap) auto 0; max-width: 1280px; }
+  .block h2 { font-size: clamp(30px, 4vw, 52px); max-width: 18ch; }
+  .block .lead { margin-top: 22px; font-size: 18px; color: var(--ink-2); max-width: 56ch; }
+  .kanji-mark { font-family: var(--serif-accent); color: var(--vermilion); font-size: clamp(40px,5vw,64px); line-height: 1; user-select: none; }
+
+  /* ---------- proof model ---------- */
+  .proof-grid { margin-top: 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--line); border: 1px solid var(--line); }
+  .proof-cell { background: var(--ground-2); padding: 34px 30px 40px; position: relative; }
+  .proof-cell h3 { font-size: 22px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px; }
+  .proof-cell p { color: var(--ink-2); font-size: 15px; }
+  .proof-cell .mono-sample { margin-top: 20px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); white-space: pre; overflow-x: auto; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .dot.c { background: var(--confirmed); } .dot.r { background: var(--inconclusive); } .dot.i { background: var(--warning); }
+  @media (max-width: 900px) { .proof-grid { grid-template-columns: 1fr; } }
+
+  /* ---------- capabilities ---------- */
+  .caps { margin-top: 56px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: start; }
+  .phase-list { display: flex; flex-direction: column; }
+  .phase { padding: 22px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 44px 1fr auto; gap: 18px; align-items: baseline; cursor: pointer; }
+  .phase:last-child { border-bottom: 1px solid var(--line); }
+  .phase .kanji { font-family: var(--serif-accent); font-size: 26px; color: var(--leaf); transition: color .3s; }
+  .phase:hover .kanji { color: var(--vermilion); }
+  .phase h3 { font-size: 19px; }
+  .phase small { display: block; margin-top: 6px; color: var(--ink-2); font-size: 14px; font-weight: 400; letter-spacing: 0; font-family: var(--font-ui); }
+  .phase .count { font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); }
+  .phase.struck { opacity: 0.45; }
+  .phase.struck h3 { text-decoration: line-through; text-decoration-color: var(--vermilion); text-decoration-thickness: 2px; }
+  .caps-side { position: sticky; top: 110px; }
+  .caps-stat { border: 1px solid var(--line); background: var(--ground-2); padding: 34px; }
+  .caps-stat .big { font-family: var(--font-display); font-size: clamp(56px, 6vw, 88px); font-weight: 700; letter-spacing: -0.04em; color: var(--ink); line-height: 1; }
+  .caps-stat .lbl { margin-top: 8px; color: var(--ink-2); font-size: 15px; }
+  .caps-checks { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 960px) { .caps { grid-template-columns: 1fr; } .caps-side { position: static; } }
+
+  /* ---------- evidence specimen ---------- */
+  .specimen { margin-top: 56px; border: 1px solid var(--line); background: var(--ground-2); }
+  .specimen-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 22px 26px; border-bottom: 1px solid var(--line); }
+  .specimen-head h3 { font-size: 17px; margin-right: auto; }
+  .specimen pre { padding: 26px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7; color: var(--ink-2); overflow-x: auto; }
+  .specimen .k { color: var(--leaf); } .specimen .s { color: var(--ink); } .specimen .v { color: var(--vermilion); }
+
+  /* ---------- formats ---------- */
+  .formats { margin-top: 48px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; background: var(--line); border: 1px solid var(--line); }
+  .fmt { background: var(--ground-2); padding: 26px 12px; text-align: center; font-family: var(--font-mono); font-size: 13px; color: var(--ink-2); transition: background .25s, color .25s; }
+  .fmt:hover { background: var(--panel-2); color: var(--vermilion); }
+  @media (max-width: 760px) { .formats { grid-template-columns: repeat(3, 1fr); } }
+
+  /* ---------- close ---------- */
+  .close-cta { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: end; }
+  @media (max-width: 800px) { .close-cta { grid-template-columns: 1fr; } }
+  footer { margin-top: var(--section-gap); border-top: 1px solid var(--line); padding: 44px var(--margin) 60px; display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; align-items: center; color: var(--ink-3); font-size: 13.5px; }
+  footer .wordmark { font-size: 15px; }
+</style>
+</head>
+<body>
+<script>document.body.classList.add('js');</script>
+
+<nav class="nav" id="nav">
+  <a class="wordmark" href="index.html" aria-label="ITADORI home">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      <path d="M13 2v9M13 11c0 4-4 5-7 9M13 11c0 4 4 5 7 9M13 11v13M13 15c-2 1-3 3-3 6M13 15c2 1 3 3 3 6" stroke="#7fa05c" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="13" cy="2" r="2" fill="#e2432e"/>
+    </svg>
+    ITADORI<span class="jp">虎杖</span>
+  </a>
+  <div class="nav-links">
+    <a href="#proof">Proof</a>
+    <a href="#capabilities">Capabilities</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#reports">Reports</a>
+    <a class="btn btn-primary nav-cta" href="app.html">Launch Scanner</a>
+  </div>
+</nav>
+
+<header class="hero" id="hero">
+  <canvas id="roots-canvas" aria-label="Interactive 3D root network — move your cursor, click to send a scan pulse"></canvas>
+  <div class="hero-inner">
+    <h1 id="hero-headline">Find the Threats Beneath the Surface.</h1>
+    <p class="hero-sub" id="hero-sub">An evidence-driven security assessment platform built to discover, verify, and explain vulnerabilities with precision.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" id="cta-launch" href="app.html">Launch Scanner</a>
+      <a class="btn btn-ghost" id="cta-explore" href="#proof">Explore Capabilities</a>
+    </div>
+    <p class="probe-hint">// the network is live — move your cursor, click anywhere to send a scan pulse</p>
+  </div>
+  <div class="hero-scroll">SCROLL — ROOTS BECOME THE ATTACK SURFACE</div>
+</header>
+
+<main>
+  <!-- THE PROOF MODEL -->
+  <section class="block" id="proof">
+    <div class="kanji-mark rv" aria-hidden="true">証拠</div>
+    <h2 class="rv">Every claim carries evidence. Every rejection is shown.</h2>
+    <p class="lead rv">Scanners shout. ITADORI proves. Each finding is a verdict with a verification predicate and the HTTP trail behind it — and the work that disproved a weakness is shown alongside the work that confirmed one.</p>
+    <div class="proof-grid">
+      <div class="proof-cell rv">
+        <h3><span class="dot c"></span>Confirmed</h3>
+        <p>The weakness was reproduced under controlled conditions. The proof — request, response, predicate — is attached and re-runnable.</p>
+        <div class="mono-sample">status: confirmed
+predicate: reflected_marker_executed == true
+evidence: obs-7f3a… (GET /search?q=…)</div>
+      </div>
+      <div class="proof-cell rv">
+        <h3><span class="dot r"></span>Rejected</h3>
+        <p>The attack was attempted and the target held. A refute-vote protocol replays the baseline and a neutralised payload before anything is called safe.</p>
+        <div class="mono-sample">status: rejected
+reason_code: csp_blocks_inline_execution
+refute_votes: [baseline_clean, canary_absent]</div>
+      </div>
+      <div class="proof-cell rv">
+        <h3><span class="dot i"></span>Inconclusive</h3>
+        <p>The evidence does not decide. ITADORI says so — with what was tried and what would settle it — instead of rounding up to a finding.</p>
+        <div class="mono-sample">status: inconclusive
+missing: out_of_band_callback
+next: enable public OAST listener</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CAPABILITIES / KILL CHAIN -->
+  <section class="block" id="capabilities">
+    <div class="kanji-mark rv" aria-hidden="true">根</div>
+    <h2 class="rv">Forty-six techniques. One binding constraint.</h2>
+    <p class="lead rv">The assessment follows the kill chain and stops, by design, at exploitation confirmation. Installation, persistence, command and control are struck through — hard-coded out of scope, recorded in every report.</p>
+    <div class="caps">
+      <div class="phase-list rv" id="phase-list">
+        <div class="phase" data-phase="reconnaissance">
+          <span class="kanji">偵</span>
+          <h3>Reconnaissance<small>Crawling, JS endpoint mining, technology and WAF fingerprinting, subdomain enumeration, TLS and DNS posture, dependency manifests.</small></h3>
+          <span class="count">13 techniques</span>
+        </div>
+        <div class="phase" data-phase="weaponization">
+          <span class="kanji">工</span>
+          <h3>Weaponization<small>Payload and probe preparation — generated per target, scoped, logged. Nothing leaves the boundary of the engagement.</small></h3>
+          <span class="count">preparation</span>
+        </div>
+        <div class="phase" data-phase="delivery">
+          <span class="kanji">達</span>
+          <h3>Delivery<small>Bounded probes for headers, cookies, CORS, CSRF, session security, host-header abuse, request smuggling, race conditions, gRPC.</small></h3>
+          <span class="count">13 techniques</span>
+        </div>
+        <div class="phase" data-phase="exploitation_confirmation">
+          <span class="kanji">証</span>
+          <h3>Exploitation confirmation<small>Controlled proof: XSS executed in a real browser, SQLi differentials, IDOR across accounts, OAST callbacks received, attack paths chained.</small></h3>
+          <span class="count">20 techniques</span>
+        </div>
+        <div class="phase struck">
+          <span class="kanji">縛</span>
+          <h3>Installation · C2 · Actions on objectives<small>The binding vow. Never attempted, never simulated — the line the platform will not cross.</small></h3>
+          <span class="count">out of scope</span>
+        </div>
+      </div>
+      <div class="caps-side rv">
+        <div class="caps-stat" data-spotlight>
+          <div class="big" id="stat-techniques">46</div>
+          <div class="lbl">verification techniques in the vessel — 19 that competing open scanners do not have</div>
+        </div>
+        <div class="caps-checks" id="caps-checks"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- EVIDENCE SPECIMEN -->
+  <section class="block" id="evidence">
+    <div class="kanji-mark rv" aria-hidden="true">検</div>
+    <h2 class="rv">A finding is an investigation, not a row in a table.</h2>
+    <p class="lead rv">Open any verdict and the whole trail is there: the predicate that decides it, the exact request and response, the CWE and OWASP mapping, and what to do about it.</p>
+    <div class="specimen rv" data-spotlight>
+      <div class="specimen-head">
+        <h3 class="mono">find-9c21 — DOM-based cross-site scripting</h3>
+        <span class="verdict confirmed">confirmed</span>
+        <span class="sev high">high</span>
+        <span class="tag">CWE-79</span>
+        <span class="tag">OWASP A03</span>
+        <span class="tag">exploitation_confirmation</span>
+      </div>
+      <pre><span class="k">verification_predicate</span>: <span class="s">canary_executed_in_dom == true</span>
+<span class="k">proof</span>: <span class="s">payload in ?q= reached an innerHTML sink and executed in headless Chromium — observed execution, not a pattern match</span>
+<span class="k">request</span>: <span class="v">GET /search?q=%3Cimg%20src%3Dx%20onerror%3D…itadori_probe_9c21…%3E HTTP/2</span>
+<span class="k">response</span>: <span class="s">200 OK · text/html · marker present in live DOM, onerror fired</span>
+<span class="k">remediation</span>: <span class="s">encode untrusted data before insertion into innerHTML; adopt Trusted Types; enforce a script-src CSP</span></pre>
+    </div>
+  </section>
+
+  <!-- REPORT FORMATS -->
+  <section class="block" id="reports">
+    <div class="kanji-mark rv" aria-hidden="true">報</div>
+    <h2 class="rv">Reports your whole pipeline can read.</h2>
+    <p class="lead rv">Executive summaries for people, SARIF for code scanning, JSON for everything else — every format carries the same verdicts and the same evidence.</p>
+    <div class="formats rv">
+      <div class="fmt">JSON</div><div class="fmt">HTML</div><div class="fmt">PDF</div>
+      <div class="fmt">Markdown</div><div class="fmt">TXT</div><div class="fmt">SARIF 2.1.0</div>
+    </div>
+  </section>
+
+  <!-- CLOSE -->
+  <section class="block close-cta">
+    <div>
+      <div class="kanji-mark rv" aria-hidden="true">根絶</div>
+      <h2 class="rv">The roots remember everything.</h2>
+      <p class="lead rv">Run a scan, keep the baseline, and ITADORI tells you the moment your posture changes — with proof attached.</p>
+    </div>
+    <a class="btn btn-primary rv" id="cta-bottom" href="app.html">Launch Scanner</a>
+  </section>
+</main>
+
+<footer>
+  <a class="wordmark" href="index.html">ITADORI<span class="jp">虎杖</span></a>
+  <span>evidence-driven security assessment · kill chain capped at exploitation confirmation</span>
+  <span class="mono">46 techniques · 6 report formats</span>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"></script>
+<script src="assets/ui.js"></script>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js" } }</script>
+<script type="module">
+  import { createRootScene } from './assets/roots.js';
+
+  const canvas = document.getElementById('roots-canvas');
+  const scene = createRootScene(canvas);
+  scene.start();
+  canvas.addEventListener('click', () => scene.burst());
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const { magnetic, scramble } = window.ITADORI_UI;
+  document.querySelectorAll('.btn').forEach((b) => magnetic(b));
+  document.querySelectorAll('[data-spotlight]').forEach((el) => window.ITADORI_UI.spotlight(el));
+
+  if (window.gsap && !reduced) {
+    gsap.registerPlugin(ScrollTrigger);
+
+    // headline entrance — split into chars, rise + settle
+    const h1 = document.getElementById('hero-headline');
+    h1.innerHTML = h1.textContent.split(' ').map(w =>
+      `<span style="display:inline-block;white-space:nowrap">${[...w].map(c => `<span class="char">${c}</span>`).join('')}</span>`
+    ).join(' ');
+    gsap.from('#hero-headline .char', { yPercent: 110, opacity: 0, stagger: 0.02, duration: 0.9, ease: 'power3.out', delay: 0.15 });
+    gsap.from('#hero-sub, .hero-actions, .probe-hint', { y: 24, opacity: 0, stagger: 0.12, duration: 0.8, ease: 'power2.out', delay: 0.6 });
+
+    // scroll morph: roots -> attack-surface network across the hero's exit
+    ScrollTrigger.create({
+      trigger: '#hero', start: 'top top', end: 'bottom top', scrub: true,
+      onUpdate: (self) => scene.setMorph(self.progress),
+    });
+
+    // section entrances — heading, text, figure; staggered rise (TasteSkill motion law)
+    document.querySelectorAll('.block').forEach((block) => {
+      const parts = block.querySelectorAll('.rv');
+      gsap.to(parts, {
+        opacity: 1, y: 0, duration: 0.85, ease: 'power2.out', stagger: 0.09,
+        scrollTrigger: { trigger: block, start: 'top 78%', once: true },
+      });
+    });
+
+    // scramble the kanji marks as they enter
+    document.querySelectorAll('.kanji-mark').forEach((k) => {
+      ScrollTrigger.create({
+        trigger: k, start: 'top 85%', once: true,
+        onEnter: () => { const t = k.textContent; scramble(k, t, 700); },
+      });
+    });
+
+    // technique counter
+    ScrollTrigger.create({
+      trigger: '#stat-techniques', start: 'top 85%', once: true,
+      onEnter: () => window.ITADORI_UI.countUp(document.getElementById('stat-techniques'), 46, { duration: 1400 }),
+    });
+  } else {
+    document.querySelectorAll('.rv').forEach((el) => { el.style.opacity = 1; el.style.transform = 'none'; });
+  }
+
+  // technique chips — the real 46 checks from the scanner's kill-chain registry
+  const CHECKS = {
+    reconnaissance: ['fingerprint_tech','waf_fingerprint','js_dependency_scan','dns_email_security','subdomain_takeover','tls_certificate','sensitive_paths','http_methods','jwt_analysis','crawler','secrets_scan','prober_enrichment','dependency_audit'],
+    delivery: ['headers','cookies','cors','open_redirect','graphql_introspection','cache_poisoning_headers','rule_engine','host_header_injection','csrf','session_security','request_smuggling','race_condition','grpc_security'],
+    exploitation_confirmation: ['xss','sqli','ssrf','ssti','lfi','crlf_injection','jwt_security','nosqli','xxe','cmdi','xpath_injection','idor','websocket_injection','dom_xss','multi_account_idor','cache_deception','reset_poisoning','llm_security','port_scan','bola'],
+  };
+  const host = document.getElementById('caps-checks');
+  Object.entries(CHECKS).forEach(([phase, list]) => {
+    list.forEach((c) => {
+      const t = document.createElement('span');
+      t.className = 'tag';
+      t.textContent = c;
+      host.appendChild(t);
+    });
+  });
+
+  // phase rows filter the chips
+  document.querySelectorAll('.phase[data-phase]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const phase = row.dataset.phase;
+      [...host.children].forEach((chip, i) => {
+        const all = Object.entries(CHECKS).flatMap(([p, l]) => l.map((c) => [p, c]));
+        chip.style.opacity = all[i] && all[i][0] === phase ? '1' : '0.25';
+      });
+    });
+  });
+
+  // nav border on scroll
+  const nav = document.getElementById('nav');
+  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 24), { passive: true });
+</script>
+</body>
+</html>

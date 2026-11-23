@@ -1,0 +1,1 @@
+"""Security Assessment Challenger package."""

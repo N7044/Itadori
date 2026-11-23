@@ -1,0 +1,141 @@
+/* ITADORI — design tokens & shared foundation.
+   Identity: Japanese knotweed (fallopia japonica) — deep roots, resilience,
+   interconnected systems. Dark technical interface, botanical accents.
+   House rules applied from TasteSkill v2: one ground/ink/accent, two-line
+   headlines, equal margins, staggered entrances, no generic slop. */
+
+:root {
+  /* grounds */
+  --ground: #0b0d0a;          /* near-black, green undertone */
+  --ground-2: #10130e;        /* graphite */
+  --panel: #151812;           /* raised panel */
+  --panel-2: #1b1f16;         /* raised panel hover */
+  --line: #262b1f;            /* quiet border (app screens only) */
+  --line-strong: #37402b;
+
+  /* ink */
+  --ink: #f2ede1;             /* warm ivory */
+  --ink-2: #b7b3a4;           /* secondary */
+  --ink-3: #7c7868;           /* tertiary / metadata */
+
+  /* accents */
+  --vermilion: #e2432e;       /* Japanese vermilion — primary accent */
+  --vermilion-deep: #a11f2e;  /* deep crimson — critical */
+  --leaf: #7fa05c;            /* botanical green */
+  --leaf-deep: #42522f;
+
+  /* verdict semantics */
+  --confirmed: #4c9a6a;
+  --warning: #d9a441;
+  --inconclusive: #7d8a99;
+  --error: #b0563c;
+
+  /* type */
+  --font-display: "Space Grotesk", sans-serif;
+  --font-ui: "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  /* rhythm */
+  --margin: clamp(20px, 4vw, 56px);
+  --section-gap: clamp(120px, 14vw, 220px);
+  --radius: 3px;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: var(--vermilion); color: var(--ink); }
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+code, pre, .mono { font-family: var(--font-mono); }
+
+a { color: inherit; text-decoration: none; }
+
+button {
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--leaf);
+  outline-offset: 2px;
+}
+
+/* ---------- shared controls ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  border: 0;
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: transform 0.25s var(--ease-out), background 0.25s, color 0.25s;
+  will-change: transform;
+}
+.btn-primary { background: var(--vermilion); color: #fff8f2; }
+.btn-primary:hover { background: #f0513b; }
+.btn-ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+.btn-ghost:hover { border-color: var(--leaf); color: var(--leaf); }
+
+.tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  color: var(--ink-2);
+  text-transform: uppercase;
+}
+
+/* verdict chips */
+.verdict { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 3px 9px; border-radius: 2px; text-transform: uppercase; }
+.verdict.confirmed { background: rgba(76,154,106,0.14); color: var(--confirmed); border: 1px solid rgba(76,154,106,0.45); }
+.verdict.rejected { background: rgba(125,138,153,0.12); color: var(--ink-2); border: 1px solid rgba(125,138,153,0.35); }
+.verdict.inconclusive { background: rgba(217,164,65,0.12); color: var(--warning); border: 1px solid rgba(217,164,65,0.4); }
+.verdict.error { background: rgba(176,86,60,0.14); color: var(--error); border: 1px solid rgba(176,86,60,0.4); }
+
+.sev { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.sev.critical { color: var(--vermilion-deep); }
+.sev.high { color: var(--vermilion); }
+.sev.medium { color: var(--warning); }
+.sev.low { color: var(--leaf); }
+.sev.info { color: var(--inconclusive); }
+
+/* reveal-on-scroll base state (JS animates in; content visible without JS) */
+.rv { opacity: 1; }
+.js .rv { opacity: 0; transform: translateY(24px); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .js .rv { opacity: 1; transform: none; }
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

@@ -1,0 +1,39 @@
+id: assetlinks-json
+
+info:
+  name: Android asset links file present
+  severity: informational
+  description: >
+    The Digital Asset Links file is publicly readable, disclosing associated
+    Android app package names and signing certificate fingerprints. Maps the
+    mobile attack surface tied to this origin.
+  tags: [well-known, android, discovery, recon]
+  references: [CWE-200]
+
+phase: delivery
+max_requests: 1
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/.well-known/assetlinks.json"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ['"relation"', '"package_name"']
+        condition: or
+      - type: dsl
+        dsl:
+          - "not contains(tolower(body), '<html')"
+          - "not contains(tolower(body), '<body')"
+        condition: and
+    extractors:
+      - type: regex
+        part: body
+        name: android_package
+        regex:
+          - '"package_name"\s*:\s*"([^"]+)"'
+        group: 1

@@ -1,0 +1,39 @@
+id: openid-configuration
+
+info:
+  name: OpenID Connect discovery document exposed
+  severity: informational
+  description: >
+    The OpenID Connect discovery document is publicly readable, disclosing
+    authorization, token, and userinfo endpoints plus supported flows.
+    Useful reconnaissance for mapping the identity attack surface.
+  tags: [well-known, oidc, discovery, recon]
+  references: [CWE-200]
+
+phase: delivery
+max_requests: 1
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/.well-known/openid-configuration"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ['"issuer"', '"authorization_endpoint"']
+        condition: or
+      - type: dsl
+        dsl:
+          - "not contains(tolower(body), '<html')"
+          - "not contains(tolower(body), '<body')"
+        condition: and
+    extractors:
+      - type: regex
+        part: body
+        name: issuer
+        regex:
+          - '"issuer"\s*:\s*"([^"]+)"'
+        group: 1

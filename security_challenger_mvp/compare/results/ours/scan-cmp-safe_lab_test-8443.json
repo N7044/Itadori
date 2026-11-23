@@ -1,0 +1,638 @@
+{
+  "audit_events": [
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.183313+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.199314+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.212878+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.221135+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.235885+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.250020+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.264933+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.277786+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.292833+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.309634+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": "ok",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.321824+00:00"
+    }
+  ],
+  "config_summary": {
+    "allowed_hosts": [
+      "safe.lab.test",
+      "bad.lab.test",
+      "juice.lab.test"
+    ],
+    "max_response_bytes": 1048576,
+    "requests_per_second": 10.0,
+    "severity_threshold": "low",
+    "storage_directory": "compare\\results\\ours",
+    "timeout_seconds": 5.0
+  },
+  "findings": [
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-csp",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-csp"
+      ],
+      "rationale": "Configuration finding: Content-Security-Policy header is present",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.183605+00:00",
+      "verification_predicate": "header_present == True"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-hsts",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-hsts"
+      ],
+      "rationale": "Configuration finding: Strict-Transport-Security header is present with compliant max-age",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.183700+00:00",
+      "verification_predicate": "header_present == True and max_age >= 15552000"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-xcto",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-xcto"
+      ],
+      "rationale": "Configuration finding: X-Content-Type-Options header is set to nosniff",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184160+00:00",
+      "verification_predicate": "header_value.lower() == 'nosniff'"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-frame-protection",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-frame-protection"
+      ],
+      "rationale": "Configuration finding: Frame protection is effectively configured",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184262+00:00",
+      "verification_predicate": "has_frame_ancestors or has_xfo_deny_or_sameorigin"
+    },
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-referrer-policy",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-referrer-policy"
+      ],
+      "rationale": "Configuration finding: Referrer-Policy header is present",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184342+00:00",
+      "verification_predicate": "header_present == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-cookie-0-secure",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-cookie-0"
+      ],
+      "rationale": "Configuration finding: Cookie 'auth' has Secure flag configured",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184469+00:00",
+      "verification_predicate": "secure == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-cookie-0-httponly",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-cookie-0"
+      ],
+      "rationale": "Configuration finding: Cookie 'auth' has HttpOnly flag configured",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184515+00:00",
+      "verification_predicate": "httponly == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "medium",
+      "id": "cmp-safe_lab_test-8443-find-cookie-0-samesite",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-cookie-0"
+      ],
+      "rationale": "Configuration finding: Cookie 'auth' has compliant SameSite=Strict configured",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.184558+00:00",
+      "verification_predicate": "samesite is not None and (samesite.lower() != 'none' or secure == True)"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-cors-two-marker",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-cors-e90ce39b",
+        "cmp-safe_lab_test-8443-obs-cors-b9de90ce"
+      ],
+      "rationale": "Neither marker origin was reflected (tested simple-request response behavior)",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.221515+00:00",
+      "verification_predicate": "origin_reflection_tested == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-cors-null-origin",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-cors-f0b40239"
+      ],
+      "rationale": "Origin 'null' was not reflected (tested simple-request response behavior)",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.221595+00:00",
+      "verification_predicate": "null_origin_tested == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-next",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-next-cf36ef"
+      ],
+      "rationale": "Parameter 'next' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.236208+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-url",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-url-db6c92"
+      ],
+      "rationale": "Parameter 'url' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.250354+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-redirect",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-redirect-f7c13f"
+      ],
+      "rationale": "Parameter 'redirect' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.265531+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-return",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-return-09c177"
+      ],
+      "rationale": "Parameter 'return' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.278085+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-returnUrl",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-returnUrl-362d41"
+      ],
+      "rationale": "Parameter 'returnUrl' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.293159+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-open-redirect-to",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-open-redirect-to-71471b"
+      ],
+      "rationale": "Parameter 'to' did not trigger a 3xx redirect (status 200)",
+      "reason_code": "no_redirect_observed",
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.310130+00:00",
+      "verification_predicate": "location_host == 'redirect-marker.invalid'"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "high",
+      "id": "cmp-safe_lab_test-8443-find-tls-cert-safe.lab.test-8443",
+      "observation_ids": [
+        "cmp-safe_lab_test-8443-obs-tls-6c41befb"
+      ],
+      "rationale": "TLS certificate is valid and trusted by custom trust store. Valid from 2026-10-21T11:27:27+00:00 to 2027-01-20T11:27:27+00:00.",
+      "reason_code": null,
+      "run_id": "cmp-safe_lab_test-8443",
+      "severity": null,
+      "status": "rejected",
+      "timestamp": "2026-10-22T11:28:29.323171+00:00",
+      "verification_predicate": "tls_certificate_verified == True"
+    }
+  ],
+  "finished_at": "2026-10-22T11:28:29.323264+00:00",
+  "limitations": [
+    "HTTPS only; redirects not followed by default",
+    "CORS preflight behavior not tested",
+    "open-redirect probes candidate query parameters only; form/POST actions not tested",
+    "no TLS protocol-version or cipher assessment",
+    "own-fixture tests only; real-world accuracy not measured"
+  ],
+  "observations": [
+    {
+      "body_truncated": false,
+      "check": "headers",
+      "evidence": {
+        "count": 1,
+        "header": "Content-Security-Policy",
+        "values": [
+          "default-src 'self'"
+        ]
+      },
+      "id": "cmp-safe_lab_test-8443-obs-csp",
+      "kind": "content_security_policy",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.183554+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "headers",
+      "evidence": {
+        "count": 1,
+        "header": "Strict-Transport-Security",
+        "values": [
+          "max-age=31536000; includeSubDomains"
+        ]
+      },
+      "id": "cmp-safe_lab_test-8443-obs-hsts",
+      "kind": "strict_transport_security",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.183675+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "headers",
+      "evidence": {
+        "count": 1,
+        "header": "X-Content-Type-Options",
+        "values": [
+          "nosniff"
+        ]
+      },
+      "id": "cmp-safe_lab_test-8443-obs-xcto",
+      "kind": "x_content_type_options",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.184110+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "headers",
+      "evidence": {
+        "has_csp_frame_ancestors": false,
+        "x_frame_options_count": 1,
+        "x_frame_options_values": [
+          "DENY"
+        ]
+      },
+      "id": "cmp-safe_lab_test-8443-obs-frame-protection",
+      "kind": "frame_protection",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.184233+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "headers",
+      "evidence": {
+        "count": 1,
+        "header": "Referrer-Policy",
+        "values": [
+          "no-referrer"
+        ]
+      },
+      "id": "cmp-safe_lab_test-8443-obs-referrer-policy",
+      "kind": "referrer_policy",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.184315+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "cookies",
+      "evidence": {
+        "httponly": true,
+        "looks_session": true,
+        "name": "auth",
+        "samesite": "Strict",
+        "secure": true
+      },
+      "id": "cmp-safe_lab_test-8443-obs-cookie-0",
+      "kind": "cookie_security",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.184437+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "cors",
+      "evidence": {
+        "acac": null,
+        "acao": null,
+        "origin_sent": "https://evil.invalid",
+        "status_code": 200,
+        "vary_has_origin": false
+      },
+      "id": "cmp-safe_lab_test-8443-obs-cors-e90ce39b",
+      "kind": "cors_response",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.199614+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "cors",
+      "evidence": {
+        "acac": null,
+        "acao": null,
+        "origin_sent": "https://attacker.invalid",
+        "status_code": 200,
+        "vary_has_origin": false
+      },
+      "id": "cmp-safe_lab_test-8443-obs-cors-b9de90ce",
+      "kind": "cors_response",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.213076+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "cors",
+      "evidence": {
+        "acac": null,
+        "acao": null,
+        "origin_sent": "null",
+        "status_code": 200,
+        "vary_has_origin": false
+      },
+      "id": "cmp-safe_lab_test-8443-obs-cors-f0b40239",
+      "kind": "cors_response",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.221415+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "next",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-next-cf36ef",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.236149+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "url",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-url-db6c92",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.250293+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "redirect",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-redirect-f7c13f",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.265293+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "return",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-return-09c177",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.278028+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "returnUrl",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-returnUrl-362d41",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.293101+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "open_redirect",
+      "evidence": {
+        "location": null,
+        "marker_url_sent": "https://redirect-marker.invalid/",
+        "parameter": "to",
+        "status_code": 200
+      },
+      "id": "cmp-safe_lab_test-8443-obs-open-redirect-to-71471b",
+      "kind": "open_redirect_probe",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.310037+00:00"
+    },
+    {
+      "body_truncated": false,
+      "check": "tls_certificate",
+      "evidence": {
+        "cause": "ok",
+        "certificate_fingerprint": "14c17e63ec490567e36b81dfc526354f22838867274d6a620b53e6fca4892a2b",
+        "not_after": "2027-01-20T11:27:27+00:00",
+        "not_before": "2026-10-21T11:27:27+00:00",
+        "trust_source": "custom",
+        "verification_error_code": null
+      },
+      "id": "cmp-safe_lab_test-8443-obs-tls-6c41befb",
+      "kind": "tls_inspection",
+      "run_id": "cmp-safe_lab_test-8443",
+      "timestamp": "2026-10-22T11:28:29.323100+00:00"
+    }
+  ],
+  "policy_blocks": [],
+  "run_id": "cmp-safe_lab_test-8443",
+  "started_at": "2026-10-22T11:28:29.163491+00:00",
+  "targets_scanned": [
+    "https://safe.lab.test:8443/"
+  ],
+  "tool_version": "0.1.0",
+  "trust_source": "custom",
+  "unsupported_checks": []
+}

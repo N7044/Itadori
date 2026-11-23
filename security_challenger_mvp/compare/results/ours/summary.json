@@ -1,0 +1,477 @@
+{
+  "tool": "security_challenger",
+  "tool_version": "0.1.0",
+  "total_runtime_seconds": 0.379,
+  "targets_scanned": [
+    "https://safe.lab.test:8443/",
+    "https://bad.lab.test:9443/",
+    "https://bad.lab.test:9444/",
+    "https://juice.lab.test:3000/"
+  ],
+  "target_results": {
+    "https://safe.lab.test:8443/": {
+      "run_id": "cmp-safe_lab_test-8443",
+      "runtime_seconds": 0.1599,
+      "findings": [
+        {
+          "id": "cmp-safe_lab_test-8443-find-csp",
+          "check": "headers",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Content-Security-Policy header is present"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-hsts",
+          "check": "headers",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Strict-Transport-Security header is present with compliant max-age"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-xcto",
+          "check": "headers",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: X-Content-Type-Options header is set to nosniff"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-frame-protection",
+          "check": "headers",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Frame protection is effectively configured"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-referrer-policy",
+          "check": "headers",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Referrer-Policy header is present"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-cookie-0-secure",
+          "check": "cookies",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'auth' has Secure flag configured"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-cookie-0-httponly",
+          "check": "cookies",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'auth' has HttpOnly flag configured"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-cookie-0-samesite",
+          "check": "cookies",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "medium",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'auth' has compliant SameSite=Strict configured"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-cors-two-marker",
+          "check": "cors",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Neither marker origin was reflected (tested simple-request response behavior)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-cors-null-origin",
+          "check": "cors",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Origin 'null' was not reflected (tested simple-request response behavior)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-next",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'next' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-url",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'url' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-redirect",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'redirect' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-return",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'return' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-returnUrl",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'returnUrl' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-open-redirect-to",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'to' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-safe_lab_test-8443-find-tls-cert-safe.lab.test-8443",
+          "check": "tls_certificate",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "TLS certificate is valid and trusted by custom trust store. Valid from 2026-10-21T11:27:27+00:00 to 2027-01-20T11:27:27+00:00."
+        }
+      ]
+    },
+    "https://bad.lab.test:9443/": {
+      "run_id": "cmp-bad_lab_test-9443",
+      "runtime_seconds": 0.1666,
+      "findings": [
+        {
+          "id": "cmp-bad_lab_test-9443-find-csp",
+          "check": "headers",
+          "status": "confirmed",
+          "severity": "low",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Content-Security-Policy header is absent"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-hsts",
+          "check": "headers",
+          "status": "confirmed",
+          "severity": "low",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Strict-Transport-Security header is absent"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-xcto",
+          "check": "headers",
+          "status": "confirmed",
+          "severity": "low",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: X-Content-Type-Options header is absent"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-frame-protection",
+          "check": "headers",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Neither CSP frame-ancestors nor X-Frame-Options (DENY/SAMEORIGIN) is configured"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-referrer-policy",
+          "check": "headers",
+          "status": "confirmed",
+          "severity": "low",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Referrer-Policy header is absent"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-cookie-0-secure",
+          "check": "cookies",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'session' is missing Secure flag over HTTPS transport. Note: name-based session detection is a heuristic."
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-cookie-0-httponly",
+          "check": "cookies",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'session' is missing HttpOnly flag. Note: name-based session detection is a heuristic."
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-cookie-0-samesite",
+          "check": "cookies",
+          "status": "confirmed",
+          "severity": "low",
+          "confidence": "medium",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "Configuration finding: Cookie 'session' is missing SameSite attribute. Note: name-based session detection is a heuristic."
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-cors-two-marker",
+          "check": "cors",
+          "status": "confirmed",
+          "severity": "high",
+          "confidence": "high",
+          "reason_code": "reflected_with_credentials",
+          "has_evidence": true,
+          "rationale": "Both marker origins were reflected with Access-Control-Allow-Credentials: true (tested simple-request response behavior)"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-cors-null-origin",
+          "check": "cors",
+          "status": "confirmed",
+          "severity": "high",
+          "confidence": "high",
+          "reason_code": "null_origin_with_credentials",
+          "has_evidence": true,
+          "rationale": "Origin 'null' was reflected with Access-Control-Allow-Credentials: true (tested simple-request response behavior)"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-next",
+          "check": "open_redirect",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "open_redirect_confirmed",
+          "has_evidence": true,
+          "rationale": "Open redirect confirmed on parameter 'next': target reflected marker destination host 'redirect-marker.invalid' in Location header"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-url",
+          "check": "open_redirect",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "open_redirect_confirmed",
+          "has_evidence": true,
+          "rationale": "Open redirect confirmed on parameter 'url': target reflected marker destination host 'redirect-marker.invalid' in Location header"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-redirect",
+          "check": "open_redirect",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "open_redirect_confirmed",
+          "has_evidence": true,
+          "rationale": "Open redirect confirmed on parameter 'redirect': target reflected marker destination host 'redirect-marker.invalid' in Location header"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-return",
+          "check": "open_redirect",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "open_redirect_confirmed",
+          "has_evidence": true,
+          "rationale": "Open redirect confirmed on parameter 'return': target reflected marker destination host 'redirect-marker.invalid' in Location header"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-returnUrl",
+          "check": "open_redirect",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "open_redirect_confirmed",
+          "has_evidence": true,
+          "rationale": "Open redirect confirmed on parameter 'returnUrl': target reflected marker destination host 'redirect-marker.invalid' in Location header"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-open-redirect-to",
+          "check": "open_redirect",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "no_redirect_observed",
+          "has_evidence": true,
+          "rationale": "Parameter 'to' did not trigger a 3xx redirect (status 200)"
+        },
+        {
+          "id": "cmp-bad_lab_test-9443-find-tls-cert-bad.lab.test-9443",
+          "check": "tls_certificate",
+          "status": "rejected",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": null,
+          "has_evidence": true,
+          "rationale": "TLS certificate is valid and trusted by custom trust store. Valid from 2026-10-21T11:27:27+00:00 to 2027-01-20T11:27:27+00:00."
+        }
+      ]
+    },
+    "https://bad.lab.test:9444/": {
+      "run_id": "cmp-bad_lab_test-9444",
+      "runtime_seconds": 0.033,
+      "findings": [
+        {
+          "id": "cmp-bad_lab_test-9444-headers-request-failed",
+          "check": "headers",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-bad_lab_test-9444-cookies-request-failed",
+          "check": "cookies",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-bad_lab_test-9444-cors-request-failed",
+          "check": "cors",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-bad_lab_test-9444-open_redirect-request-failed",
+          "check": "open_redirect",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-bad_lab_test-9444-find-tls-cert-bad.lab.test-9444",
+          "check": "tls_certificate",
+          "status": "confirmed",
+          "severity": "medium",
+          "confidence": "high",
+          "reason_code": "certificate_expired",
+          "has_evidence": true,
+          "rationale": "TLS certificate expired on 2026-10-21T11:27:27+00:00 (trust source: custom)"
+        }
+      ]
+    },
+    "https://juice.lab.test:3000/": {
+      "run_id": "cmp-juice_lab_test-3000",
+      "runtime_seconds": 0.0195,
+      "findings": [
+        {
+          "id": "cmp-juice_lab_test-3000-headers-request-failed",
+          "check": "headers",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-juice_lab_test-3000-cookies-request-failed",
+          "check": "cookies",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-juice_lab_test-3000-cors-request-failed",
+          "check": "cors",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-juice_lab_test-3000-open_redirect-request-failed",
+          "check": "open_redirect",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "request_failed",
+          "has_evidence": false,
+          "rationale": "Target request failed due to network, TLS, or connection error"
+        },
+        {
+          "id": "cmp-juice_lab_test-3000-tls_certificate-error",
+          "check": "tls_certificate",
+          "status": "error",
+          "severity": null,
+          "confidence": "high",
+          "reason_code": "inspection_failed",
+          "has_evidence": false,
+          "rationale": "Check execution error: TLS inspection failed due to connection or network error"
+        }
+      ]
+    }
+  }
+}

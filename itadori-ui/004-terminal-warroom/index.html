@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITADORI // WAR ROOM — run-7f3a9c21</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Shippori+Mincho:wght@700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #040604;
+    --phos: #39ff7a;          /* phosphor green — log text */
+    --phos-dim: #1d7a40;
+    --violet: #7c5cff;        /* cursed energy */
+    --red: #ff3131;           /* black flash / confirmed */
+    --amber: #f0b429;         /* lurking + vow gold */
+    --ink: #d7ffe4;
+    --muted: #5d8a6c;
+    --mono: "JetBrains Mono", monospace;
+    --kanji: "Shippori Mincho", serif;
+  }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--mono);
+    overflow: hidden; cursor: crosshair;
+  }
+
+  /* ---------- CRT layer ---------- */
+  .crt::before {
+    content: ""; position: fixed; inset: 0; z-index: 90; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+    mix-blend-mode: multiply;
+  }
+  .crt::after {
+    content: ""; position: fixed; inset: 0; z-index: 91; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.55) 100%);
+    animation: flicker 4s infinite steps(60);
+  }
+  @keyframes flicker { 0%,100% { opacity: .9; } 92% { opacity: .9; } 93% { opacity: .55; } 94% { opacity: .9; } 97% { opacity: .7; } 98% { opacity: .9; } }
+
+  .glow { text-shadow: 0 0 6px currentColor, 0 0 22px rgba(57,255,122,.25); }
+
+  /* ---------- boot overlay ---------- */
+  #boot { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; flex-direction: column; justify-content: center; padding: 8vmin; transition: transform .8s cubic-bezier(.8,0,.2,1), opacity .8s; }
+  #boot.gone { transform: translateY(-100%); opacity: .4; pointer-events: none; }
+  #bootlog { font-size: clamp(11px, 1.4vmin, 15px); line-height: 1.9; white-space: pre-wrap; color: var(--phos); }
+  #bootlog .ok { color: var(--phos); } #bootlog .vow { color: var(--amber); }
+  #bootlog .warn { color: var(--red); }
+  #enter { margin-top: 5vmin; font-size: clamp(12px, 1.6vmin, 16px); color: var(--ink); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ---------- war room grid ---------- */
+  #room { display: grid; grid-template-rows: 52px 1fr 40px; height: 100vh; opacity: 0; transition: opacity .6s .3s; }
+  #room.on { opacity: 1; }
+
+  header { display: flex; align-items: center; gap: 20px; padding: 0 18px; border-bottom: 1px solid var(--phos-dim); font-size: 12px; }
+  header .brand { font-weight: 800; letter-spacing: .18em; color: var(--phos); }
+  header .brand em { color: var(--violet); font-style: normal; }
+  header .run { color: var(--muted); }
+  header .spacer { flex: 1; }
+  header .clock { color: var(--amber); }
+  header .vowchip { color: var(--amber); border: 1px solid rgba(240,180,41,.5); padding: 3px 10px; font-size: 10px; letter-spacing: .12em; }
+
+  main { display: grid; grid-template-columns: 300px 1fr 260px; min-height: 0; }
+
+  /* left: technique registry */
+  #techs { border-right: 1px solid var(--phos-dim); overflow-y: auto; padding: 14px; font-size: 10px; }
+  #techs h3, #verdicts h3 { font-size: 10px; letter-spacing: .25em; color: var(--muted); margin: 14px 0 8px; font-weight: 400; }
+  #techs h3:first-child { margin-top: 0; }
+  .tk { display: flex; justify-content: space-between; padding: 2.5px 6px; color: var(--phos); opacity: .75; border-left: 2px solid transparent; }
+  .tk.hit { opacity: 1; border-left-color: var(--phos); background: rgba(57,255,122,.06); }
+  .tk.confirmed { color: var(--red); border-left-color: var(--red); background: rgba(255,49,49,.08); opacity: 1; }
+  .tk .grade { color: var(--amber); }
+
+  /* center: log stream */
+  #center { display: flex; flex-direction: column; min-width: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 18px 22px; font-size: 12.5px; line-height: 1.85; }
+  .ln { white-space: pre-wrap; word-break: break-all; }
+  .ln.phase { color: var(--violet); font-weight: 600; margin-top: 10px; }
+  .ln.check { color: var(--phos); }
+  .ln.f-confirmed { color: var(--red); font-weight: 600; }
+  .ln.f-rejected { color: var(--phos-dim); }
+  .ln.f-inconclusive { color: var(--amber); }
+  .ln.vow { color: var(--amber); }
+  .caret::after { content: "█"; animation: blink .8s steps(2) infinite; color: var(--phos); }
+
+  /* stamp overlay */
+  #stampzone { position: relative; height: 0; }
+  #stamp {
+    position: fixed; inset: 0; z-index: 80; display: none; align-items: center; justify-content: center;
+    pointer-events: none; font-family: var(--kanji); font-weight: 800;
+  }
+  #stamp.show { display: flex; }
+  #stamp .k { font-size: clamp(120px, 26vw, 340px); line-height: 1; animation: slam .45s cubic-bezier(.2,1.4,.3,1) forwards; }
+  #stamp.confirmed .k { color: var(--red); text-shadow: 4px 0 0 rgba(124,92,255,.8), -4px 0 0 rgba(57,255,122,.8), 0 0 60px rgba(255,49,49,.6); animation: slam .45s cubic-bezier(.2,1.4,.3,1) forwards, rgbjit .12s 5; }
+  #stamp.rejected .k { color: var(--phos); text-shadow: 0 0 50px rgba(57,255,122,.5); }
+  #stamp.inconclusive .k { color: var(--amber); text-shadow: 0 0 50px rgba(240,180,41,.5); }
+  @keyframes slam { 0% { transform: scale(3.2) rotate(-8deg); opacity: 0; } 60% { transform: scale(.92) rotate(2deg); opacity: 1; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+  @keyframes rgbjit { 0% { transform: translate(0,0) scale(1); } 25% { transform: translate(-8px,3px) scale(1.01); } 50% { transform: translate(7px,-4px) scale(.99); } 75% { transform: translate(-5px,-2px) scale(1.01); } 100% { transform: translate(0,0) scale(1); } }
+  body.shake { animation: shake .4s; }
+  @keyframes shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-10px,4px); } 40% { transform: translate(8px,-5px); } 60% { transform: translate(-6px,-3px); } 80% { transform: translate(4px,3px); } }
+
+  /* right: verdict tally */
+  #verdicts { border-left: 1px solid var(--phos-dim); padding: 14px; font-size: 11px; display: flex; flex-direction: column; }
+  .vrow { margin-bottom: 16px; }
+  .vrow .lab { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; letter-spacing: .15em; margin-bottom: 5px; }
+  .vrow .num { font-size: 26px; font-weight: 800; }
+  .vrow.confirmed .num { color: var(--red); } .vrow.rejected .num { color: var(--phos); } .vrow.lurking .num { color: var(--amber); }
+  .bar { height: 8px; border: 1px solid var(--phos-dim); margin-top: 6px; }
+  .bar i { display: block; height: 100%; width: 0; transition: width .5s cubic-bezier(.2,.8,.2,1); }
+  .vrow.confirmed .bar i { background: var(--red); box-shadow: 0 0 10px rgba(255,49,49,.7); }
+  .vrow.rejected .bar i { background: var(--phos); box-shadow: 0 0 10px rgba(57,255,122,.6); }
+  .vrow.lurking .bar i { background: var(--amber); box-shadow: 0 0 10px rgba(240,180,41,.6); }
+  #vowbox { margin-top: auto; border: 1px solid rgba(240,180,41,.5); color: var(--amber); padding: 12px; font-size: 10px; line-height: 1.8; }
+  #vowbox b { display: block; letter-spacing: .2em; margin-bottom: 6px; }
+  #vowbox s { opacity: .55; }
+
+  footer { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-top: 1px solid var(--phos-dim); font-size: 10px; }
+  footer .fbtn { background: transparent; border: 1px solid var(--phos-dim); color: var(--phos); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; padding: 5px 14px; cursor: pointer; transition: all .15s; }
+  footer .fbtn:hover { background: var(--phos); color: var(--bg); box-shadow: 0 0 16px rgba(57,255,122,.6); }
+  footer .fbtn.on { background: var(--phos); color: var(--bg); }
+  footer .hint { margin-left: auto; color: var(--muted); }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    #techs, #verdicts { display: none; }
+  }
+</style>
+</head>
+<body class="crt">
+
+<div id="boot">
+  <div id="bootlog" class="glow"></div>
+  <div id="enter" class="glow">[ CLICK OR PRESS ANY KEY TO ENTER THE WAR ROOM ]</div>
+</div>
+
+<div id="room">
+  <header>
+    <div class="brand glow">ITAD<em>O</em>RI_OS</div>
+    <div class="run">run-7f3a9c21 · staging.app.example</div>
+    <div class="spacer"></div>
+    <div class="vowchip">縛 VOW: CAP @ exploitation_confirmation</div>
+    <div class="clock" id="clock">00:00:00</div>
+  </header>
+  <main>
+    <aside id="techs"></aside>
+    <div id="center">
+      <div id="log"></div>
+      <div id="stampzone"></div>
+    </div>
+    <aside id="verdicts">
+      <h3>VERDICT TALLY</h3>
+      <div class="vrow confirmed"><div class="lab"><span>黒閃 CONFIRMED</span><span id="pctc">0%</span></div><div class="num" id="nc">0</div><div class="bar"><i id="bc"></i></div></div>
+      <div class="vrow rejected"><div class="lab"><span>祓 EXORCISED</span><span id="pctr">0%</span></div><div class="num" id="nr">0</div><div class="bar"><i id="br"></i></div></div>
+      <div class="vrow lurking"><div class="lab"><span>潜 STILL LURKING</span><span id="pctl">0%</span></div><div class="num" id="nl">0</div><div class="bar"><i id="bl"></i></div></div>
+      <div id="vowbox"><b>縛り BINDING VOW</b>install — <s>refused</s><br>command &amp; control — <s>refused</s><br>actions-on-objectives — <s>refused</s><br><br>Power accepted limits. Every run stops where ethics stop.</div>
+    </aside>
+  </main>
+  <footer>
+    <button class="fbtn" id="replay">⟳ REPLAY RUN</button>
+    <button class="fbtn filt on" data-f="all">ALL</button>
+    <button class="fbtn filt" data-f="f-confirmed">黒閃</button>
+    <button class="fbtn filt" data-f="f-rejected">祓</button>
+    <button class="fbtn filt" data-f="f-inconclusive">潜</button>
+    <span class="hint">mock dataset · backend plugs in later</span>
+  </footer>
+</div>
+
+<div id="stamp"><div class="k"></div></div>
+
+<script>
+/* ================= data (mock — same shape the backend will serve) ================= */
+const PHASES = [
+  { name: "偵 RECON", checks: ["fingerprint_tech","waf_fingerprint","js_dependency_scan","dns_email_security","subdomain_takeover","tls_certificate","sensitive_paths","http_methods","jwt_analysis","secrets","prober","dependency_audit","port_scan","cloud_config"] },
+  { name: "届 DELIVERY", checks: ["headers","cookies","cors","open_redirect","graphql_introspection","cache_poisoning_headers","rule_engine","host_header_injection","csrf","session_security"] },
+  { name: "証 CONFIRM", checks: ["xss","sqli","ssrf","ssti","lfi","crlf_injection","jwt_security","nosqli","xxe","cmdi","xpath_injection","idor","websocket_injection","grpc_security","iast_correlation","request_smuggling","race_condition","cache_deception","reset_poisoning","dom_xss","multi_account_idor","llm_security"] }
+];
+const SPECIAL = new Set(["dom_xss","iast_correlation","multi_account_idor","llm_security","request_smuggling","grpc_security"]);
+
+/* the story the replay tells: verdict per notable check */
+const EVENTS = [
+  { t: "phase", text: "▓▓ PHASE 1/3 — 偵 RECON — 14 techniques deployed" },
+  { t: "check", name: "fingerprint_tech", v: "rejected", line: "  fingerprint_tech ....... nginx/1.24 + React 18.3 noted, no exposure" },
+  { t: "check", name: "subdomain_takeover", v: "confirmed", sev: "medium", line: "  subdomain_takeover ..... 黒閃 staging-old CNAME dangles to unclaimed page" },
+  { t: "check", name: "secrets", v: "rejected", line: "  secrets ................ 412 JS/git artifacts swept, 0 live credentials" },
+  { t: "check", name: "port_scan", v: "rejected", line: "  port_scan .............. 443 open, 63 closed — perimeter as expected" },
+  { t: "phase", text: "▓▓ PHASE 2/3 — 届 DELIVERY — 10 techniques deployed" },
+  { t: "check", name: "headers", v: "confirmed", sev: "medium", line: "  headers ................ 黒閃 CSP + HSTS missing on app origin" },
+  { t: "check", name: "csrf", v: "rejected", line: "  csrf ................... forged+missing tokens refused ×2 — holds" },
+  { t: "check", name: "request_smuggling", v: "rejected", line: "  request_smuggling ...... Δ41ms vs 3000ms threshold — no desync" },
+  { t: "phase", text: "▓▓ PHASE 3/3 — 証 EXPLOITATION CONFIRMATION — 22 techniques" },
+  { t: "check", name: "dom_xss", v: "confirmed", sev: "high", line: "  dom_xss ................ 黒閃 canary FIRED in headless Chromium @312ms" },
+  { t: "check", name: "iast_correlation", v: "confirmed", sev: "high", line: "  iast_correlation ....... 黒閃 agent caught canary inside eval() views.py:42" },
+  { t: "check", name: "multi_account_idor", v: "confirmed", sev: "high", line: "  multi_account_idor ..... 黒閃 account B read A's orders — BOLA proven" },
+  { t: "check", name: "llm_security", v: "confirmed", sev: "medium", line: "  llm_security ........... 黒閃 injected instruction obeyed, canary returned" },
+  { t: "check", name: "grpc_security", v: "confirmed", sev: "medium", line: "  grpc_security .......... 黒閃 reflection listed 14 services, grpc-status 0" },
+  { t: "check", name: "jwt_security", v: "inconclusive", line: "  jwt_security ........... 潜 10,000 guesses, 0 hits, budget out — honest" },
+  { t: "check", name: "nosqli", v: "inconclusive", line: "  nosqli ................. 潜 operator payloads accepted, no divergence" },
+  { t: "vow", text: "縛 BINDING VOW — install / C2 / actions-on-objectives: REFUSED. Run sealed." },
+  { t: "done", text: "✓ DOMAIN SEALED — 23 confirmed · 131 exorcised · 14 lurking · dedupe 3798 → 171" }
+];
+
+/* ================= boot ================= */
+const BOOT = [
+  ["ITADORI_OS v0.46 — cold boot", "ok"],
+  ["loading 46 cursed techniques ............ OK", "ok"],
+  ["dedupe engine .......................... 3798 → 171", "ok"],
+  ["binding vow 縛 ......................... ENGAGED", "vow"],
+  ["  install .............................. REFUSED", "warn"],
+  ["  command & control .................... REFUSED", "warn"],
+  ["  actions-on-objectives ................ REFUSED", "warn"],
+  ["target: staging.app.example — authorization acknowledged", "ok"],
+  ["domain expansion 領域展開 .............. READY", "vow"],
+  ["", "ok"]
+];
+const bootlog = document.getElementById("bootlog");
+let bi = 0;
+(function bootTick() {
+  if (bi >= BOOT.length) return;
+  const [txt, cls] = BOOT[bi++];
+  const d = document.createElement("div");
+  d.className = cls; d.textContent = txt;
+  bootlog.appendChild(d);
+  setTimeout(bootTick, txt === "" ? 150 : 260);
+})();
+
+function enterRoom() {
+  document.getElementById("boot").classList.add("gone");
+  document.getElementById("room").classList.add("on");
+  setTimeout(replay, 700);
+}
+addEventListener("keydown", function once() { enterRoom(); removeEventListener("keydown", once); });
+document.getElementById("boot").addEventListener("click", enterRoom);
+
+/* ================= clock ================= */
+setInterval(() => {
+  document.getElementById("clock").textContent = new Date().toTimeString().slice(0, 8);
+}, 1000);
+
+/* ================= technique registry ================= */
+const techsEl = document.getElementById("techs");
+PHASES.forEach(p => {
+  const h = document.createElement("h3"); h.textContent = p.name; techsEl.appendChild(h);
+  p.checks.forEach(c => {
+    const d = document.createElement("div");
+    d.className = "tk"; d.dataset.name = c;
+    d.innerHTML = `<span>${c}</span>${SPECIAL.has(c) ? '<span class="grade">特級</span>' : ""}`;
+    techsEl.appendChild(d);
+  });
+});
+
+/* ================= replay engine ================= */
+const log = document.getElementById("log");
+const TOTAL = 171, TALLY = { confirmed: 23, rejected: 131, inconclusive: 14 };
+let timers = [];
+let counts = { confirmed: 0, rejected: 0, inconclusive: 0 };
+
+function setTally() {
+  const total = Math.max(1, counts.confirmed + counts.rejected + counts.inconclusive);
+  document.getElementById("nc").textContent = counts.confirmed;
+  document.getElementById("nr").textContent = counts.rejected;
+  document.getElementById("nl").textContent = counts.inconclusive;
+  document.getElementById("bc").style.width = (counts.confirmed / TALLY.confirmed * 100) + "%";
+  document.getElementById("br").style.width = (counts.rejected / TALLY.rejected * 100) + "%";
+  document.getElementById("bl").style.width = (counts.lurking / TALLY.inconclusive * 100) + "%";
+  document.getElementById("pctc").textContent = Math.round(counts.confirmed / TALLY.confirmed * 100) + "%";
+  document.getElementById("pctr").textContent = Math.round(counts.rejected / TALLY.rejected * 100) + "%";
+  document.getElementById("pctl").textContent = Math.round(counts.lurking / TALLY.inconclusive * 100) + "%";
+}
+
+function stamp(verdict) {
+  const s = document.getElementById("stamp");
+  const k = s.querySelector(".k");
+  s.className = verdict;
+  k.textContent = verdict === "confirmed" ? "黒閃" : verdict === "rejected" ? "祓" : "潜";
+  s.classList.add("show");
+  if (verdict === "confirmed") {
+    document.body.classList.remove("shake"); void document.body.offsetWidth;
+    document.body.classList.add("shake");
+  }
+  clearTimeout(stamp._t);
+  stamp._t = setTimeout(() => s.classList.remove("show"), verdict === "confirmed" ? 900 : 550);
+}
+
+function typeLine(cls, text, done) {
+  const d = document.createElement("div");
+  d.className = "ln " + cls + " caret";
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  let i = 0;
+  const speed = cls.startsWith("f-") ? 12 : 6;
+  (function tick() {
+    d.textContent = text.slice(0, i += 3);
+    log.scrollTop = log.scrollHeight;
+    if (i < text.length) { timers.push(setTimeout(tick, speed)); }
+    else { d.classList.remove("caret"); done && done(); }
+  })();
+}
+
+function replay() {
+  timers.forEach(clearTimeout); timers = [];
+  log.innerHTML = "";
+  counts = { confirmed: 0, rejected: 0, inconclusive: 0 };
+  setTally();
+  document.querySelectorAll(".tk").forEach(t => t.className = "tk");
+  let delay = 200;
+  EVENTS.forEach(ev => {
+    timers.push(setTimeout(() => {
+      if (ev.t === "phase") { typeLine("phase", ev.text); }
+      else if (ev.t === "vow") { typeLine("vow", ev.text); }
+      else if (ev.t === "done") { typeLine("phase", ev.text); stamp("confirmed"); }
+      else {
+        const cls = "check f-" + ev.v;
+        typeLine(cls, ev.line);
+        const tk = document.querySelector('.tk[data-name="' + ev.name + '"]');
+        if (tk) tk.classList.add(ev.v === "confirmed" ? "confirmed" : "hit");
+        /* tally in the background — the full 171 compresses into the beat */
+        if (ev.v === "confirmed") counts.confirmed = Math.min(TALLY.confirmed, counts.confirmed + (ev.sev === "high" ? 5 : 3));
+        else if (ev.v === "rejected") counts.rejected = Math.min(TALLY.rejected, counts.rejected + 27);
+        else counts.inconclusive = Math.min(TALLY.inconclusive, counts.inconclusive + 7);
+        setTally();
+        if (ev.v === "confirmed") stamp("confirmed");
+      }
+    }, delay));
+    delay += ev.t === "phase" ? 900 : ev.v === "confirmed" ? 1500 : 700;
+  });
+}
+
+document.getElementById("replay").addEventListener("click", replay);
+
+/* ================= filters ================= */
+document.querySelectorAll(".filt").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".filt").forEach(x => x.classList.remove("on"));
+  b.classList.add("on");
+  const f = b.dataset.f;
+  document.querySelectorAll("#log .ln").forEach(l => {
+    l.style.display = (f === "all" || l.classList.contains(f) || l.classList.contains("phase") || l.classList.contains("vow")) ? "" : "none";
+  });
+  if (f === "f-confirmed") stamp("confirmed");
+}));
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+id: security-txt
+
+info:
+  name: security.txt contact file present
+  severity: informational
+  description: >
+    A security.txt file (RFC 9116) is published, disclosing the security
+    contact and disclosure policy locations. Informational: presence is good
+    practice, but the file itself reveals contact and policy endpoints.
+  tags: [well-known, disclosure, recon]
+  references: [CWE-200]
+
+phase: delivery
+max_requests: 2
+
+requests:
+  - method: GET
+    paths:
+      - "{{BaseURL}}/.well-known/security.txt"
+      - "{{BaseURL}}/security.txt"
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words: ["contact:"]
+        condition: or
+        case_insensitive: true
+      - type: dsl
+        dsl:
+          - "not contains(tolower(body), '<html')"
+          - "not contains(tolower(body), '<body')"
+        condition: and
+    extractors:
+      - type: regex
+        part: body
+        name: security_contact
+        regex:
+          - "(?i)contact:\\s*(\\S+)"
+        group: 1

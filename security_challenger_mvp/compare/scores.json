@@ -1,0 +1,331 @@
+{
+  "label": "Small controlled comparison on locally built targets. Not evidence of real-world accuracy.",
+  "tools": {
+    "security_challenger": {
+      "version": "0.1.0",
+      "metrics": {
+        "status": "completed",
+        "runtime_seconds": 0.379,
+        "tp": 5,
+        "fp": 0,
+        "fn": 3,
+        "tn": 7,
+        "inconclusive": 0,
+        "error_unsupported": 1,
+        "precision": 1.0,
+        "recall": 0.625,
+        "findings_with_evidence": "35/36 (97.2%)",
+        "eval_table": [
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "headers",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "Control site: Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options, and Referrer-Policy are all present and configured compliantly."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "cookies",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "Control site: auth cookie explicitly includes Secure, HttpOnly, and SameSite=Strict attributes."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "cors",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "Control site: No permissive Access-Control-Allow-Origin or credential reflection headers returned."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "tls_certificate",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "Control site: Uses valid leaf certificate for safe.lab.test signed by local test CA."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "open_redirect",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "Control site: /redirect endpoint strictly routes to internal /dashboard without reflecting untrusted query parameters."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "headers",
+            "expected": "vulnerable",
+            "actual": "yes",
+            "outcome": "TP",
+            "reason": "All-bad site: Missing Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, Frame Protection, and Referrer-Policy."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "cookies",
+            "expected": "vulnerable",
+            "actual": "yes",
+            "outcome": "TP",
+            "reason": "All-bad site: Session cookie is missing Secure, HttpOnly, and SameSite attributes."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "cors",
+            "expected": "vulnerable",
+            "actual": "yes",
+            "outcome": "TP",
+            "reason": "All-bad site: Dynamically reflects arbitrary request Origin header with Access-Control-Allow-Credentials: true."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "tls_certificate",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "All-bad site (port 9443): Uses valid certificate for bad.lab.test signed by local test CA."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "open_redirect",
+            "expected": "vulnerable",
+            "actual": "yes",
+            "outcome": "TP",
+            "reason": "All-bad site: Reflects next parameter directly into 302 Location header."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "headers",
+            "expected": "not testable (TLS failure)",
+            "actual": "not_testable",
+            "outcome": "SKIPPED",
+            "reason": "Expired-cert variant: TLS connection fails during handshake; application layer headers are not testable."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "cookies",
+            "expected": "not testable (TLS failure)",
+            "actual": "not_testable",
+            "outcome": "SKIPPED",
+            "reason": "Expired-cert variant: TLS connection fails during handshake; cookies are not testable."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "cors",
+            "expected": "not testable (TLS failure)",
+            "actual": "not_testable",
+            "outcome": "SKIPPED",
+            "reason": "Expired-cert variant: TLS connection fails during handshake; CORS origin behavior is not testable."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "tls_certificate",
+            "expected": "vulnerable",
+            "actual": "yes",
+            "outcome": "TP",
+            "reason": "Expired-cert variant (port 9444): Certificate validity window is in the past (expired)."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "open_redirect",
+            "expected": "not_vulnerable",
+            "actual": "error",
+            "outcome": "ERROR",
+            "reason": "Expired-cert variant: Does not implement redirect parameters."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "headers",
+            "expected": "vulnerable",
+            "actual": "no",
+            "outcome": "FN",
+            "reason": "OWASP Juice Shop: Missing or permissive header configuration on default endpoints."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "cookies",
+            "expected": "vulnerable",
+            "actual": "no",
+            "outcome": "FN",
+            "reason": "OWASP Juice Shop: Uses session/language cookies without full Secure/SameSite flags on plaintext HTTP."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "cors",
+            "expected": "not_vulnerable",
+            "actual": "no",
+            "outcome": "TN",
+            "reason": "OWASP Juice Shop: Does not reflect arbitrary untrusted origins with credentials by default."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "tls_certificate",
+            "expected": "not_compared",
+            "actual": "not_compared",
+            "outcome": "SKIPPED",
+            "reason": "OWASP Juice Shop runs on plaintext HTTP on port 3000; TLS certificate assessment is not applicable."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "open_redirect",
+            "expected": "vulnerable",
+            "actual": "no",
+            "outcome": "FN",
+            "reason": "OWASP Juice Shop has an intentional open redirect vulnerability on the redirect parameter."
+          }
+        ]
+      }
+    },
+    "sukuna": {
+      "version": "could not run",
+      "commit": "UNAVAILABLE",
+      "metrics": {
+        "status": "not run",
+        "runtime_seconds": 0.0,
+        "error_reason": "\ufeffgit : Cloning into 'D:\\Downloads\\security_challenger_mvp_starter\\security_challenger_mvp\\compare\\sukuna'...\nAt D:\\Downloads\\security_challenger_mvp_starter\\security_challenger_mvp\\compare\\run_sukuna.ps1:11 char:16\n+ $cloneOutput = git clone $RepoUrl $DestDir 2>&1 | Out-String\n+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : NotSpecified: (Cloning into 'D...pare\\sukuna'...:String) [], RemoteException\n    + FullyQualifiedErrorId : NativeCommandError\n \nremote: Repository not found.\nfatal: repository 'https://github.com/OpenScanAI/Sukuna/' not found",
+        "tp": "not run",
+        "fp": "not run",
+        "fn": "not run",
+        "tn": "not run",
+        "inconclusive": "not run",
+        "error_unsupported": "not run",
+        "precision": "not run",
+        "recall": "not run",
+        "findings_with_evidence": "not run (clone error: repository not found)",
+        "eval_table": [
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "headers",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "cookies",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "cors",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "tls_certificate",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://safe.lab.test:8443/",
+            "check": "open_redirect",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "headers",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "cookies",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "cors",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "tls_certificate",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9443/",
+            "check": "open_redirect",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "tls_certificate",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "https://bad.lab.test:9444/",
+            "check": "open_redirect",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "headers",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "cookies",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "cors",
+            "expected": "not_vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          },
+          {
+            "target": "http://juice.lab.test:3000/",
+            "check": "open_redirect",
+            "expected": "vulnerable",
+            "actual": "not run",
+            "outcome": "NOT_RUN",
+            "reason": "Sukuna was not run (repository missing/clone error: HTTP 404)."
+          }
+        ]
+      }
+    }
+  }
+}

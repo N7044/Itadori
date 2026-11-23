@@ -1,0 +1,351 @@
+{
+  "audit_events": [
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.183313+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.199314+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.212878+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.221135+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.235885+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.250020+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.264933+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.277786+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.292833+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.309634+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "safe.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 8443,
+      "reason_code": "ok",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.321824+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.503688+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.515394+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.528227+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.543919+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 302,
+      "timestamp": "2026-10-22T11:28:29.556884+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 302,
+      "timestamp": "2026-10-22T11:28:29.569490+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 302,
+      "timestamp": "2026-10-22T11:28:29.583350+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 302,
+      "timestamp": "2026-10-22T11:28:29.598409+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 302,
+      "timestamp": "2026-10-22T11:28:29.611314+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "request",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": null,
+      "status_code": 200,
+      "timestamp": "2026-10-22T11:28:29.629373+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9443,
+      "reason_code": "ok",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.639650+00:00"
+    },
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9444,
+      "reason_code": "expired",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.819138+00:00"
+    },
+    {
+      "decision": "success",
+      "event_type": "tls_inspection_stage2",
+      "hostname": "bad.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 9444,
+      "reason_code": "handshake_only",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.825672+00:00"
+    },
+    {
+      "decision": "error",
+      "event_type": "tls_inspection_stage1",
+      "hostname": "juice.lab.test",
+      "pinned_ip": "127.0.0.1",
+      "port": 3000,
+      "reason_code": "untrusted_chain_cause_unknown",
+      "status_code": null,
+      "timestamp": "2026-10-22T11:28:29.958551+00:00"
+    }
+  ],
+  "config_summary": {
+    "allowed_hosts": [
+      "safe.lab.test",
+      "bad.lab.test",
+      "juice.lab.test"
+    ],
+    "max_response_bytes": 1048576,
+    "requests_per_second": 10.0,
+    "severity_threshold": "low",
+    "storage_directory": "compare\\results\\ours",
+    "timeout_seconds": 5.0
+  },
+  "findings": [
+    {
+      "check": "headers",
+      "confidence": "high",
+      "id": "cmp-juice_lab_test-3000-headers-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "cmp-juice_lab_test-3000",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:28:29.951078+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cookies",
+      "confidence": "high",
+      "id": "cmp-juice_lab_test-3000-cookies-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "cmp-juice_lab_test-3000",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:28:29.951154+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "cors",
+      "confidence": "high",
+      "id": "cmp-juice_lab_test-3000-cors-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "cmp-juice_lab_test-3000",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:28:29.951189+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "open_redirect",
+      "confidence": "high",
+      "id": "cmp-juice_lab_test-3000-open_redirect-request-failed",
+      "observation_ids": [],
+      "rationale": "Target request failed due to network, TLS, or connection error",
+      "reason_code": "request_failed",
+      "run_id": "cmp-juice_lab_test-3000",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:28:29.951217+00:00",
+      "verification_predicate": "request_successful == True"
+    },
+    {
+      "check": "tls_certificate",
+      "confidence": "high",
+      "id": "cmp-juice_lab_test-3000-tls_certificate-error",
+      "observation_ids": [],
+      "rationale": "Check execution error: TLS inspection failed due to connection or network error",
+      "reason_code": "inspection_failed",
+      "run_id": "cmp-juice_lab_test-3000",
+      "severity": null,
+      "status": "error",
+      "timestamp": "2026-10-22T11:28:29.962416+00:00",
+      "verification_predicate": "check_executed == True"
+    }
+  ],
+  "finished_at": "2026-10-22T11:28:29.962512+00:00",
+  "limitations": [
+    "HTTPS only; redirects not followed by default",
+    "CORS preflight behavior not tested",
+    "open-redirect probes candidate query parameters only; form/POST actions not tested",
+    "no TLS protocol-version or cipher assessment",
+    "own-fixture tests only; real-world accuracy not measured"
+  ],
+  "observations": [],
+  "policy_blocks": [],
+  "run_id": "cmp-juice_lab_test-3000",
+  "started_at": "2026-10-22T11:28:29.943088+00:00",
+  "targets_scanned": [
+    "https://juice.lab.test:3000/"
+  ],
+  "tool_version": "0.1.0",
+  "trust_source": "custom",
+  "unsupported_checks": []
+}

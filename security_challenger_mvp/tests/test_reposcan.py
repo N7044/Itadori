@@ -1,0 +1,241 @@
+"""Repo-scan mode: URL parsing, zip fetch safety, walking, secrets/deps/sinks,
+report writing, and the CLI. Network is always injected/mocked."""
+
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from challenger.cli import app
+from challenger.reposcan import (
+    RepoScanError,
+    fetch_github_zip,
+    iter_source_files,
+    parse_github_url,
+    run_repo_scan,
+    scan_dependencies,
+    scan_secrets,
+    scan_sinks,
+    write_reports,
+    SourceFile,
+)
+from challenger.secrets.model import parse_secret_rules
+
+runner = CliRunner()
+
+FAKE_GH_TOKEN = "ghp_" + "A7xK2mQ9pL4wZ8nV3bN6cR1tY5uE0oI9sD2fG4hJ"  # 36+ chars, fake
+
+AWS_RULE = """
+id: aws-access-key-id
+description: AWS access key ID exposed
+severity: high
+regex: '\\b((?:AKIA|ASIA)[0-9A-Z]{16})\\b'
+secret_group: 1
+"""
+
+
+# ---------------------------------------------------------------- url parse
+
+def test_parse_github_url_variants():
+    assert parse_github_url("https://github.com/owasp/juice-shop") == ("owasp", "juice-shop", None)
+    assert parse_github_url("https://github.com/owasp/juice-shop.git") == ("owasp", "juice-shop", None)
+    assert parse_github_url("https://github.com/owasp/juice-shop/") == ("owasp", "juice-shop", None)
+    assert parse_github_url("https://github.com/owasp/juice-shop/tree/dev") == ("owasp", "juice-shop", "dev")
+    assert parse_github_url("http://www.github.com/a/b") == ("a", "b", None)
+
+
+@pytest.mark.parametrize("bad", ["https://gitlab.com/a/b", "https://github.com/onlyowner",
+                                 "not-a-url", "https://github.com/"])
+def test_parse_github_url_rejects(bad):
+    with pytest.raises(RepoScanError):
+        parse_github_url(bad)
+
+
+# ---------------------------------------------------------------- zip fetch
+
+class _FakeResp:
+    def __init__(self, content: bytes):
+        self.content = content
+
+    def raise_for_status(self):
+        pass
+
+
+def _make_zip(members: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, content in members.items():
+            z.writestr(name, content)
+    return buf.getvalue()
+
+
+def test_fetch_github_zip_extracts_and_blocks_zip_slip(tmp_path):
+    payload = _make_zip({
+        "owner-repo-abc123/app.py": "print('hi')\n",
+        "owner-repo-abc123/../../evil.py": "evil\n",  # zip-slip attempt: escapes dest
+    })
+    ref = fetch_github_zip("o", "r", "main", tmp_path,
+                           get=lambda *a, **k: _FakeResp(payload))
+    assert ref == "main"
+    assert (tmp_path / "owner-repo-abc123" / "app.py").read_text() == "print('hi')\n"
+    assert not (tmp_path / "evil.py").exists()
+
+
+def test_fetch_github_zip_bad_response():
+    with pytest.raises(RepoScanError):
+        fetch_github_zip("o", "r", None, Path("unused"),
+                         get=lambda *a, **k: _FakeResp(b"not a zip"))
+
+
+# ---------------------------------------------------------------- walking
+
+def test_iter_source_files_skips_noise(tmp_path):
+    (tmp_path / "app.py").write_text("print(1)")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "dep.js").write_text("x = 1")
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG\x00\x00binary")
+    big = tmp_path / "big.txt"
+    big.write_text("a" * 2048)
+    files, seen = iter_source_files(tmp_path, max_file_bytes=1024)
+    names = [f.relpath for f in files]
+    assert names == ["app.py"]
+    assert seen == 3  # big.txt counted as seen but skipped by size
+
+
+# ---------------------------------------------------------------- secrets
+
+def test_scan_secrets_custom_rule():
+    rules = parse_secret_rules(AWS_RULE)
+    files = [SourceFile("config.py", Path("unused"),
+                        'AWS_KEY = "AKIAX7Q2M9RZ4BCD8WYP"\n')]
+    findings = scan_secrets(files, rules)
+    assert len(findings) == 1
+    f = findings[0]
+    assert f["rule"] == "aws-access-key-id" and f["line"] == 1
+    assert "AKIAX7Q2M9RZ4BCD8WYP" not in f["excerpt"]  # redacted
+    assert f["sha256"]
+
+
+def test_run_repo_scan_local_builtin_rules(tmp_path):
+    (tmp_path / "deploy.py").write_text(f'token = "{FAKE_GH_TOKEN}"\n')
+    report = run_repo_scan(str(tmp_path), intel=False)
+    secrets = [f for f in report["findings"] if f["kind"] == "secret"]
+    assert any(f["rule"] == "github-token" for f in secrets)
+    # raw token must not leak anywhere into the report
+    assert FAKE_GH_TOKEN not in json.dumps(report)
+
+
+# ---------------------------------------------------------------- deps
+
+def test_scan_dependencies_with_osv_hit():
+    files = [SourceFile("requirements.txt", Path("unused"), "requests==2.19.0\nflask\n")]
+
+    def fake_post(url, payload):
+        assert payload["queries"][0]["package"] == {"name": "requests", "ecosystem": "PyPI"}
+        return {"results": [{"vulns": [{"id": "GHSA-xxxx", "modified": "2023-01-01"}]}, {}]}
+
+    def fake_get(url):
+        assert url.endswith("/GHSA-xxxx")
+        return {
+            "id": "GHSA-xxxx", "aliases": ["CVE-2018-18074"], "summary": "redirects creds",
+            "affected": [{"package": {"name": "requests"},
+                          "ranges": [{"events": [{"introduced": "0"}, {"fixed": "2.20.0"}]}]}],
+        }
+
+    inventory, findings = scan_dependencies(files, intel=True, osv_post=fake_post, osv_get=fake_get)
+    assert len(inventory) == 2 and inventory[1]["version"] is None  # unpinned flask
+    assert len(findings) == 1
+    f = findings[0]
+    assert f["vuln_id"] == "GHSA-xxxx" and f["aliases"] == ["CVE-2018-18074"]
+    assert f["fixed_versions"] == ["2.20.0"] and f["file"] == "requirements.txt"
+
+
+def test_scan_dependencies_no_intel():
+    files = [SourceFile("requirements.txt", Path("unused"), "requests==2.19.0\n")]
+    inventory, findings = scan_dependencies(files, intel=False)
+    assert len(inventory) == 1 and findings == []
+
+
+# ---------------------------------------------------------------- sinks
+
+def test_scan_sinks_hits_expected_rules(tmp_path):
+    files = [
+        SourceFile("app.py", Path("u"), "import pickle\ndata = pickle.loads(raw)\n"),
+        SourceFile("web.js", Path("u"), "const x = eval(input);\n"),
+        SourceFile("db.php", Path("u"), "$r = mysql_query(\"SELECT \" . $id);\n"),
+        SourceFile("clean.py", Path("u"), "print('fine')\n"),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.py.pickle-loads" in rules
+    assert "sink.js.eval" in rules
+    assert "sink.php.sql-concat" in rules
+    by_rule = {f["rule"]: f for f in findings}
+    assert by_rule["sink.py.pickle-loads"]["line"] == 2
+    assert by_rule["sink.py.pickle-loads"]["cwe"] == "CWE-502"
+
+
+def test_scan_sinks_caps_matches_per_file():
+    files = [SourceFile("x.py", Path("u"), "eval(a)\n" * 50)]
+    findings = [f for f in scan_sinks(files) if f["rule"] == "sink.py.eval-exec"]
+    assert len(findings) == 10
+
+
+# ---------------------------------------------------------------- end-to-end
+
+def _populate_fixture(root: Path):
+    root.mkdir(parents=True)
+    (root / "app.py").write_text(
+        f'token = "{FAKE_GH_TOKEN}"\n'
+        "import subprocess\n"
+        "subprocess.run(cmd, shell=True)\n"
+    )
+    (root / "requirements.txt").write_text("requests==2.19.0\n")
+    (root / "static").mkdir()
+    (root / "static" / "site.js").write_text("el.innerHTML = userInput;\n")
+
+
+def test_run_repo_scan_local_end_to_end(tmp_path):
+    _populate_fixture(tmp_path / "repo")
+    report = run_repo_scan(str(tmp_path / "repo"), intel=False)
+    kinds = report["counts_by_kind"]
+    assert kinds.get("secret", 0) >= 1
+    assert kinds.get("sink", 0) >= 2  # subprocess shell + innerHTML (+ maybe password rule)
+    assert report["stats"]["dependencies"] == 1
+    assert report["report_id"].startswith("repo-scan-")
+    severities = report["counts_by_severity"]
+    assert severities.get("critical", 0) >= 1  # github-token is critical
+
+    paths = write_reports(report, tmp_path / "out")
+    data = json.loads(Path(paths["json"]).read_text())
+    assert data["report_id"] == report["report_id"]
+    md = Path(paths["markdown"]).read_text()
+    assert "| severity | kind | rule |" in md
+
+
+def test_cli_repo_scan_local(tmp_path):
+    _populate_fixture(tmp_path / "repo")
+    result = runner.invoke(app, ["repo-scan", str(tmp_path / "repo"),
+                                 "--no-intel", "-o", str(tmp_path / "out")])
+    assert result.exit_code == 1  # high+ findings
+    assert "REPOSITORY SECURITY SCAN" in result.output
+    assert "github-token" in result.output
+    assert list((tmp_path / "out").glob("repo-scan-*.json"))
+
+
+def test_cli_repo_scan_clean_repo_exits_zero(tmp_path):
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "hello.py").write_text("print('hello')\n")
+    result = runner.invoke(app, ["repo-scan", str(tmp_path / "repo"),
+                                 "--no-intel", "-o", str(tmp_path / "out")])
+    assert result.exit_code == 0
+    assert "Findings:        0" in result.output
+
+
+def test_cli_repo_scan_bad_target():
+    result = runner.invoke(app, ["repo-scan", "https://gitlab.com/a/b", "--no-intel"])
+    assert result.exit_code == 2
+    assert "not a GitHub repository URL" in result.output

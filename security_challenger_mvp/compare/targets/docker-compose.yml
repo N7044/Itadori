@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  safe-target:
+    image: nginx:1.27-alpine
+    container_name: challenger-safe-target
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./safe/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    restart: unless-stopped
+
+  bad-target:
+    image: nginx:1.27-alpine
+    container_name: challenger-bad-target
+    ports:
+      - "9443:9443"
+      - "9444:9444"
+    volumes:
+      - ./bad/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    restart: unless-stopped
+
+  juice-shop:
+    image: bkimminich/juice-shop@sha256:d82e2cbfef6a59247be9943486c4fa3f44357731295b95ff152e9c1737be5af7
+    container_name: challenger-juice-shop
+    ports:
+      - "3000:3000"
+    restart: unless-stopped

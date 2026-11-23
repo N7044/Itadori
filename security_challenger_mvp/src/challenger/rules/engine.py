@@ -1,0 +1,494 @@
+"""Rule engine check: executes data-driven rules against scan targets.
+
+Execution discipline:
+- every request goes through the pinned, scope-gated transport;
+- per-rule request budgets are enforced (logical requests attempted);
+- identical requests across rules are clustered: one network fetch, many rules;
+- a rule is confirmed only when its matchers (or extractor evidence) say so,
+  rejected when every request was honestly evaluated and nothing matched,
+  inconclusive when budgets or errors prevented full evaluation.
+"""
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+import urllib.parse
+import uuid
+
+from challenger.checks.base import CheckContext, CheckResult
+from challenger.killchain import phase_index
+from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
+from challenger.net.transport import NetworkResponse, Target
+from challenger.rules.extractor import run_extractors, sanitize_evidence_text
+from challenger.rules.fuzzer import expand_request_variants
+from challenger.rules.matcher import ResponseView, evaluate_matchers
+from challenger.rules.model import (
+    Rule,
+    RuleLoadError,
+    builtin_rules_directory,
+    load_rules_from_paths,
+)
+
+_BASE_URL_TOKEN = "{{BaseURL}}"
+_CALLBACK_MARKER = "{{CallbackURL}}"
+
+
+def rule_uses_oob(rule: Rule) -> bool:
+    """True when any request block references the {{CallbackURL}} marker."""
+    for req in rule.requests:
+        if any(_CALLBACK_MARKER in p for p in req.paths):
+            return True
+        if req.body and _CALLBACK_MARKER in req.body:
+            return True
+        if any(_CALLBACK_MARKER in v for v in req.headers.values()):
+            return True
+    return False
+
+
+def build_target(base: Target, raw_path: str) -> Target:
+    """Resolve a rule path ({{BaseURL}}-prefixed or absolute) onto the base target."""
+
+    path_part = raw_path[len(_BASE_URL_TOKEN):] if raw_path.startswith(_BASE_URL_TOKEN) else raw_path
+    split = urllib.parse.urlsplit(path_part)
+    return Target(
+        scheme=base.scheme,
+        hostname=base.hostname,
+        port=base.port,
+        path=split.path or "/",
+        query=split.query or "",
+    )
+
+
+def _cache_key(
+    method: str,
+    target: Target,
+    headers: dict[str, str],
+    body: str | None,
+    follow_redirects: bool,
+) -> tuple:
+    return (
+        method,
+        target.scheme,
+        target.hostname,
+        target.port,
+        target.path,
+        target.query,
+        tuple(sorted((k.lower(), v) for k, v in headers.items())),
+        body or "",
+        follow_redirects,
+    )
+
+
+class RuleEngineCheck:
+    """Data-driven detection engine: rules as YAML, verdicts from evidence."""
+
+    name = "rule_engine"
+    required = False
+
+    def __init__(
+        self,
+        rules: list[Rule] | None = None,
+        load_errors: list[RuleLoadError] | None = None,
+    ) -> None:
+        self._injected_rules = rules
+        self._injected_errors = load_errors
+
+    def _load(self, ctx: CheckContext) -> tuple[list[Rule], list[RuleLoadError]]:
+        if self._injected_rules is not None:
+            return self._injected_rules, list(self._injected_errors or [])
+        cfg = ctx.config.checks.rule_engine
+        paths: list[Path] = []
+        if cfg.use_builtin:
+            paths.append(builtin_rules_directory())
+        paths.extend(Path(p) for p in cfg.rule_paths)
+        return load_rules_from_paths(paths)
+
+    def run(self, ctx: CheckContext) -> CheckResult:  # noqa: C901 - linear pipeline
+        cfg = getattr(ctx.config.checks, "rule_engine", None)
+        if cfg is None or not cfg.enabled:
+            return CheckResult()
+        if ctx.transport is None:
+            return CheckResult()
+
+        rules, load_errors = self._load(ctx)
+        if cfg.strict and load_errors:
+            details = "; ".join(f"{e.path}: {e.error}" for e in load_errors[:5])
+            raise ValueError(
+                f"rule engine strict mode: {len(load_errors)} rule file(s) failed validation: {details}"
+            )
+        observations: list[Observation] = []
+        findings: list[Finding] = []
+
+        for error in load_errors:
+            findings.append(
+                Finding(
+                    id=f"{ctx.run_id}-rule-engine-load-error-{uuid.uuid4().hex[:8]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    status=FindingStatus.error,
+                    severity=None,
+                    confidence=Confidence.high,
+                    rationale=f"Rule file failed validation and was not executed: {error.error}",
+                    verification_predicate="rule_file_valid == True",
+                    observation_ids=[],
+                    reason_code="rule_load_error",
+                    timestamp=ctx.current_iso_timestamp,
+                    rule_id="rule_load_error",
+                    target_origin=ctx.target.origin,
+                    stable_key=error.path,
+                )
+            )
+
+        max_phase = ctx.config.kill_chain.max_phase
+        eligible = [r for r in rules if phase_index(r.phase) <= phase_index(max_phase)]
+        skipped_phase = len(rules) - len(eligible)
+
+        # Out-of-band channel: one shared listener for the whole run, created
+        # only when some rule actually uses the {{CallbackURL}} marker.
+        oob_listener = None
+        oob_session = None
+        if any(rule_uses_oob(r) for r in eligible):
+            from challenger.oob import CallbackListener, OOBSession
+
+            oob_listener = CallbackListener()
+            oob_session = OOBSession(oob_listener)
+
+        cache: dict[tuple, NetworkResponse | Exception] = {}
+        stats = {"requests_fired": 0, "cache_hits": 0, "budget_stops": 0}
+
+        try:
+            for rule in eligible:
+                budget = min(rule.max_requests, cfg.max_rule_requests)
+                outcome = self._run_rule(
+                    rule, ctx, budget, cache, stats,
+                    oob_session=oob_session,
+                    oob_wait=getattr(cfg, "oob_wait_seconds", 2.0),
+                )
+                observations.extend(outcome["observations"])
+                findings.append(outcome["finding"])
+        finally:
+            if oob_listener is not None:
+                oob_listener.close()
+
+        observations.append(
+            Observation(
+                id=f"{ctx.run_id}-obs-rule-engine-summary",
+                run_id=ctx.run_id,
+                check=self.name,
+                kind="rule_engine_summary",
+                timestamp=ctx.current_iso_timestamp,
+                evidence={
+                    "target": ctx.target.origin + ctx.target.path,
+                    "rules_loaded": len(rules),
+                    "rules_executed": len(eligible),
+                    "rules_skipped_phase": skipped_phase,
+                    "load_errors": len(load_errors),
+                    **stats,
+                },
+            )
+        )
+
+        return CheckResult(observations=observations, findings=findings)
+
+    def _run_rule(
+        self,
+        rule: Rule,
+        ctx: CheckContext,
+        budget: int,
+        cache: dict[tuple, NetworkResponse | Exception],
+        stats: dict[str, int],
+        oob_session: Any = None,
+        oob_wait: float = 2.0,
+    ) -> dict[str, Any]:
+        observations: list[Observation] = []
+        attempted = 0
+        evaluated = 0
+        errored = 0
+        matched = False
+        matched_path = ""
+        matcher_hits: list[str] = []
+        extractor_outputs: dict[str, list[str]] = {}
+
+        # Blind-vulnerability channel: mint a unique callback URL for this rule
+        # and substitute it into the request blocks. The verdict waits for the
+        # target (or something it talks to) to call back.
+        oob_token: str | None = None
+        oob_hit: Any = None
+        if oob_session is not None and rule_uses_oob(rule):
+            oob_token = oob_session.new_token()
+            callback_url = oob_session.callback_url(oob_token)
+            rule = rule.model_copy(
+                update={
+                    "requests": [
+                        req.model_copy(
+                            update={
+                                "paths": [p.replace(_CALLBACK_MARKER, callback_url) for p in req.paths],
+                                "body": (req.body.replace(_CALLBACK_MARKER, callback_url) if req.body else req.body),
+                                "headers": {k: v.replace(_CALLBACK_MARKER, callback_url) for k, v in req.headers.items()},
+                            }
+                        )
+                        for req in rule.requests
+                    ]
+                }
+            )
+
+        # Expand fuzzing blocks once: variants drive both the request loop and
+        # the honest "fully evaluated" accounting in the verdict.
+        planned: list[tuple[Any, list[tuple[list[str], dict[str, str], str | None, str]]]] = [
+            (request, expand_request_variants(request)) for request in rule.requests
+        ]
+        total_planned = sum(len(paths) for _, variants in planned for paths, _, _, _ in variants)
+
+        for request, variants in planned:
+            if matched and request.stop_at_first_match:
+                break
+            for variant_paths, variant_headers, variant_body, variant_label in variants:
+                if matched and request.stop_at_first_match:
+                    break
+                for raw_path in variant_paths:
+                    if matched and request.stop_at_first_match:
+                        break
+                    if attempted >= budget:
+                        stats["budget_stops"] += 1
+                        break
+                    attempted += 1
+
+                    target = build_target(ctx.target, raw_path)
+                    body_bytes = variant_body.encode("utf-8") if variant_body else None
+                    key = _cache_key(
+                        request.method, target, variant_headers, variant_body, request.follow_redirects
+                    )
+
+                    cached = key in cache
+                    if cached:
+                        stats["cache_hits"] += 1
+                        response_or_exc = cache[key]
+                    else:
+                        try:
+                            response_or_exc = ctx.transport.request(  # type: ignore[union-attr]
+                                request.method,
+                                target,
+                                headers=dict(variant_headers) or None,
+                                body=body_bytes,
+                                follow_redirects=request.follow_redirects,
+                            )
+                        except Exception as exc:  # network/policy failure recorded honestly
+                            response_or_exc = exc
+                        cache[key] = response_or_exc
+                        stats["requests_fired"] += 1
+
+                    obs_id = f"{ctx.run_id}-obs-rule-{uuid.uuid4().hex[:8]}"
+                    fuzz_evidence: dict[str, Any] = (
+                        {"attack": request.attack, "payload": variant_label}
+                        if variant_label
+                        else {}
+                    )
+
+                    if isinstance(response_or_exc, Exception):
+                        errored += 1
+                        observations.append(
+                            Observation(
+                                id=obs_id,
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                kind="rule_request",
+                                timestamp=ctx.current_iso_timestamp,
+                                evidence={
+                                    "rule_id": rule.id,
+                                    "method": request.method,
+                                    "path": target.path,
+                                    "error": type(response_or_exc).__name__,
+                                    "cached": cached,
+                                    **fuzz_evidence,
+                                },
+                            )
+                        )
+                        continue
+
+                    evaluated += 1
+                    view = ResponseView.from_response(response_or_exc)
+                    block_matched, hits = evaluate_matchers(
+                        request.matchers, view, condition=request.matchers_condition
+                    )
+                    internal_extracts, output_extracts = run_extractors(request.extractors, view)
+                    # A matcher-less request block counts as matched when an extractor
+                    # produced evidence (documented engine semantics).
+                    if not request.matchers and output_extracts:
+                        block_matched = True
+                        hits = ["extractor_evidence"]
+
+                    observations.append(
+                        Observation(
+                            id=obs_id,
+                            run_id=ctx.run_id,
+                            check=self.name,
+                            kind="rule_request",
+                            timestamp=ctx.current_iso_timestamp,
+                            evidence={
+                                "rule_id": rule.id,
+                                "method": request.method,
+                                "path": target.path,
+                                "status_code": view.status_code,
+                                "content_length": len(view.body),
+                                "matched": block_matched,
+                                "matcher_hits": hits,
+                                "extractors": output_extracts,
+                                "snippet": (
+                                    sanitize_evidence_text(view.body_text) if block_matched else None
+                                ),
+                                "cached": cached,
+                                **fuzz_evidence,
+                            },
+                            body_truncated=len(view.body) > 200,
+                        )
+                    )
+
+                    if block_matched and not matched:
+                        matched = True
+                        matched_path = target.path
+                        matcher_hits = hits
+                        extractor_outputs = output_extracts
+
+        # Blind confirmation: matchers said nothing — did the target call back?
+        if oob_token is not None and not matched and oob_session is not None:
+            oob_hit = oob_session.wait_hit(oob_token, oob_wait)
+            if oob_hit is not None:
+                matched = True
+                matched_path = "(oob-callback)"
+                matcher_hits = ["oob_callback_received"]
+                observations.append(
+                    Observation(
+                        id=f"{ctx.run_id}-obs-rule-oob-{uuid.uuid4().hex[:8]}",
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        kind="oob_callback_received",
+                        timestamp=ctx.current_iso_timestamp,
+                        evidence={
+                            "rule_id": rule.id,
+                            "callback_token": oob_token,
+                            "hit_method": oob_hit.method,
+                            "hit_path": oob_hit.path,
+                            "hit_client_ip": oob_hit.client_ip,
+                            "hit_timestamp": oob_hit.timestamp,
+                        },
+                    )
+                )
+
+        findings = self._verdict(
+            rule=rule,
+            ctx=ctx,
+            attempted=attempted,
+            evaluated=evaluated,
+            errored=errored,
+            matched=matched,
+            matched_path=matched_path,
+            matcher_hits=matcher_hits,
+            extractor_outputs=extractor_outputs,
+            total_paths=total_planned,
+            oob_hit=oob_hit,
+        )
+        return {"observations": observations, "finding": findings}
+
+    def _verdict(
+        self,
+        *,
+        rule: Rule,
+        ctx: CheckContext,
+        attempted: int,
+        evaluated: int,
+        errored: int,
+        matched: bool,
+        matched_path: str,
+        matcher_hits: list[str],
+        extractor_outputs: dict[str, list[str]],
+        total_paths: int | None = None,
+        oob_hit: Any = None,
+    ) -> Finding:
+        references = list(rule.info.references)
+        if rule.info.cwe_id and rule.info.cwe_id not in references:
+            references.append(rule.info.cwe_id)
+
+        base: dict[str, Any] = dict(
+            id=f"{ctx.run_id}-rule-{rule.id}-{uuid.uuid4().hex[:8]}",
+            run_id=ctx.run_id,
+            check=self.name,
+            confidence=Confidence(rule.info.confidence),
+            observation_ids=[],
+            timestamp=ctx.current_iso_timestamp,
+            rule_id=rule.id,
+            target_origin=ctx.target.origin,
+            references=references,
+            kill_chain_phase=rule.phase,
+        )
+
+        if total_paths is None:
+            total_paths = sum(len(r.paths) for r in rule.requests)
+
+        if matched:
+            if oob_hit is not None:
+                return Finding(
+                    **base,
+                    status=FindingStatus.confirmed,
+                    severity=Severity(rule.info.severity),
+                    rationale=(
+                        f"Rule '{rule.id}' confirmed out-of-band: {rule.info.name}. "
+                        f"The target (or a system it talks to) called back to the "
+                        f"controlled listener from {oob_hit.client_ip}."
+                    ),
+                    reason_code="oob_callback_received",
+                    verification_predicate=f"oob_callback('{rule.id}') == True",
+                    stable_key=f"{rule.id}:{matched_path}",
+                )
+            return Finding(
+                **base,
+                status=FindingStatus.confirmed,
+                severity=Severity(rule.info.severity),
+                rationale=(
+                    f"Rule '{rule.id}' matched: {rule.info.name}. "
+                    f"Evidence: {', '.join(matcher_hits) or 'extractor evidence'}"
+                ),
+                reason_code="rule_matched",
+                verification_predicate=f"rule_match('{rule.id}', '{matched_path}') == True",
+                stable_key=f"{rule.id}:{matched_path}",
+            )
+
+        if evaluated > 0 and errored == 0 and attempted >= total_paths:
+            return Finding(
+                **base,
+                status=FindingStatus.rejected,
+                severity=None,
+                rationale=(
+                    f"Rule '{rule.id}' did not match ({rule.info.name}); "
+                    f"{evaluated} request(s) probed and answered"
+                ),
+                reason_code="rule_not_matched",
+                verification_predicate=f"rule_match('{rule.id}', target) == False",
+                stable_key=rule.id,
+            )
+
+        if evaluated == 0 and errored > 0:
+            return Finding(
+                **base,
+                status=FindingStatus.error,
+                severity=None,
+                rationale=(
+                    f"Rule '{rule.id}' could not be evaluated: all {errored} request(s) failed"
+                ),
+                reason_code="request_failed",
+                verification_predicate="request_successful == True",
+                stable_key=rule.id,
+            )
+
+        return Finding(
+            **base,
+            status=FindingStatus.inconclusive,
+            severity=None,
+            rationale=(
+                f"Rule '{rule.id}' partially evaluated: {evaluated} ok, {errored} failed, "
+                f"{attempted}/{total_paths} paths attempted"
+            ),
+            reason_code="partial_evaluation",
+            verification_predicate=f"rule_fully_evaluated('{rule.id}') == True",
+            stable_key=rule.id,
+        )

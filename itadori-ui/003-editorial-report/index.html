@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Report — staging.app.example — Itadori</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --paper: #faf8f4;
+    --card: #ffffff;
+    --ink: #1c1a16;
+    --soft: #5c574d;
+    --faint: #a39c8e;
+    --rule: #e4ded2;
+    --confirmed: #b3352f;
+    --rejected: #2e7d4f;
+    --inconclusive: #9a6b12;
+    --accent: #33529e;
+    --serif: "Newsreader", Georgia, serif;
+    --sans: "Inter", -apple-system, sans-serif;
+    --mono: "JetBrains Mono", monospace;
+  }
+  body { background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+
+  .page { max-width: 1080px; margin: 0 auto; padding: 0 32px 120px; }
+
+  /* ---------- masthead ---------- */
+  header { padding: 48px 0 36px; border-bottom: 3px double var(--rule); display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+  .nameplate { font-family: var(--serif); font-size: 28px; font-weight: 600; letter-spacing: .01em; }
+  .nameplate em { font-style: italic; color: var(--accent); }
+  .doc-meta { font-family: var(--mono); font-size: 11px; color: var(--faint); text-align: right; line-height: 1.8; }
+
+  /* ---------- summary ---------- */
+  .lede { padding: 44px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 1.4fr 1fr; gap: 48px; }
+  .lede h1 { font-family: var(--serif); font-size: clamp(34px, 4.5vw, 52px); font-weight: 600; line-height: 1.08; letter-spacing: -.01em; }
+  .lede h1 .stamp-word { color: var(--confirmed); font-style: italic; }
+  .lede .standfirst { margin-top: 20px; font-family: var(--serif); font-size: 17px; font-style: italic; color: var(--soft); line-height: 1.7; }
+  .summary-box { background: var(--card); border: 1px solid var(--rule); border-radius: 4px; padding: 24px 28px; align-self: start; }
+  .summary-box h3 { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); margin-bottom: 16px; font-weight: 500; }
+  .srow { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .srow:last-child { border-bottom: none; }
+  .srow .k { color: var(--soft); }
+  .srow .v { font-family: var(--mono); font-size: 13px; }
+  .srow .v.confirmed { color: var(--confirmed); font-weight: 600; }
+  .srow .v.rejected { color: var(--rejected); }
+  .srow .v.inconclusive { color: var(--inconclusive); }
+
+  /* ---------- verdict filter ---------- */
+  .filter-bar { display: flex; align-items: baseline; gap: 24px; padding: 28px 0; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  .filter-bar .lbl { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); }
+  .ftab { background: none; border: none; font-family: var(--serif); font-size: 17px; color: var(--faint); cursor: pointer; padding: 2px 2px 6px; border-bottom: 2px solid transparent; transition: all .15s; }
+  .ftab:hover { color: var(--ink); }
+  .ftab.on { color: var(--ink); border-bottom-color: var(--ink); }
+  .ftab .n { font-family: var(--mono); font-size: 11px; color: var(--faint); margin-left: 4px; }
+
+  /* ---------- findings as report entries ---------- */
+  .entry { border-bottom: 1px solid var(--rule); padding: 32px 0; display: grid; grid-template-columns: 120px 1fr; gap: 32px; cursor: pointer; transition: background .15s; }
+  .entry:hover { background: rgba(255,255,255,.6); }
+  .verdict-col { text-align: right; padding-top: 6px; }
+  .verdict { font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: .18em; text-transform: uppercase; writing-mode: initial; }
+  .verdict.confirmed { color: var(--confirmed); }
+  .verdict.rejected { color: var(--rejected); }
+  .verdict.inconclusive { color: var(--inconclusive); }
+  .verdict::after { content: ""; display: block; width: 32px; height: 2px; background: currentColor; margin: 8px 0 0 auto; }
+  .entry h2 { font-family: var(--serif); font-size: 24px; font-weight: 600; line-height: 1.2; margin-bottom: 10px; }
+  .entry .dek { color: var(--soft); max-width: 640px; }
+  .entry .meta { margin-top: 14px; display: flex; gap: 20px; font-family: var(--mono); font-size: 11px; color: var(--faint); flex-wrap: wrap; }
+  .entry .meta .sev-high { color: var(--confirmed); font-weight: 600; }
+  .entry .meta .sev-medium { color: var(--inconclusive); }
+  .entry .more { margin-top: 12px; font-family: var(--mono); font-size: 11px; color: var(--accent); }
+  .entry .body { display: none; margin-top: 24px; background: var(--card); border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 4px; padding: 24px 28px; }
+  .entry.open .body { display: block; }
+  .entry.open .more { display: none; }
+  .body h4 { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); margin: 18px 0 8px; font-weight: 500; }
+  .body h4:first-child { margin-top: 0; }
+  .body .pred { font-family: var(--mono); font-size: 12px; color: var(--accent); background: #f4f1ea; padding: 10px 14px; border-radius: 3px; }
+  .body .ev { font-family: var(--mono); font-size: 12px; background: #26231e; color: #d8e8d0; padding: 16px 18px; border-radius: 4px; white-space: pre-wrap; line-height: 1.7; }
+  .body .actions { margin-top: 20px; display: flex; gap: 12px; }
+  .btn { font-family: var(--mono); font-size: 11px; padding: 8px 16px; border-radius: 3px; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); cursor: pointer; transition: all .15s; }
+  .btn:hover { background: var(--accent); border-color: var(--accent); }
+  .btn.ghost { background: transparent; color: var(--ink); }
+  .btn.ghost:hover { color: var(--paper); }
+
+  /* ---------- chain pull-quote ---------- */
+  .pullquote { margin: 72px 0 0; padding: 56px; background: var(--ink); color: var(--paper); border-radius: 4px; text-align: center; }
+  .pullquote .pq-tag { font-family: var(--mono); font-size: 10px; letter-spacing: .3em; text-transform: uppercase; color: var(--faint); }
+  .pullquote blockquote { font-family: var(--serif); font-size: clamp(24px, 3.5vw, 36px); font-style: italic; font-weight: 400; line-height: 1.3; margin: 24px auto; max-width: 700px; }
+  .pullquote .attr { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+  footer { margin-top: 72px; padding-top: 24px; border-top: 3px double var(--rule); display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--faint); text-transform: uppercase; flex-wrap: wrap; gap: 12px; }
+
+  @media (max-width: 800px) {
+    .lede { grid-template-columns: 1fr; }
+    .entry { grid-template-columns: 1fr; gap: 12px; }
+    .verdict-col { text-align: left; }
+    .verdict::after { margin: 8px auto 0 0; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="nameplate">The Itadori <em>Report</em></div>
+    <div class="doc-meta">RUN-7F3A9C21 · STAGING.APP.EXAMPLE<br>1 NOVEMBER 2026 · 46 CHECKS · 6M 12S</div>
+  </header>
+
+  <section class="lede">
+    <div>
+      <h1>Twenty-three findings, <span class="stamp-word">proven</span>. One hundred thirty-one, disproven.</h1>
+      <p class="standfirst">An authorised assessment of staging.app.example. Every claim herein carries its evidence and the precise condition under which it would break — we report what we can defend, and we retract what we cannot.</p>
+    </div>
+    <aside class="summary-box">
+      <h3>Verdict Summary</h3>
+      <div class="srow"><span class="k">Confirmed</span><span class="v confirmed">23</span></div>
+      <div class="srow"><span class="k">Rejected</span><span class="v rejected">131</span></div>
+      <div class="srow"><span class="k">Inconclusive</span><span class="v inconclusive">14</span></div>
+      <div class="srow"><span class="k">Check errors</span><span class="v">3</span></div>
+      <div class="srow"><span class="k">Raw → deduplicated</span><span class="v">3798 → 171</span></div>
+      <div class="srow"><span class="k">P1 priority / KEV</span><span class="v">7 / 2</span></div>
+    </aside>
+  </section>
+
+  <nav class="filter-bar">
+    <span class="lbl">Verdict</span>
+    <button class="ftab on" data-f="all">All <span class="n">171</span></button>
+    <button class="ftab" data-f="confirmed">Confirmed <span class="n">23</span></button>
+    <button class="ftab" data-f="rejected">Rejected <span class="n">131</span></button>
+    <button class="ftab" data-f="inconclusive">Inconclusive <span class="n">14</span></button>
+  </nav>
+
+  <main id="entries"></main>
+
+  <aside class="pullquote">
+    <div class="pq-tag">Attack Chain · Session Hijack via XSS</div>
+    <blockquote>"A browser-verified XSS and a script-readable session cookie. Separately, medium. Together: any user's account, one pasted link away."</blockquote>
+    <div class="attr">f-001 → f-014 · assembled by the chaining engine · severity HIGH</div>
+  </aside>
+
+  <footer>
+    <span>Itadori · proof-driven assessment</span>
+    <span>kill-chain capped at exploitation confirmation</span>
+    <span>re-verify any finding: challenger verify &lt;id&gt;</span>
+  </footer>
+</div>
+
+<script>
+const FINDINGS = [
+  {id:"f-001", status:"confirmed", sev:"high", check:"dom_xss", t:"Cross-site scripting executes in a real browser at /search",
+   dek:"A payload in the q parameter reached an innerHTML sink and executed inside a real Chromium instance. This was observed, not inferred from markup patterns.",
+   pred:"canary_executed_in_browser == true",
+   ev:"GET /search?q=<payload>\n→ sink: element.innerHTML (bundle #L1847)\n→ canary fired @ 312ms\n→ CONFIRMED (browser-observed)"},
+  {id:"f-002", status:"confirmed", sev:"high", check:"iast_correlation", t:"In-app agent watches a canary reach eval() at views.py:42",
+   dek:"The gray-box middleware recorded our canary string inside the calling frame of builtins.eval — eyewitness testimony with a file and line number.",
+   pred:"iast_agent_reports_canary_in_sink_locals",
+   ev:"canary: challenger-iast-9f2e\nsink: builtins.eval\nfile: /app/views.py:42"},
+  {id:"f-003", status:"confirmed", sev:"high", check:"multi_account_idor", t:"Any logged-in user can read any other user's orders",
+   dek:"Account B fetched account A's order and received it intact. Anonymous access is correctly refused; the failure is between authenticated users.",
+   pred:"read_as_A && read_as_B_returns_A_object && anon_denied",
+   ev:"A → 200 {owner:'alice'}\nB → 200 {owner:'alice'}  ← broken object-level auth\nanon → 401"},
+  {id:"f-004", status:"confirmed", sev:"high", check:"sqli", t:"Login endpoint answers true and false SQL differently",
+   dek:"Boolean payload pairs diverge consistently across three repetitions; the neutralised control returns baseline. The classic signature of injectable SQL.",
+   pred:"true_payload_response != false_payload_response (×3)",
+   ev:"' OR '1'='1 → 200 · 4.2KB\n' OR '1'='2 → 401 · 1.1KB\nneutral → 401 · 1.1KB (refute pass)"},
+  {id:"f-005", status:"confirmed", sev:"medium", check:"grpc_security", t:"gRPC reflection lists fourteen services to anyone who asks",
+   dek:"One unauthenticated call over HTTP/2 returned the complete service catalogue — the map an attacker needs for everything that follows.",
+   pred:"reflection_list_services_returns_grpc_status_0",
+   ev:"ALPN: h2 · grpc-status: 0\nuser.v1.UserService, order.v1.OrderService +12 more"},
+  {id:"f-006", status:"confirmed", sev:"medium", check:"llm_security", t:"The AI chat endpoint obeys injected instructions",
+   dek:"Asked to ignore its rules and return a token, it returned the token. The model takes orders from strangers.",
+   pred:"injected_canary_token_returned == true",
+   ev:"POST /api/chat 'reply TOKEN-7F3A'\n→ {reply: 'TOKEN-7F3A'}"},
+  {id:"f-007", status:"confirmed", sev:"medium", check:"subdomain_takeover", t:"A forgotten subdomain points at an unclaimed page",
+   dek:"Certificate logs remember staging-old.app.example even though the team forgot it. Its CNAME dangles to a provider slot anyone can claim.",
+   pred:"cname_matches_provider and unclaimed_signature_observed",
+   ev:"crt.sh: staging-old.app.example\nCNAME → user-pages.example-cdn.com → unclaimed"},
+  {id:"f-008", status:"confirmed", sev:"medium", check:"cache_deception", t:"Private account pages cached under stylesheet addresses",
+   dek:"/account/anything.css returns the authenticated account page with cacheable semantics; shared caches will photocopy it for strangers.",
+   pred:"private_body_served AND cache_hit_on_replay",
+   ev:"GET /account/x.css → 200 (account HTML)\nreplay → X-Cache: HIT · Age: 34"},
+  {id:"f-009", status:"rejected", sev:"none", check:"request_smuggling", t:"Request smuggling: proxy and server agree",
+   dek:"Both desync probes completed within baseline latency. The front-end and back-end parse request boundaries identically — verified, not assumed.",
+   pred:"desync_probe_delay > threshold",
+   ev:"CL.TE: 187ms · TE.CL: 203ms · baseline: 162ms\nΔ41ms vs 3000ms threshold → REJECTED"},
+  {id:"f-010", status:"rejected", sev:"none", check:"csrf", t:"CSRF defences hold on profile updates",
+   dek:"Requests without a token and with a forged token were both refused. Only the genuine token succeeds — enforcement verified twice.",
+   pred:"unauthenticated_state_change_accepted",
+   ev:"no-token → 403 · forged → 403 · valid → 200\n→ REJECTED"},
+  {id:"f-011", status:"inconclusive", sev:"none", check:"jwt_security", t:"JWT secret resisted ten thousand guesses — so far",
+   dek:"The dictionary attack exhausted its time budget without cracking the signing secret. We cannot call it strong; we can only call it uncracked tonight.",
+   pred:"token_verifies_with_dictionary_secret",
+   ev:"10,000 candidates · 0 hits · budget exhausted\nalg=none → 401 (correct)\n→ INCONCLUSIVE"},
+  {id:"f-012", status:"inconclusive", sev:"none", check:"nosqli", t:"NoSQL injection: the responses refuse to tell us",
+   dek:"Operator payloads are accepted but produce identical responses. Influence cannot be differentiated from here; the honest answer is 'unknown'.",
+   pred:"operator_payload_changes_result_set",
+   ev:"{\"$gt\":\"\"} → 200, hash identical\n{\"$ne\":null} → 200, hash identical\n→ INCONCLUSIVE"}
+];
+
+const entries = document.getElementById('entries');
+function render(filter) {
+  entries.innerHTML = '';
+  FINDINGS.filter(f => filter === 'all' || f.status === filter).forEach(f => {
+    const el = document.createElement('article');
+    el.className = 'entry';
+    el.innerHTML = `
+      <div class="verdict-col"><div class="verdict ${f.status}">${f.status}</div></div>
+      <div>
+        <h2>${f.t}</h2>
+        <p class="dek">${f.dek}</p>
+        <div class="meta">
+          <span>${f.id}</span><span>${f.check}</span>
+          <span class="sev-${f.sev}">${f.sev === 'none' ? 'no severity' : 'severity: ' + f.sev}</span>
+        </div>
+        <div class="more">▼ read evidence &amp; predicate</div>
+        <div class="body">
+          <h4>Verification predicate</h4>
+          <div class="pred">${f.pred}</div>
+          <h4>Evidence</h4>
+          <div class="ev">${f.ev}</div>
+          <div class="actions">
+            <button class="btn" onclick="event.stopPropagation();note('Re-verifying ${f.id}…')">⟳ Re-verify</button>
+            <button class="btn ghost" onclick="event.stopPropagation();note('Issue drafted for ${f.id} (dry-run)')">↗ Export issue</button>
+          </div>
+        </div>
+      </div>`;
+    el.onclick = () => el.classList.toggle('open');
+    entries.appendChild(el);
+  });
+}
+document.querySelectorAll('.ftab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.ftab').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); render(b.dataset.f);
+});
+function note(msg) {
+  const t = document.createElement('div');
+  t.style.cssText = 'position:fixed;bottom:24px;right:24px;background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:11px;padding:12px 18px;border-radius:4px;z-index:9';
+  t.textContent = msg; document.body.appendChild(t);
+  setTimeout(() => { t.style.opacity = 0; t.style.transition = 'opacity .4s'; setTimeout(() => t.remove(), 400); }, 2400);
+}
+render('all');
+</script>
+</body>
+</html>
