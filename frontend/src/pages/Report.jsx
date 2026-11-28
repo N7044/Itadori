@@ -264,6 +264,7 @@ export default function Report() {
   const [dismissedHashIds, setDismissedHashIds] = useState(() => new Set());
   const [downloadFmt, setDownloadFmt] = useState('html');
   const [downloading, setDownloading] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [toast, setToast] = useState(null);
 
   const requestedRunId = searchParams.get('run');
@@ -515,6 +516,36 @@ export default function Report() {
     }
   }
 
+  async function handlePrint() {
+    if (printing) return;
+    setPrinting(true);
+    try {
+      if (API.live) {
+        try {
+          await API.ensureAllEvidence(FINDINGS);
+        } catch {
+          // Print gracefully with fallback text below instead of hanging.
+        }
+        for (const f of FINDINGS) {
+          if (f && f._live && (f.ev == null || String(f.ev).startsWith('evidence fetch failed:'))) {
+            f.ev = 'evidence unavailable';
+          }
+        }
+        setTick((t) => t + 1);
+        await new Promise((resolve) => {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          } else {
+            setTimeout(resolve, 32);
+          }
+        });
+      }
+      window.print();
+    } finally {
+      setPrinting(false);
+    }
+  }
+
   return (
     <div className="report-page">
       <div className="page">
@@ -634,7 +665,9 @@ export default function Report() {
             <button className="dl-btn" onClick={handleDownload} disabled={downloading}>
               {downloading ? 'Preparing…' : '⬇ Download Report'}
             </button>
-            <button className="print-btn" onClick={() => window.print()}>⎙ Print / PDF</button>
+            <button className="print-btn" onClick={handlePrint} disabled={printing}>
+              {printing ? 'Preparing report…' : '⎙ Print / PDF'}
+            </button>
           </div>
         </nav>
 
