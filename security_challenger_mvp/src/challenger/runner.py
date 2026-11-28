@@ -700,10 +700,33 @@ def run_scan(
 
     # Merge per-target results in target order, replaying kill-chain
     # bookkeeping so phase accounting matches the serial scan.
-    for outcome in outcomes:
+    # Disambiguate colliding observation IDs when evidence differs across
+    # targets so SQLite primary-key persistence never fails.
+    seen_obs_evidence: dict[str, str] = {}
+    used_obs_ids: set[str] = set()
+    for tidx, outcome in enumerate(outcomes):
         targets_scanned.append(outcome["raw_url"])
-        observations.extend(outcome["observations"])
-        findings.extend(outcome["findings"])
+        obs_remap: dict[str, str] = {}
+        for o in outcome["observations"]:
+            ev_sig = json.dumps(o.evidence, sort_keys=True, default=str)
+            if o.id in used_obs_ids and seen_obs_evidence.get(o.id) != ev_sig:
+                orig_id = o.id
+                suffix_n = tidx
+                candidate_id = f"{orig_id}~{suffix_n}"
+                while candidate_id in used_obs_ids:
+                    suffix_n += 1
+                    candidate_id = f"{orig_id}~{suffix_n}"
+                o.id = candidate_id
+                obs_remap[orig_id] = candidate_id
+            used_obs_ids.add(o.id)
+            seen_obs_evidence.setdefault(o.id, ev_sig)
+            observations.append(o)
+
+        for f in outcome["findings"]:
+            if obs_remap and f.observation_ids:
+                f.observation_ids = [obs_remap.get(oid, oid) for oid in f.observation_ids]
+            findings.append(f)
+
         policy_blocks.extend(outcome["policy_blocks"])
         for _chk_name in outcome["checks_run"]:
             record_check_run(_chk_name)
@@ -752,6 +775,20 @@ def run_scan(
         seen_keys.add(key)
         findings.append(f)
 
+    # Ensure surviving findings have globally unique IDs across multi-target
+    # runs (e.g. same rule_id with divergent status or different locators).
+    used_finding_ids: set[str] = set()
+    for fidx, f in enumerate(findings):
+        if f.id in used_finding_ids:
+            orig_fid = f.id
+            suffix_n = fidx
+            candidate_fid = f"{orig_fid}~{suffix_n}"
+            while candidate_fid in used_finding_ids:
+                suffix_n += 1
+                candidate_fid = f"{orig_fid}~{suffix_n}"
+            f.id = candidate_fid
+        used_finding_ids.add(f.id)
+
     # Drop observations that exclusively backed dropped duplicate findings;
     # observations referenced by surviving findings or by no finding at all
     # (standalone summaries) are kept. Byte-identical observations are then
@@ -762,14 +799,16 @@ def run_scan(
     } - surviving_obs_ids
 
     seen_obs: set[tuple] = set()
+    seen_unique_obs_ids: set[str] = set()
     unique_observations: list[Observation] = []
     for o in observations:
         if o.id in dropped_only_obs_ids:
             continue
         key = (o.id, json.dumps(o.evidence, sort_keys=True, default=str))
-        if key in seen_obs:
+        if key in seen_obs or o.id in seen_unique_obs_ids:
             continue
         seen_obs.add(key)
+        seen_unique_obs_ids.add(o.id)
         unique_observations.append(o)
     observations = unique_observations
 

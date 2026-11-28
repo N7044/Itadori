@@ -1,10 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PHASES, FINDINGS } from '../data.js';
 import API from '../api.js';
 import '../styles/scan.css';
+import '../styles/auth.css';
 
 export default function Scan() {
+  const [reportTo, setReportTo] = useState('/report');
+  const [sessionUser, setSessionUser] = useState(API.user);
+  const [authReq, setAuthReq] = useState(!!API.capabilities?.auth_required);
+
   useEffect(() => {
     const cleanups = [];
     const on = (t, e, f, o) => { t.addEventListener(e, f, o); cleanups.push(() => t.removeEventListener(e, f, o)); };
@@ -64,6 +69,7 @@ export default function Scan() {
     const ALL_CHECKS = PHASE_DEFS.flatMap(p => p.checks);
     const selected = new Set(ALL_CHECKS); // all armed by default
     const phaseGrid = document.getElementById('phaseGrid');
+    phaseGrid.innerHTML = '';
 
     PHASE_DEFS.forEach((ph, pi) => {
       const col = document.createElement('div');
@@ -158,12 +164,26 @@ export default function Scan() {
     on(rateSelect, 'change', paintLimitChips);
     paintLimitChips();
 
+    function normalizeTargetHost(raw) {
+      let v = (raw || '').trim();
+      if (/^https?:\/\//i.test(v)) {
+        v = v.replace(/^https?:\/\//i, '');
+      }
+      return v;
+    }
+
     function validate() {
-      const v = urlInput.value.trim();
+      const raw = urlInput.value;
+      const v = normalizeTargetHost(raw);
+      if (raw.trim() !== v && v) {
+        urlInput.value = v;
+      }
       let ok = false;
       if (!v) { urlErr.textContent = ''; }
-      else if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?(\/\S*)?$/i.test(v)) {
-        urlErr.textContent = '✕ enter a host like staging.app.example (https:// is added for you)';
+      else if (
+        !/^(localhost|(\d{1,3}\.){3}\d{1,3}|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)(:\d{1,5})?(\/\S*)?$/i.test(v)
+      ) {
+        urlErr.textContent = '✕ enter a host like staging.app.example or localhost:8443 (https:// is added for you)';
       } else ok = true;
       urlInput.classList.toggle('bad', !!v && !ok);
       urlInput.classList.toggle('good', ok);
@@ -172,70 +192,125 @@ export default function Scan() {
     }
     on(urlInput, 'input', validate);
 
+    const stagedFiles = new Map();
+
+    function fmtBytes(n) {
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function renderStagedBadge(kind, badgeEl, fileInputEl, validateFn) {
+      const f = stagedFiles.get(kind);
+      if (!badgeEl) return;
+      if (!f) {
+        badgeEl.innerHTML = '';
+        return;
+      }
+      badgeEl.innerHTML = `<span class="upload-file">📦 ${f.name.replace(/</g, '&lt;')} (${fmtBytes(f.size)}) <button type="button" class="upload-clear" title="Remove file">✕</button></span>`;
+      const clr = badgeEl.querySelector('.upload-clear');
+      if (clr) {
+        clr.onclick = () => {
+          stagedFiles.delete(kind);
+          if (fileInputEl) fileInputEl.value = '';
+          renderStagedBadge(kind, badgeEl, fileInputEl, validateFn);
+          validateFn();
+        };
+      }
+    }
+
+    function bindUpload(kind, fileInputId, badgeId, textInput, validateFn) {
+      const fileEl = document.getElementById(fileInputId);
+      const badgeEl = document.getElementById(badgeId);
+      if (!fileEl) return;
+      on(fileEl, 'change', () => {
+        const f = fileEl.files && fileEl.files[0];
+        if (f) {
+          stagedFiles.set(kind, f);
+          if (textInput) textInput.value = '';
+        } else {
+          stagedFiles.delete(kind);
+        }
+        renderStagedBadge(kind, badgeEl, fileEl, validateFn);
+        validateFn();
+      });
+      if (textInput) {
+        on(textInput, 'input', () => {
+          if (textInput.value.trim() && stagedFiles.has(kind)) {
+            stagedFiles.delete(kind);
+            fileEl.value = '';
+            renderStagedBadge(kind, badgeEl, fileEl, validateFn);
+          }
+          validateFn();
+        });
+      }
+    }
+
     function validateRepo() {
-      const ok = !!repoInput.value.trim();
+      const ok = stagedFiles.has('repo') || !!repoInput.value.trim();
       repoDeployBtn.disabled = !ok;
       return ok;
     }
     function validateGit() {
-      const ok = !!gitInput.value.trim();
+      const ok = stagedFiles.has('git') || !!gitInput.value.trim();
       gitDeployBtn.disabled = !ok;
       return ok;
     }
     function validateApk() {
-      const ok = !!apkInput.value.trim();
+      const ok = stagedFiles.has('apk') || !!apkInput.value.trim();
       apkDeployBtn.disabled = !ok;
       return ok;
     }
     function validateDesktop() {
-      const ok = !!desktopInput.value.trim();
+      const ok = stagedFiles.has('desktop') || !!desktopInput.value.trim();
       desktopDeployBtn.disabled = !ok;
       return ok;
     }
     function validateDeep() {
-      const ok = !!deepInput.value.trim();
+      const ok = stagedFiles.has('deep') || !!deepInput.value.trim();
       deepDeployBtn.disabled = !ok;
       return ok;
     }
     function validateRuntime() {
-      const ok = !!runtimeInput.value.trim();
+      const caps = API.capabilities || {};
+      const ok = caps.runtime_scan_enabled !== false && !!runtimeInput.value.trim();
       runtimeDeployBtn.disabled = !ok;
       return ok;
     }
     function validateIpa() {
-      const ok = !!ipaInput.value.trim();
+      const ok = stagedFiles.has('ipa') || !!ipaInput.value.trim();
       ipaDeployBtn.disabled = !ok;
       return ok;
     }
     function validateEmu() {
-      const ok = !!emuInput.value.trim();
+      const ok = stagedFiles.has('emu') || !!emuInput.value.trim();
       emuDeployBtn.disabled = !ok;
       return ok;
     }
     function validateRev() {
-      const ok = !!revInput.value.trim();
+      const ok = stagedFiles.has('rev') || !!revInput.value.trim();
       revDeployBtn.disabled = !ok;
       return ok;
     }
     function validateMission() {
-      const ok = !!missionInput.value.trim();
+      const ok = stagedFiles.has('mission') || !!missionInput.value.trim();
       missionDeployBtn.disabled = !ok;
       return ok;
     }
-    on(repoInput, 'input', validateRepo);
-    on(gitInput, 'input', validateGit);
-    on(apkInput, 'input', validateApk);
-    on(desktopInput, 'input', validateDesktop);
-    on(deepInput, 'input', validateDeep);
+    bindUpload('repo', 'repoFileInput', 'repoFileBadge', repoInput, validateRepo);
+    bindUpload('git', 'gitFileInput', 'gitFileBadge', gitInput, validateGit);
+    bindUpload('apk', 'apkFileInput', 'apkFileBadge', apkInput, validateApk);
+    bindUpload('desktop', 'desktopFileInput', 'desktopFileBadge', desktopInput, validateDesktop);
+    bindUpload('deep', 'deepFileInput', 'deepFileBadge', deepInput, validateDeep);
     on(runtimeInput, 'input', validateRuntime);
-    on(ipaInput, 'input', validateIpa);
-    on(emuInput, 'input', validateEmu);
-    on(revInput, 'input', validateRev);
-    on(missionInput, 'input', validateMission);
+    bindUpload('ipa', 'ipaFileInput', 'ipaFileBadge', ipaInput, validateIpa);
+    bindUpload('emu', 'emuFileInput', 'emuFileBadge', emuInput, validateEmu);
+    bindUpload('rev', 'revFileInput', 'revFileBadge', revInput, validateRev);
+    bindUpload('mission', 'missionFileInput', 'missionFileBadge', missionInput, validateMission);
 
     on(document.querySelector('.weapon-grid'), 'click', (e) => {
       const card = e.target.closest('.weapon-card');
-      if (!card || running) return;
+      if (!card || running || card.classList.contains('disabled')) return;
       weapon = card.dataset.weapon;
       document.querySelectorAll('.weapon-card').forEach(c => c.classList.toggle('on', c === card));
       document.getElementById('urlPanel').style.display = weapon === 'url' ? '' : 'none';
@@ -311,11 +386,13 @@ export default function Scan() {
       return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }
 
-    function deploy() {
+    async function deploy() {
       if (weapon !== 'url' || !validate() || running) return;
-      const target = 'https://' + urlInput.value.trim();
+      const target = 'https://' + normalizeTargetHost(urlInput.value);
       const lim = currentLimits();
-      if (API.live) return deployLive(target, lim);
+      setReportTo('/report');
+      try { await API.ready; } catch (_) { /* handled below */ }
+      if (API.connected) return deployLive(target, lim);
       running = true;
       log('m-warn', '○', 'demo simulation — dashboard offline, no real packets will be sent');
       document.getElementById('config').style.display = 'none';
@@ -433,7 +510,17 @@ export default function Scan() {
       document.getElementById('console').style.display = 'block';
       document.getElementById('conTarget').textContent = target;
       document.getElementById('reportRow').innerHTML = '';
+      document.getElementById('doneBanner').style.display = 'none';
+      document.getElementById('abortBtn').style.display = '';
+      document.getElementById('overallFill').style.width = '0%';
+      document.getElementById('overallPct').textContent = '0%';
+      document.getElementById('overallEta').textContent = 'initializing…';
+      ['cConf', 'cRej', 'cInc', 'cDone'].forEach(id => { document.getElementById(id).textContent = '0'; });
+      document.getElementById('findingsBody').innerHTML =
+        '<div class="fn-empty" id="fnEmpty">techniques are probing…<br />progress updates live · verdicts seal on completion</div>';
+
       let lastProgN = 0;
+      let lastLiveDone = 0;
       startTime = Date.now();
       elapsedTimer = setInterval(() => {
         document.getElementById('conElapsed').textContent = fmtTime(Date.now() - startTime);
@@ -448,7 +535,7 @@ export default function Scan() {
         card.className = 'ph-card running';
         card.id = `phc-${pi}`;
         card.innerHTML = `
-          <div class="ph-top"><span class="kj">${ph.kj}</span><span class="nm">${ph.name}</span><span class="st">armed</span></div>
+          <div class="ph-top"><span class="kj">${ph.kj}</span><span class="nm">${ph.name}</span><span class="st">0/${ph.armed.length}</span></div>
           <div class="ph-track"><div class="ph-fill" id="phf-${pi}" style="width:0%"></div></div>`;
         row.appendChild(card);
       });
@@ -456,12 +543,18 @@ export default function Scan() {
       const PHASE_CARD = { reconnaissance: 0, delivery: 1, exploitation_confirmation: 2 };
 
       function sealPhases(ok) {
-        PHASE_ORDER.forEach((_, pi) => {
+        PHASE_ORDER.forEach((ph, pi) => {
           const c = document.getElementById(`phc-${pi}`);
           if (!c) return;
           c.classList.remove('running');
-          c.classList.add(ok ? 'done' : '');
-          c.querySelector('.st').textContent = ok ? 'complete' : 'ended';
+          if (ok) {
+            c.classList.add('done');
+            const fill = document.getElementById(`phf-${pi}`);
+            if (fill) fill.style.width = '100%';
+            c.querySelector('.st').textContent = `${ph.armed.length}/${ph.armed.length} · complete`;
+          } else {
+            c.querySelector('.st').textContent = 'ended';
+          }
         });
       }
 
@@ -480,34 +573,57 @@ export default function Scan() {
             const fresh = tail.slice(seen); seen = tail.length;
             fresh.split('\n').filter(l => l.trim() && !l.startsWith('[PROGRESS]')).forEach(l => log('m-run', '▸', l.trim()));
 
-            // structured progress: real bar, phase cards, phase-wise log lines
+            // structured progress: real bar, phase cards, live counter, phase-wise log lines
             const prog = j.progress;
             if (prog) {
-              if (typeof prog.pct === 'number') {
-                document.getElementById('overallFill').style.width = prog.pct + '%';
-                document.getElementById('overallPct').textContent = Math.round(prog.pct) + '%';
-                let label;
-                if (prog.targets_total > 1) {
-                  label = `target ${prog.targets_done}/${prog.targets_total}`
-                    + (prog.current_target ? ` · ${prog.current_target.replace(/^https?:\/\//, '')}` : '');
-                } else if (prog.planned) {
-                  label = `technique ${prog.seq}/${prog.planned}`;
-                } else {
-                  label = 'probing…';
-                }
-                document.getElementById('overallEta').textContent = label;
+              const phaseDoneSum = prog.phases
+                ? Object.values(prog.phases).reduce((acc, d) => acc + (d?.done || 0), 0)
+                : 0;
+              const liveDone = Math.max(phaseDoneSum, prog.seq || 0);
+              if (liveDone > lastLiveDone) {
+                lastLiveDone = liveDone;
+                bump('cDone', liveDone);
               }
+
+              const armedTotal = Math.max(selected.size, 1);
+              const pct = typeof prog.pct === 'number'
+                ? prog.pct
+                : Math.min(99, Math.round((liveDone / armedTotal) * 100));
+              document.getElementById('overallFill').style.width = pct + '%';
+              document.getElementById('overallPct').textContent = Math.round(pct) + '%';
+
+              let label;
+              if (prog.targets_total > 1) {
+                label = `target ${prog.targets_done}/${prog.targets_total}`
+                  + (prog.current_target ? ` · ${prog.current_target.replace(/^https?:\/\//, '')}` : '');
+              } else if (prog.planned) {
+                label = `technique ${prog.seq}/${prog.planned}`;
+              } else if (liveDone > 0) {
+                label = `${liveDone} techniques done`;
+              } else {
+                label = 'probing…';
+              }
+              document.getElementById('overallEta').textContent = label;
+
               PHASE_ORDER.forEach((ph, pi) => {
                 const backendName = Object.keys(PHASE_CARD).find(k => PHASE_CARD[k] === pi);
                 const data = prog.phases && prog.phases[backendName];
                 const fill = document.getElementById(`phf-${pi}`);
                 if (!fill || !data) return;
                 const total = Math.max(ph.armed.length, 1);
-                fill.style.width = Math.min(100, Math.round(data.done / total * 100)) + '%';
+                const phPct = Math.min(100, Math.round(data.done / total * 100));
+                fill.style.width = phPct + '%';
                 const card = document.getElementById(`phc-${pi}`);
-                if (card) card.querySelector('.st').textContent =
-                  `${Math.min(data.done, total)}/${total}${data.errors ? ' · ' + data.errors + ' err' : ''}`;
+                if (card) {
+                  const doneFlag = ph.armed.length > 0 && data.done >= ph.armed.length;
+                  card.classList.toggle('done', doneFlag);
+                  card.classList.toggle('running', !doneFlag);
+                  card.querySelector('.st').textContent =
+                    `${Math.min(data.done, total)}/${total}${data.errors ? ' · ' + data.errors + ' err' : ''}`;
+                }
               });
+
+              let latestCheck = null;
               (prog.recent_events || []).forEach(ev => {
                 if (ev.n <= lastProgN) return;
                 lastProgN = ev.n;
@@ -515,6 +631,7 @@ export default function Scan() {
                   log('m-info', '▸', `── target ${ev.index + 1}/${ev.total}: ${ev.target} (${ev.planned} techniques)`);
                 } else if (ev.event === 'check') {
                   if (ev.status === 'skipped_origin') return;  // same-origin repeat — noise
+                  latestCheck = ev;
                   const mark = ev.status === 'error' ? '✕' : '✓';
                   log(ev.status === 'error' ? 'm-hit' : 'm-run', mark,
                     `[${ev.phase}] ${ev.check}${ev.status === 'error' ? ' — error' : ''}`);
@@ -522,51 +639,85 @@ export default function Scan() {
                   log('m-ok', '✓', `target ${ev.done}/${ev.total} complete — ${ev.target}`);
                 }
               });
+              const emptyEl = document.getElementById('fnEmpty');
+              if (emptyEl && latestCheck) {
+                emptyEl.innerHTML = `probing <b>${latestCheck.check}</b> (${Math.round(pct)}%)…<br />verdicts &amp; evidence surface when the run seals`;
+              }
             }
-            if (j.status === 'running') { timers.push(setTimeout(poll, 2000)); return; }
+            if (j.status === 'running') { timers.push(setTimeout(poll, 1200)); return; }
 
             running = false;
             clearInterval(elapsedTimer);
             document.getElementById('abortBtn').style.display = 'none';
 
-            if (j.status === 'finished') {
-              log('m-ok', '✓', 'scan job finished — pulling verdicts from the run store');
-              // prefer the job's own run id (from progress events); latestRun
-              // is the fallback for older dashboard builds
-              const runId = j.run_id || (await API.latestRun()).run_id;
-              const fs = await API.findingsOf(runId);
-              let conf = 0, rej = 0, inc = 0;
+            // exit 0 = clean run, exit 1 = findings present, exit 5 = completed with
+            // partial check errors (report still generated). Only exit_2/3/4 or killed
+            // without output are hard failures.
+            const hasOutput = Boolean(j.run_id || Object.values(j.reports || {}).some(Boolean));
+            const done = j.status === 'finished' || j.exit_code === 0 || j.exit_code === 1 || /^exit_[01]$/.test(j.status || '') || ((j.exit_code === 5 || j.status === 'exit_5') && hasOutput);
+            if (done) {
+              const withErrors = j.exit_code === 5 || j.status === 'exit_5';
+              log(withErrors ? 'm-warn' : 'm-ok', withErrors ? '!' : '✓',
+                withErrors
+                  ? 'scan finished with partial check errors (exit 5) — loading verdicts & reports'
+                  : 'scan job complete — pulling verdicts from the run store');
+              const runId = j.run_id || (await API.latestRun().catch(() => null))?.run_id;
+              let fs = [];
+              if (runId || hasOutput) {
+                if (runId) API.rememberJob(runId, job.job_id);
+                try {
+                  const loaded = await API.loadRun(runId || job.job_id, job.job_id);
+                  fs = loaded.findings || [];
+                } catch (loadErr) {
+                  log('m-warn', '!', `could not load findings into store: ${loadErr.message}`);
+                }
+                const q = [];
+                if (runId) q.push(`run=${encodeURIComponent(runId)}`);
+                q.push(`job=${encodeURIComponent(job.job_id)}`);
+                setReportTo(`/report?${q.join('&')}`);
+              }
+              let conf = 0, rej = 0, inc = 0, err = 0;
               fs.forEach(f => {
                 if (f.status === 'confirmed') conf++;
                 else if (f.status === 'rejected') rej++;
+                else if (f.status === 'error') { err++; inc++; }
                 else inc++;
                 if (f.status !== 'rejected') {
                   surfaceFinding({ id: f.id, status: f.status, sev: f.severity || 'none',
                                    check: f.check, t: f.rationale || f.check });
                 }
               });
-              bump('cConf', conf); bump('cRej', rej); bump('cInc', inc); bump('cDone', fs.length);
+              if (fs.length > 0 && conf === 0 && inc === 0) {
+                const body = document.getElementById('findingsBody');
+                body.innerHTML = `<div class="fn rejected"><div class="fn-top"><span class="stamp">rejected</span><span class="fn-t">All ${rej} checks passed clean — 0 confirmed vulnerabilities</span></div><div class="fn-m"><span>${runId || job.job_id}</span><span>open the report for full evidence</span></div></div>`;
+              }
+              bump('cConf', conf); bump('cRej', rej); bump('cInc', inc); bump('cDone', Math.max(fs.length, lastLiveDone));
               document.getElementById('overallFill').style.width = '100%';
               document.getElementById('overallPct').textContent = '100%';
-              document.getElementById('overallEta').textContent = 'complete';
+              document.getElementById('overallEta').textContent = withErrors ? 'complete (check errors)' : 'complete';
               sealPhases(true);
               const banner = document.getElementById('doneBanner');
+              document.getElementById('doneTitle').textContent = withErrors
+                ? 'Domain closed (with check errors).'
+                : 'Domain closed.';
               document.getElementById('doneSub').textContent =
-                `${conf} confirmed, ${rej} rejected, ${inc} inconclusive — live run ${runId} · reports written to ./data`;
+                `${conf} confirmed, ${rej} rejected, ${inc - err} inconclusive${err ? `, ${err} error` : ''} — live run ${runId || job.job_id} · ready to open or download`;
               const repLabels = { html: 'HTML', json: 'JSON', md: 'Markdown', txt: 'TXT', pdf: 'PDF', sarif: 'SARIF' };
               const reps = Object.entries(j.reports || {}).filter(([, ok]) => ok);
               document.getElementById('reportRow').innerHTML = reps.length
-                ? '<span class="rep-label">reports</span>'
+                ? '<span class="rep-label">raw files</span>'
                   + reps.map(([fmt]) =>
-                      `<a class="sbtn rep-btn" href="/api/scan/${job.job_id}/report?format=${fmt}" target="_blank" rel="noopener">${repLabels[fmt] || fmt} ↗</a>`
+                      `<a class="sbtn rep-btn" href="${API.withToken(`/api/scan/${job.job_id}/report?format=${fmt}`)}" target="_blank" rel="noopener">${repLabels[fmt] || fmt} ↗</a>`
                     ).join('')
                 : '';
               banner.style.display = 'block';
               banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              log('m-ok', '✓', `domain closed — run ${runId} sealed`);
+              slashAt(window.innerWidth * 0.5, window.innerHeight * 0.55, -20, 380);
+              log(withErrors ? 'm-warn' : 'm-ok', withErrors ? '!' : '✓', `domain closed — run ${runId || job.job_id} sealed`);
             } else {
               sealPhases(false);
               log('m-hit', '✕', `scan job ended: ${j.status} — see dashboard for the full log`);
+              document.getElementById('doneTitle').textContent = 'Hunt interrupted.';
               document.getElementById('doneSub').textContent = `job ${job.job_id} ended with ${j.status}.`;
               document.getElementById('doneBanner').style.display = 'block';
             }
@@ -605,7 +756,7 @@ export default function Scan() {
     }
 
     function sealSideCards(status) {
-      const done = status === 'finished' || status === 'exit_1';
+      const done = status === 'finished' || status === 'exit_0' || status === 'exit_1';
       document.querySelectorAll('#phasesRow .ph-card').forEach(c => {
         c.classList.remove('running');
         if (done) c.classList.add('done');
@@ -624,13 +775,23 @@ export default function Scan() {
       const isEmu = kind === 'emu';
       const isRev = kind === 'rev';
       const isMission = kind === 'mission';
-      const input = (isRepo ? repoInput.value : isApk ? apkInput.value : isDesktop ? desktopInput.value : isDeep ? deepInput.value : isRuntime ? runtimeInput.value : isIpa ? ipaInput.value : isEmu ? emuInput.value : isRev ? revInput.value : isMission ? missionInput.value : gitInput.value).trim();
-      if (!input) return;
+      const stagedFile = stagedFiles.get(kind);
+      const rawText = (isRepo ? repoInput.value : isApk ? apkInput.value : isDesktop ? desktopInput.value : isDeep ? deepInput.value : isRuntime ? runtimeInput.value : isIpa ? ipaInput.value : isEmu ? emuInput.value : isRev ? revInput.value : isMission ? missionInput.value : gitInput.value).trim();
+      const displayTarget = stagedFile ? stagedFile.name : rawText;
+      if (!displayTarget) return;
       running = true;
       sideJobId = null;
+      setReportTo('/report');
       document.getElementById('config').style.display = 'none';
       document.getElementById('console').style.display = 'block';
-      document.getElementById('conTarget').textContent = input;
+      document.getElementById('conTarget').textContent = displayTarget;
+      document.getElementById('reportRow').innerHTML = '';
+      document.getElementById('findingsBody').innerHTML =
+        '<div class="fn-empty" id="fnEmpty">weapon active…<br />findings will surface on completion</div>';
+      ['cConf', 'cRej', 'cInc', 'cDone'].forEach(id => { document.getElementById(id).textContent = '0'; });
+      document.getElementById('overallFill').style.width = '0%';
+      document.getElementById('overallPct').textContent = '0%';
+      document.getElementById('overallEta').textContent = 'running…';
       document.getElementById('abortBtn').style.display = '';
       document.getElementById('doneBanner').style.display = 'none';
       startTime = Date.now();
@@ -657,9 +818,16 @@ export default function Scan() {
         : isMission
         ? [['的', 'route target'], ['刃', 'run blades'], ['融', 'fuse + corroborate'], ['署', 'report']]
         : [['歴', 'history walk'], ['秘', 'secret rules'], ['署', 'report']]);
-      log('m-info', '▸', `${isRepo ? 'repo-scan' : isApk ? 'apk-scan' : isDesktop ? 'desktop-scan' : isDeep ? 'deep-scan' : isRuntime ? 'runtime-scan' : isIpa ? 'ipa-scan' : isEmu ? 'emu-scan' : isRev ? 'rev-scan' : isMission ? 'mission' : 'git-scan'} deploying — ${input}`);
+      log('m-info', '▸', `${isRepo ? 'repo-scan' : isApk ? 'apk-scan' : isDesktop ? 'desktop-scan' : isDeep ? 'deep-scan' : isRuntime ? 'runtime-scan' : isIpa ? 'ipa-scan' : isEmu ? 'emu-scan' : isRev ? 'rev-scan' : isMission ? 'mission' : 'git-scan'} deploying — ${displayTarget}`);
 
       try {
+        let input = rawText;
+        if (stagedFile) {
+          log('m-info', '▸', `uploading ${stagedFile.name} (${fmtBytes(stagedFile.size)})…`);
+          const uploaded = await API.uploadFile(stagedFile);
+          input = uploaded.token;
+          log('m-ok', '✓', `artifact staged (${fmtBytes(uploaded.size_bytes)})`);
+        }
         const payload = isRepo
           ? {
               target: input,
@@ -724,9 +892,23 @@ export default function Scan() {
             clearInterval(elapsedTimer);
             document.getElementById('abortBtn').style.display = 'none';
             sealSideCards(j.status);
-            // exit 1 = findings present for both CLIs — a completed hunt, not a failure
-            const okEnd = j.status === 'finished' || j.exit_code === 1;
-            const runId = (tail.match(/Run ID:\s*(\S+)/) || [])[1];
+            // exit 0 = clean run, exit 1 = findings present — both completed hunts
+            const okEnd = j.status === 'finished' || j.exit_code === 0 || j.exit_code === 1 || /^exit_[01]$/.test(j.status || '');
+            const runId = j.run_id || (tail.match(/Run ID:\s*(\S+)/) || [])[1];
+            let loadedFindings = [];
+            if (runId || j.job_id) {
+              if (runId) API.rememberJob(runId, job.job_id);
+              try {
+                const loaded = await API.loadRun(runId || job.job_id, job.job_id);
+                loadedFindings = loaded.findings || [];
+                const q = [];
+                if (runId) q.push(`run=${encodeURIComponent(runId)}`);
+                q.push(`job=${encodeURIComponent(job.job_id)}`);
+                setReportTo(`/report?${q.join('&')}`);
+              } catch (loadErr) {
+                log('m-warn', '!', `could not load ${runId || job.job_id} report: ${loadErr.message}`);
+              }
+            }
             const findings = (tail.match(/Findings:\s*(\d+)/) || [])[1];
             const files = (tail.match(/Files Scanned:\s*(\d+)/) || [])[1];
             const commits = (tail.match(/Commits Scanned:\s*(\d+)/) || [])[1];
@@ -736,14 +918,40 @@ export default function Scan() {
             const events = (tail.match(/Events:\s*(\d+)/) || [])[1];
             const bundleFiles = (tail.match(/Bundle Files:\s*(\d+)/) || [])[1];
             const recovered = (tail.match(/Recovered:\s*(\d+)/) || [])[1];
-            bump('cDone', files || commits || dexStrings || corpusFiles || functions || events || bundleFiles || recovered || 0);
-            bump('cInc', findings || 0);
+            bump('cDone', files || commits || dexStrings || corpusFiles || functions || events || bundleFiles || recovered || loadedFindings.length || 0);
+            if (loadedFindings.length) {
+              let conf = 0, rej = 0, inc = 0;
+              loadedFindings.forEach(f => {
+                if (f.status === 'confirmed') conf++;
+                else if (f.status === 'rejected') rej++;
+                else inc++;
+              });
+              bump('cConf', conf); bump('cRej', rej); bump('cInc', inc);
+              const rank = { critical: 4, high: 3, medium: 2, low: 1, informational: 0, none: 0 };
+              const toShow = [...loadedFindings]
+                .filter(f => f.status !== 'rejected')
+                .sort((a, b) => (rank[b.sev] || 0) - (rank[a.sev] || 0))
+                .slice(0, 40)
+                .reverse();
+              toShow.forEach(f => surfaceFinding(f));
+            } else {
+              bump('cInc', findings || 0);
+            }
             document.getElementById('overallFill').style.width = '100%';
             document.getElementById('overallPct').textContent = '100%';
             document.getElementById('overallEta').textContent = okEnd ? 'complete' : j.status;
+            const repLabels = { json: 'JSON', md: 'Markdown', markdown: 'Markdown', txt: 'TXT' };
+            const reps = Object.entries(j.reports || {}).filter(([, ok]) => ok);
+            document.getElementById('reportRow').innerHTML = runId && reps.length
+              ? '<span class="rep-label">raw files</span>'
+                + reps.map(([fmt]) =>
+                    `<a class="sbtn rep-btn" href="${API.withToken(`/api/ui-report/${encodeURIComponent(runId)}?format=${fmt}`)}" target="_blank" rel="noopener">${repLabels[fmt] || fmt} ↗</a>`
+                  ).join('')
+              : '';
             const banner = document.getElementById('doneBanner');
+            document.getElementById('doneTitle').textContent = okEnd ? 'Domain closed.' : 'Hunt ended.';
             document.getElementById('doneSub').textContent = okEnd
-              ? `${j.weapon} sealed — ${findings || 0} finding(s)${runId ? ` · run ${runId}` : ''}. Reports in ./data · log ${j.log_file}`
+              ? `${j.weapon} sealed — ${findings || loadedFindings.length || 0} finding(s)${runId ? ` · run ${runId}` : ''}. Ready to open or download.`
               : `job ${j.job_id} ended with ${j.status} — see ${j.log_file}`;
             banner.style.display = 'block';
             banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -789,6 +997,10 @@ export default function Scan() {
     function resetAll() {
       running = false;
       sideJobId = null;
+      stagedFiles.clear();
+      document.querySelectorAll('.upload-row input[type="file"]').forEach(el => { el.value = ''; });
+      document.querySelectorAll('.upload-file-badge').forEach(el => { el.innerHTML = ''; });
+      setReportTo('/report');
       timers.forEach(clearTimeout); timers = [];
       clearInterval(elapsedTimer);
       document.getElementById('console').style.display = 'none';
@@ -813,12 +1025,70 @@ export default function Scan() {
     document.body.appendChild(badge);
     cleanups.push(() => badge.remove());
     const paintBadge = () => {
-      badge.innerHTML = API.live
-        ? '<span style="color:#39d98a">●</span> live — dashboard connected · deploy runs a REAL scan'
-        : '<span style="color:#e8b23a">○</span> demo simulation — backend offline (challenger dashboard --port 8000)';
+      const caps = API.capabilities || {};
+      if (API.authRequired) {
+        badge.innerHTML = '<span style="color:#fbbf24">🔒</span> access token required — unlock above to run live scans';
+      } else if (API.connected) {
+        badge.innerHTML = `<span style="color:#39d98a">●</span> live${caps.hosted ? ' (hosted)' : ''} — dashboard connected · deploy runs a REAL scan`;
+      } else {
+        badge.innerHTML = '<span style="color:#e8b23a">○</span> demo simulation — backend offline (challenger dashboard --port 8000)';
+      }
+
+      const authBar = document.getElementById('authBar');
+      if (authBar) authBar.style.display = API.authRequired ? 'flex' : 'none';
+
+      const rtCard = document.querySelector('.weapon-card[data-weapon="runtime"]');
+      if (rtCard) {
+        const disabled = caps.runtime_scan_enabled === false;
+        rtCard.classList.toggle('disabled', disabled);
+        let b = rtCard.querySelector('.weapon-badge');
+        if (disabled && !b) {
+          b = document.createElement('span');
+          b.className = 'weapon-badge';
+          b.textContent = 'hosted off — use Emu Scan';
+          rtCard.appendChild(b);
+        } else if (!disabled && b) {
+          b.remove();
+        }
+        if (disabled && weapon === 'runtime') {
+          const urlCard = document.querySelector('.weapon-card[data-weapon="url"]');
+          if (urlCard) urlCard.click();
+        }
+      }
+
+      if (caps.allow_local_paths === false) {
+        repoInput.placeholder = 'https://github.com/owner/repo  (or upload a .zip archive below)';
+        gitInput.placeholder = 'https://github.com/owner/repo.git  (or upload a .zip with .git below)';
+        apkInput.placeholder = 'https://example.com/app.apk  (or upload an .apk file below)';
+        desktopInput.placeholder = 'Upload .exe, .dll, .asar, or zipped Electron app below';
+        deepInput.placeholder = 'Upload PE / ELF / Mach-O binary below';
+        emuInput.placeholder = 'Upload PE (.exe/.dll) or ELF binary below';
+        ipaInput.placeholder = 'Upload .ipa file below';
+        revInput.placeholder = 'Upload PE / ELF / Mach-O binary below';
+        missionInput.placeholder = 'https://api.target.com  ·  https://github.com/owner/repo  (or upload artifact below)';
+      }
     };
+    const authUnlockBtn = document.getElementById('authUnlockBtn');
+    const authTokenInput = document.getElementById('authTokenInput');
+    if (authUnlockBtn && authTokenInput) {
+      on(authUnlockBtn, 'click', async () => {
+        const t = authTokenInput.value.trim();
+        if (!t) return;
+        API.setToken(t);
+        await API.refresh();
+        paintBadge();
+      });
+    }
     on(document, 'itadori:data', paintBadge);
-    API.ready.then(paintBadge);
+    on(document, 'itadori:data', () => {
+      setSessionUser(API.user);
+      setAuthReq(!!API.capabilities?.auth_required);
+    });
+    API.ready.then(() => {
+      paintBadge();
+      setSessionUser(API.user);
+      setAuthReq(!!API.capabilities?.auth_required);
+    });
 
     return () => { cleanups.forEach(fn => { try { fn(); } catch (_) {} }); };
   }, []);
@@ -836,12 +1106,32 @@ export default function Scan() {
         <Link to="/#features">Techniques</Link>
         <Link to="/report">Report</Link>
         <Link className="pill" to="/report">Full Report ↗</Link>
+        {sessionUser?.role === 'admin' && (
+          <Link className="pill admin-pill" to="/admin">Admin 管</Link>
+        )}
+        {sessionUser && (
+          <span className="nav-session">
+            <span className={`role-chip ${sessionUser.role === 'admin' ? 'admin' : ''}`}>
+              {sessionUser.username} · {sessionUser.role}
+            </span>
+            {authReq && (
+              <button className="logout-btn" onClick={() => API.logout()}>Sign out</button>
+            )}
+          </span>
+        )}
       </nav>
 
       <div className="page z">
         <div className="kicker"><span className="kj">展開</span>domain deployment console</div>
         <h1>Pick the weapon.<br />Point the vessel.</h1>
         <p className="sub">Ten blades, one console: live URL domain scans, repository SAST, git-history secret hunts, Android APK teardown, iOS IPA analysis, desktop binary analysis, control-flow depth analysis, runtime evidence, sandboxed CPU emulation, and binary reverse engineering. Give it a target you are authorized to test and deploy. URL scans fire under the binding vow — scoped, rate-limited by the limits you set, audit-logged, and hard-stopped at exploitation confirmation.</p>
+
+        {/* ================= AUTH BAR (when --allow-remote --token is enabled) ================= */}
+        <div className="auth-bar" id="authBar" style={{ display: 'none' }}>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--lurking)' }}>🔒 Dashboard requires access token</span>
+          <input id="authTokenInput" type="password" placeholder="Paste X-Challenger-Token" autoComplete="off" />
+          <button type="button" id="authUnlockBtn">Unlock</button>
+        </div>
 
         {/* ================= CONFIG VIEW ================= */}
         <div id="config">
@@ -918,22 +1208,22 @@ export default function Scan() {
             <div className="limit-row">
               <label className="limit-field">
                 <span>concurrency</span>
-                <select id="concurrencySelect">
+                <select id="concurrencySelect" defaultValue="8">
                   <option value="1">1 target</option>
                   <option value="2">2 targets</option>
                   <option value="4">4 targets</option>
-                  <option value="8" selected>8 targets</option>
+                  <option value="8">8 targets</option>
                   <option value="16">16 targets</option>
                   <option value="32">32 targets</option>
                 </select>
               </label>
               <label className="limit-field">
                 <span>rate limit</span>
-                <select id="rateSelect">
+                <select id="rateSelect" defaultValue="8">
                   <option value="1">1 req/s</option>
                   <option value="2">2 req/s</option>
                   <option value="4">4 req/s</option>
-                  <option value="8" selected>8 req/s</option>
+                  <option value="8">8 req/s</option>
                   <option value="16">16 req/s</option>
                   <option value="32">32 req/s</option>
                 </select>
@@ -954,6 +1244,13 @@ export default function Scan() {
               <div className="url-wrap wide">
                 <input id="repoInput" className="plain-input" placeholder="https://github.com/owner/repo  or  D:\path\to\repo" autoComplete="off" spellCheck="false" />
               </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="repoFileInput" accept=".zip" />
+                <span>⬆ Upload source .zip</span>
+              </label>
+              <span className="upload-file-badge" id="repoFileBadge"></span>
             </div>
             <div className="url-err" id="repoErr"></div>
             <div className="limit-row">
@@ -979,16 +1276,23 @@ export default function Scan() {
             <div className="p-label"><span className="kj">歴</span>Git history target</div>
             <div className="url-row">
               <div className="url-wrap wide">
-                <input id="gitInput" className="plain-input" placeholder="D:\path\to\repo (must contain .git)" autoComplete="off" spellCheck="false" />
+                <input id="gitInput" className="plain-input" placeholder="https://github.com/owner/repo.git  or  D:\path\to\repo" autoComplete="off" spellCheck="false" />
               </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="gitFileInput" accept=".zip" />
+                <span>⬆ Upload repo .zip (with .git)</span>
+              </label>
+              <span className="upload-file-badge" id="gitFileBadge"></span>
             </div>
             <div className="url-err" id="gitErr"></div>
             <div className="limit-row">
               <label className="limit-field">
                 <span>history depth</span>
-                <select id="gitDepthSelect">
+                <select id="gitDepthSelect" defaultValue="200">
                   <option value="50">50 commits</option>
-                  <option value="200" selected>200 commits</option>
+                  <option value="200">200 commits</option>
                   <option value="500">500 commits</option>
                   <option value="1000">1000 commits</option>
                 </select>
@@ -1010,6 +1314,13 @@ export default function Scan() {
                 <input id="apkInput" className="plain-input" placeholder="D:\path\to\app.apk  or  https://example.com/app.apk" autoComplete="off" spellCheck="false" />
               </div>
             </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="apkFileInput" accept=".apk" />
+                <span>⬆ Upload .apk file</span>
+              </label>
+              <span className="upload-file-badge" id="apkFileBadge"></span>
+            </div>
             <div className="url-err" id="apkErr"></div>
             <div className="vow-chips">
               <span className="vchip">縛 100% offline — app is never executed</span>
@@ -1028,6 +1339,13 @@ export default function Scan() {
                 <input id="desktopInput" className="plain-input" placeholder="D:\path\to\app.exe  ·  app.dll  ·  app.asar  ·  C:\path\to\ElectronApp" autoComplete="off" spellCheck="false" />
               </div>
             </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="desktopFileInput" accept=".exe,.dll,.asar,.zip" />
+                <span>⬆ Upload binary / .asar / .zip</span>
+              </label>
+              <span className="upload-file-badge" id="desktopFileBadge"></span>
+            </div>
             <div className="url-err" id="desktopErr"></div>
             <div className="vow-chips">
               <span className="vchip">縛 100% offline — binary is never executed</span>
@@ -1045,6 +1363,13 @@ export default function Scan() {
               <div className="url-wrap wide">
                 <input id="deepInput" className="plain-input" placeholder="D:\path\to\app.exe  (any PE / ELF / Mach-O binary)" autoComplete="off" spellCheck="false" />
               </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="deepFileInput" />
+                <span>⬆ Upload binary</span>
+              </label>
+              <span className="upload-file-badge" id="deepFileBadge"></span>
             </div>
             <div className="url-err" id="deepErr"></div>
             <div className="vow-chips">
@@ -1068,9 +1393,9 @@ export default function Scan() {
             <div className="limit-row">
               <label className="limit-field">
                 <span>observe for</span>
-                <select id="runtimeDurationSelect">
+                <select id="runtimeDurationSelect" defaultValue="20">
                   <option value="10">10 seconds</option>
-                  <option value="20" selected>20 seconds</option>
+                  <option value="20">20 seconds</option>
                   <option value="30">30 seconds</option>
                   <option value="60">60 seconds</option>
                 </select>
@@ -1093,13 +1418,20 @@ export default function Scan() {
                 <input id="emuInput" className="plain-input" placeholder="D:\path\to\app.exe  ·  app.dll  ·  /path/to/app (ELF)" autoComplete="off" spellCheck="false" />
               </div>
             </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="emuFileInput" />
+                <span>⬆ Upload PE / ELF binary</span>
+              </label>
+              <span className="upload-file-badge" id="emuFileBadge"></span>
+            </div>
             <div className="url-err" id="emuErr"></div>
             <div className="limit-row">
               <label className="limit-field">
                 <span>emulate for</span>
-                <select id="emuTimeoutSelect">
+                <select id="emuTimeoutSelect" defaultValue="30">
                   <option value="10">10 seconds</option>
-                  <option value="30" selected>30 seconds</option>
+                  <option value="30">30 seconds</option>
                   <option value="60">60 seconds</option>
                   <option value="120">120 seconds</option>
                 </select>
@@ -1122,13 +1454,20 @@ export default function Scan() {
                 <input id="revInput" className="plain-input" placeholder="D:\path\to\app.exe  ·  app.dll  ·  /path/to/app (ELF / Mach-O)" autoComplete="off" spellCheck="false" />
               </div>
             </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="revFileInput" />
+                <span>⬆ Upload binary</span>
+              </label>
+              <span className="upload-file-badge" id="revFileBadge"></span>
+            </div>
             <div className="url-err" id="revErr"></div>
             <div className="limit-row">
               <label className="limit-field">
                 <span>decompile up to</span>
-                <select id="revFuncSelect">
+                <select id="revFuncSelect" defaultValue="12">
                   <option value="4">4 functions</option>
-                  <option value="12" selected>12 functions</option>
+                  <option value="12">12 functions</option>
                   <option value="24">24 functions</option>
                 </select>
               </label>
@@ -1153,6 +1492,13 @@ export default function Scan() {
               <div className="url-wrap wide">
                 <input id="missionInput" className="plain-input" placeholder="https://api.target.com  ·  github.com/owner/repo  ·  D:\path\to\dir  ·  app.apk  ·  app.ipa  ·  app.exe" autoComplete="off" spellCheck="false" />
               </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="missionFileInput" />
+                <span>⬆ Upload artifact / .zip</span>
+              </label>
+              <span className="upload-file-badge" id="missionFileBadge"></span>
             </div>
             <div className="url-err" id="missionErr"></div>
             <div className="limit-row">
@@ -1185,6 +1531,13 @@ export default function Scan() {
               <div className="url-wrap wide">
                 <input id="ipaInput" className="plain-input" placeholder="D:\path\to\app.ipa" autoComplete="off" spellCheck="false" />
               </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="ipaFileInput" accept=".ipa" />
+                <span>⬆ Upload .ipa file</span>
+              </label>
+              <span className="upload-file-badge" id="ipaFileBadge"></span>
             </div>
             <div className="url-err" id="ipaErr"></div>
             <div className="vow-chips">
@@ -1254,7 +1607,7 @@ export default function Scan() {
             <p id="doneSub"></p>
             <div className="rep-row" id="reportRow"></div>
             <div className="db-actions">
-              <Link className="sbtn primary" to="/report">Open the report ↗</Link>
+              <Link className="sbtn primary" to={reportTo}>Open the report ↗</Link>
               <a className="sbtn" href="#" onClick={(e) => { e.preventDefault(); window.resetAll && window.resetAll(); }}>↻ New hunt</a>
             </div>
           </div>

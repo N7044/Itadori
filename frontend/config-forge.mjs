@@ -304,7 +304,55 @@ function startUiJob(configDir, weapon, args) {
   return job;
 }
 
-function describeUiJob(job) {
+const UI_REPORT_ID_RE = /^[A-Za-z0-9._-]+$/;
+const UI_REPORT_FORMATS = {
+  json: ['.json', 'application/json; charset=utf-8'],
+  md: ['.md', 'text/markdown; charset=utf-8'],
+  markdown: ['.md', 'text/markdown; charset=utf-8'],
+  txt: ['.txt', 'text/plain; charset=utf-8'],
+};
+
+function extractRunId(logText) {
+  const m = String(logText || '').match(/Run ID:\s*(\S+)/);
+  return m ? m[1].trim() : null;
+}
+
+function uiReportFiles(configDir, runId) {
+  if (!runId || !UI_REPORT_ID_RE.test(runId)) return null;
+  const dataDir = path.join(configDir, 'data');
+  const out = {};
+  for (const [fmt, [ext]] of [['json', ['.json']], ['md', ['.md']], ['txt', ['.txt']]]) {
+    try { out[fmt] = fs.existsSync(path.join(dataDir, runId + ext)); }
+    catch { out[fmt] = false; }
+  }
+  return out;
+}
+
+function serveUiReport(res, configDir, reportId, fmt) {
+  if (!reportId || !UI_REPORT_ID_RE.test(reportId)) {
+    return sendJson(res, 400, { error: 'invalid report id' });
+  }
+  const spec = UI_REPORT_FORMATS[(fmt || 'json').toLowerCase()];
+  if (!spec) {
+    return sendJson(res, 400, { error: `unsupported format '${fmt}'` });
+  }
+  const [ext, ctype] = spec;
+  const dataDir = path.resolve(configDir, 'data');
+  const filePath = path.resolve(dataDir, reportId + ext);
+  if (!filePath.startsWith(dataDir + path.sep)) {
+    return sendJson(res, 403, { error: 'forbidden' });
+  }
+  if (!fs.existsSync(filePath)) {
+    return sendJson(res, 404, { error: `report ${reportId}${ext} not found` });
+  }
+  const buf = fs.readFileSync(filePath);
+  res.writeHead(200, { 'Content-Type': ctype, 'Content-Length': buf.length });
+  res.end(buf);
+}
+
+function describeUiJob(job, configDir) {
+  const runId = extractRunId(job.log);
+  const finished = job.status !== 'running';
   return {
     job_id: job.job_id,
     weapon: job.weapon,
@@ -315,17 +363,33 @@ function describeUiJob(job) {
     command: job.command,
     log_tail: job.log.slice(-4000),
     log_file: job.log_file,
+    run_id: runId,
+    reports: finished && runId && configDir ? uiReportFiles(configDir, runId) : null,
   };
 }
 
 export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = 'http://127.0.0.1:8000') {
   const uiJobs = new Map();
   return async (req, res, next) => {
-    const reqPath = (req.url || '').split('?')[0];
+    const u = new URL(req.url || '/', 'http://localhost');
+    const reqPath = u.pathname;
+
+    if (req.method === 'GET' && reqPath.startsWith('/api/ui-report/')) {
+      const reportId = decodeURIComponent(reqPath.slice('/api/ui-report/'.length));
+      return serveUiReport(res, configDir, reportId, u.searchParams.get('format') || 'json');
+    }
 
     if (req.method === 'GET' && reqPath.startsWith('/api/ui-job/')) {
+      if (reqPath.endsWith('/report')) {
+        const jobId = reqPath.slice('/api/ui-job/'.length, -'/report'.length);
+        const job = uiJobs.get(jobId);
+        if (!job) return sendJson(res, 404, { error: 'job not found' });
+        const runId = extractRunId(job.log);
+        if (!runId) return sendJson(res, 404, { error: 'report id not available yet' });
+        return serveUiReport(res, configDir, runId, u.searchParams.get('format') || 'json');
+      }
       const job = uiJobs.get(reqPath.slice('/api/ui-job/'.length));
-      return job ? sendJson(res, 200, describeUiJob(job))
+      return job ? sendJson(res, 200, describeUiJob(job, configDir))
                  : sendJson(res, 404, { error: 'job not found' });
     }
 
@@ -338,7 +402,7 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
         job.killed = true;
         try { job.proc.kill(); } catch { /* already dead */ }
       }
-      return sendJson(res, 200, describeUiJob(job));
+      return sendJson(res, 200, describeUiJob(job, configDir));
     }
 
     if (reqPath === '/api/repo-scan' || reqPath === '/api/git-scan' || reqPath === '/api/apk-scan' || reqPath === '/api/desktop-scan' || reqPath === '/api/deep-scan' || reqPath === '/api/runtime-scan' || reqPath === '/api/ipa-scan' || reqPath === '/api/emu-scan' || reqPath === '/api/rev-scan' || reqPath === '/api/mission') {
@@ -470,7 +534,7 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
         }
         const job = startUiJob(configDir, weapon, args);
         uiJobs.set(job.job_id, job);
-        const out = describeUiJob(job);
+        const out = describeUiJob(job, configDir);
         delete out.log_tail;
         return sendJson(res, 201, out);
       } catch (e) {

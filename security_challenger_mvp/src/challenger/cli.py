@@ -336,9 +336,9 @@ def scan(
 
 @app.command(name="git-scan")
 def git_scan(
-    repo_path: Path = typer.Argument(
+    repo_path: str = typer.Argument(
         ...,
-        help="Path to the git repository to scan (history walk over commit patches)",
+        help="Path to a local git repository or https:// git repository URL",
     ),
     config_path: Path | None = typer.Option(
         None,
@@ -359,8 +359,13 @@ def git_scan(
     ),
 ) -> None:
     """Scan git history for secrets committed then removed from the tree."""
+    import shutil
+    import tempfile
+
     from challenger.secrets.githistory import (
         GitHistoryError,
+        clone_remote_git_repo,
+        is_remote_git_url,
         scan_git_history,
     )
     from challenger.secrets.model import (
@@ -394,11 +399,21 @@ def git_scan(
             raise typer.Exit(code=EXIT_INVALID_CONFIG)
         typer.echo(f"Warning: {len(load_errors)} rule file(s) skipped: {details}", err=True)
 
+    tmp_clone: Path | None = None
     try:
-        report = scan_git_history(repo_path, rules, max_commits=max_commits)
+        if is_remote_git_url(repo_path):
+            tmp_clone = Path(tempfile.mkdtemp(prefix="challenger-git-"))
+            clone_remote_git_repo(repo_path, tmp_clone / "repo", max_commits=max_commits)
+            report = scan_git_history(tmp_clone / "repo", rules, max_commits=max_commits)
+            report["repo"] = repo_path.strip()
+        else:
+            report = scan_git_history(Path(repo_path), rules, max_commits=max_commits)
     except GitHistoryError as exc:
         typer.echo(f"Git history scan error: {exc}", err=True)
         raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    finally:
+        if tmp_clone is not None:
+            shutil.rmtree(tmp_clone, ignore_errors=True)
 
     run_id = f"git-scan-{uuid.uuid4().hex[:12]}"
     report["run_id"] = run_id
@@ -2202,11 +2217,23 @@ def dashboard(
     host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host address to bind (default 127.0.0.1)"),
     database: Path | None = typer.Option(None, "--database", "-d", help="Path to SQLite database file"),
     storage_dir: Path | None = typer.Option(None, "--storage-dir", help="Path to storage directory containing reports/benchmarks"),
-    allow_remote: bool = typer.Option(False, "--allow-remote", help="Allow non-loopback binds (requires --token)"),
-    token: str | None = typer.Option(None, "--token", help="Required auth token if --allow-remote is set"),
+    allow_remote: bool = typer.Option(False, "--allow-remote", help="Allow non-loopback binds"),
+    token: str | None = typer.Option(None, "--token", help="Optional static admin API token (prefer user/admin login)"),
+    ui_dir: Path | None = typer.Option(None, "--ui-dir", help="Optional built React frontend dist directory to serve"),
+    hosted: bool | None = typer.Option(None, "--hosted/--local", help="Enforce hosted safety guards (disable local paths and runtime-scan)"),
+    no_auth: bool = typer.Option(False, "--no-auth", help="Disable user/admin login gate for open local dev"),
+    jwt_secret: str | None = typer.Option(None, "--jwt-secret", help="HMAC-SHA256 secret for dashboard JWTs (or CHALLENGER_JWT_SECRET)"),
+    admin_password: str | None = typer.Option(None, "--admin-password", help="Bootstrap password for the initial admin user"),
+    user_password: str | None = typer.Option(None, "--user-password", help="Bootstrap password for the initial standard user"),
 ) -> None:
-    """Start a read-only local dashboard web server."""
+    """Start the local or hosted dashboard web server."""
     from challenger.dashboard import run_dashboard
+
+    resolved_ui = ui_dir
+    if resolved_ui is None and (allow_remote or hosted):
+        cand = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+        if (cand / "index.html").is_file():
+            resolved_ui = cand
 
     try:
         run_dashboard(
@@ -2216,6 +2243,12 @@ def dashboard(
             storage_dir=storage_dir,
             allow_remote=allow_remote,
             auth_token=token,
+            ui_dir=resolved_ui,
+            hosted=hosted,
+            require_auth=not no_auth,
+            jwt_secret=jwt_secret,
+            admin_password=admin_password,
+            user_password=user_password,
         )
     except ValueError as exc:
         typer.echo(f"Dashboard startup error: {exc}", err=True)
