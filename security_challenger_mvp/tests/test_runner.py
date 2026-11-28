@@ -580,3 +580,40 @@ def test_origin_scoped_checks_probe_once_per_origin():
     assert len(keys) == len(set(keys))  # no repeated logical findings
 
 
+def test_config_summary_records_enabled_checks_equal_to_executed_list():
+    """config_summary must record all executed checks even when some emit 0 findings."""
+    from challenger.config import FingerprintTechConfig, WAFFingerprintConfig
+
+    resp = NetworkResponse(
+        status_code=200,
+        headers=[("Content-Type", "text/html")],
+        body=b"<html><body>ok</body></html>",
+        final_url="https://lab.test/",
+    )
+    config = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=True),
+            cookies=ToggleCheckConfig(enabled=True),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            fingerprint_tech=FingerprintTechConfig(enabled=True, use_builtin_dataset=False),
+            waf_fingerprint=WAFFingerprintConfig(enabled=True),
+        ),
+        targets=["https://lab.test/"],
+    )
+
+    report = run_scan(config, transport=_mock_transport({"/": resp}))
+
+    executed = sorted(report.kill_chain["execution_order"])
+    assert len(executed) == 4  # headers, cookies, fingerprint_tech, waf_fingerprint
+    assert report.config_summary["enabled_checks"] == executed
+    assert report.config_summary["checks_enabled"] == len(executed)
+
+
+

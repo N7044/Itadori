@@ -179,7 +179,7 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
   <div class="page">
     <header>
       <div class="nameplate"><span class="kj">虎杖</span>The Itadori <em>Report</em></div>
-      <div class="doc-meta">${escHtml(String(run.id).toUpperCase())} · ${escHtml(hostDisplay.toUpperCase())}<br />${escHtml(dateShort.toUpperCase())} · ${escHtml(checksCount)} CHECKS · ${escHtml(String(durationDisplay).toUpperCase())}</div>
+      <div class="doc-meta">${escHtml(String(run.id).toUpperCase())} · ${escHtml(hostDisplay.toUpperCase())}<br />${escHtml(dateShort.toUpperCase())} · <span${run.checksWithFindings != null ? ` title="${escHtml(`${run.checksWithFindings} checks with findings`)}"` : ''}>${escHtml(checksCount)} CHECKS</span> · ${escHtml(String(durationDisplay).toUpperCase())}</div>
     </header>
     <section class="lede">
       <div>
@@ -339,7 +339,8 @@ export default function Report() {
   const dateShort = API.live ? formatShortDate(RUN.startedAt || RUN.when) : '1 November 2026';
   const dateTime = API.live ? formatDateTime(RUN.startedAt || RUN.when) : (RUN.when || '2026-11-01 19:42 UTC');
   const durationDisplay = RUN.duration || '—';
-  const checksCount = RUN.checks || 46;
+  const checksCount = RUN.checks != null ? RUN.checks : 46;
+  const checksWithFindings = RUN.checksWithFindings != null ? RUN.checksWithFindings : null;
   const activeJobId = requestedJobId || API.jobForRun(RUN.id);
 
   useEffect(() => {
@@ -524,7 +525,11 @@ export default function Report() {
           <div className="doc-meta">
             {String(RUN.id || '').toUpperCase()} · {hostDisplay.toUpperCase()}
             <br />
-            {dateShort.toUpperCase()} · {checksCount} CHECKS · {String(durationDisplay).toUpperCase()}
+            {dateShort.toUpperCase()} ·{' '}
+            <span title={checksWithFindings != null ? `${checksWithFindings} checks with findings` : undefined}>
+              {checksCount} CHECKS
+            </span>{' '}
+            · {String(durationDisplay).toUpperCase()}
           </div>
         </header>
 

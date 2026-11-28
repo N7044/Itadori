@@ -871,6 +871,7 @@ def run_scan(
     }
 
     # Build safe config summary (NO secrets, NO tokens)
+    executed_checks = sorted(execution_order)
     config_summary = {
         "storage_directory": str(config.storage.directory),
         "timeout_seconds": config.limits.timeout_seconds,
@@ -879,6 +880,8 @@ def run_scan(
         "allowed_hosts": list(config.scope.allowed_hosts),
         "severity_threshold": config.reporting.severity_threshold,
         "kill_chain_max_phase": max_phase.value,
+        "enabled_checks": executed_checks,
+        "checks_enabled": len(executed_checks),
     }
 
     trust_source = "custom" if transport.ssl_context_factory else "system"

@@ -412,7 +412,8 @@ function applyRunData(runObj, findingsList, observationsList) {
   RUN.startedAt = runObj.started_at || null;
   RUN.finishedAt = runObj.finished_at || null;
   RUN.duration = formatDuration(runObj.started_at, runObj.finished_at);
-  RUN.checks = enabledChecks || uniqueChecks.size || mapped.length || 0;
+  RUN.checks = enabledChecks != null ? enabledChecks : (uniqueChecks.size || mapped.length || 0);
+  RUN.checksWithFindings = uniqueChecks.size;
   RUN.toolVersion = runObj.tool_version || null;
   RUN.limitations = Array.isArray(runObj.limitations) ? runObj.limitations : [];
   RUN.configSummary = cfg;
