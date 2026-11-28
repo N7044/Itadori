@@ -51,8 +51,8 @@ _ORIGIN_SCOPED_CHECKS = frozenset({
 # Timing-based rules whose "confirmed" verdicts can be load artifacts when
 # targets are scanned in parallel. After the thread pool drains, these are
 # re-run serially and must reproduce to keep their confirmed status.
-_TIMING_REVERIFY_RULES = frozenset({"cmdi_time_based", "sqli_time_based"})
-_TIMING_REVERIFY_CHECKS = frozenset({"cmdi", "sqli"})
+_TIMING_REVERIFY_RULES = frozenset({"cmdi_time_based", "sqli_time_based", "request_smuggling_desync"})
+_TIMING_REVERIFY_CHECKS = frozenset({"cmdi", "sqli", "request_smuggling"})
 
 
 def _full_url(t: Target) -> str:
@@ -621,7 +621,11 @@ def run_scan(
                 path=parsed.path or "/",
                 query=parsed.query or "",
             )
-            response = transport.request("GET", target)
+            response = (
+                None
+                if f.check == "request_smuggling"
+                else transport.request("GET", target)
+            )
         except Exception:
             return False  # target unhealthy during re-verify: cannot stand
         ctx = CheckContext(
@@ -630,6 +634,7 @@ def run_scan(
             response=response,
             config=config,
             transport=transport,
+            resolver=getattr(transport, "resolver", None),
             now=get_time,
         )
         try:
@@ -639,10 +644,21 @@ def run_scan(
             elif f.check == "sqli":
                 from challenger.checks.sqli_error_based import SQLiErrorBasedCheck
                 res = SQLiErrorBasedCheck().run(ctx)
+            elif f.check == "request_smuggling":
+                from challenger.checks.request_smuggling import RequestSmugglingCheck
+                res = RequestSmugglingCheck().run(ctx)
             else:
                 return True
         except Exception:
             return False
+        if f.check == "request_smuggling":
+            return any(
+                rf.status == FindingStatus.candidate
+                and rf.rule_id == f.rule_id
+                and rf.stable_key == f.stable_key
+                and rf.reason_code == "desync_timing_differential"
+                for rf in res.findings
+            )
         return any(
             rf.status == FindingStatus.confirmed
             and rf.rule_id == f.rule_id
@@ -651,17 +667,60 @@ def run_scan(
         )
 
     def _reverify_timing_confirmations(items: list[Finding]) -> list[Finding]:
-        """Downgrade parallel-run timing confirmations that do not reproduce
-        in a quiet serial re-run (the xdcrpc windows_ping false-positive
-        pattern: two ~2s probes under load, clean at concurrency 1)."""
+        """Serial timing re-verification pass after pool completion.
+
+        - Downgrades parallel-run cmdi/sqli timing confirmations that do not
+          reproduce at concurrency 1 (load noise).
+        - Promotes request_smuggling timing candidates ONLY if serial
+          re-verification reproduces the desync differential cleanly; otherwise
+          downgrades them to rejected.
+        """
         vcfg = getattr(config, "verification", None)
-        if max_workers <= 1 or not getattr(vcfg, "timing_reverify_enabled", False):
+        if not getattr(vcfg, "timing_reverify_enabled", False):
             return items
         result: list[Finding] = []
         cache: dict[tuple, bool] = {}
         for f in items:
             if (
-                f.status == FindingStatus.confirmed
+                f.check == "request_smuggling"
+                and f.status == FindingStatus.candidate
+                and f.rule_id in _TIMING_REVERIFY_RULES
+                and f.reason_code == "desync_timing_differential"
+            ):
+                key = (f.check, f.rule_id, f.stable_key, f.target_url)
+                reproduced = cache.get(key)
+                if reproduced is None:
+                    reproduced = _rerun_timing_check(f)
+                    cache[key] = reproduced
+                if reproduced:
+                    f = f.transition(
+                        FindingStatus.confirmed,
+                        severity="high",
+                        confidence=Confidence.high,
+                        rationale=(
+                            f.rationale
+                            + " CONFIRMED by serial timing re-verification: "
+                            "the differential reproduced consistently at concurrency 1."
+                        ),
+                        reason_code="desync_timing_differential",
+                        timestamp=get_time().isoformat(),
+                    )
+                else:
+                    f = f.transition(
+                        FindingStatus.rejected,
+                        severity=None,
+                        rationale=(
+                            f.rationale
+                            + " DOWNGRADED by timing re-verification: the serial "
+                            "re-run (concurrency 1) did not reproduce the delay, "
+                            "so the differential was not reproducible."
+                        ),
+                        reason_code=f"{f.reason_code or 'timing'}_reverify_failed",
+                        timestamp=get_time().isoformat(),
+                    )
+            elif (
+                max_workers > 1
+                and f.status == FindingStatus.confirmed
                 and f.rule_id in _TIMING_REVERIFY_RULES
                 and f.check in _TIMING_REVERIFY_CHECKS
             ):

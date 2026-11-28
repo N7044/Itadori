@@ -399,6 +399,7 @@ class RequestSmugglingConfig(StrictModel):
     enabled: bool = False
     timeout_seconds: float = Field(default=6.0, ge=1.0, le=30.0)
     delay_threshold_seconds: float = Field(default=3.0, ge=0.5, le=30.0)
+    repetitions: int = Field(default=2, ge=2, le=5)
 
 
 class GRPCSecurityConfig(StrictModel):
