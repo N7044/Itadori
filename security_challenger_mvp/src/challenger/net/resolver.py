@@ -40,22 +40,25 @@ class SystemResolver:
 
     def resolve_txt(self, hostname: str) -> list[str]:
         """Resolve DNS TXT records for a hostname."""
-        try:
-            proc = subprocess.run(
-                ["nslookup", "-type=TXT", hostname],
-                capture_output=True,
-                text=True,
-                timeout=5.0,
-            )
-            raw = proc.stdout
-            records: list[str] = []
-            for match in re.finditer(r'"([^"\r\n]+)"', raw):
-                val = match.group(1).strip()
-                if val and val not in records:
-                    records.append(val)
-            return records
-        except Exception:
-            return []
+        proc = subprocess.run(
+            ["nslookup", "-type=TXT", hostname],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+        raw = proc.stdout or ""
+        combined_err = f"{raw}\n{proc.stderr or ''}".lower()
+        records: list[str] = []
+        for match in re.finditer(r'"([^"\r\n]+)"', raw):
+            val = match.group(1).strip()
+            if val and val not in records:
+                records.append(val)
+        if not records and any(
+            marker in combined_err
+            for marker in ("timed out", "server failed", "no servers could be reached", "connection refused")
+        ):
+            raise RuntimeError(f"DNS TXT lookup failed for '{hostname}': transient resolver error")
+        return records
 
     def resolve_cname(self, hostname: str) -> str | None:
         """Resolve DNS CNAME record for a hostname."""

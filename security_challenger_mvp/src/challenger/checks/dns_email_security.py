@@ -9,21 +9,17 @@ from datetime import datetime, timezone
 import uuid
 
 from challenger.checks.base import CheckContext, CheckResult
+from challenger.discovery.subenum import (
+    is_local_or_ip_host,
+    is_shared_platform_domain,
+    registrable_domain,
+)
 from challenger.models import Confidence, Finding, FindingStatus, Observation
 
 
 def get_registrable_domain(hostname: str) -> str:
-    """Extract registrable domain from hostname (e.g. api.example.com -> example.com)."""
-    parts = hostname.lower().strip().split(".")
-    if len(parts) <= 2:
-        return hostname.lower().strip()
-
-    # Handle common two-part TLDs (e.g. co.uk, com.au)
-    two_part_tlds = {"co.uk", "org.uk", "gov.uk", "com.au", "net.au", "co.nz", "co.jp"}
-    if len(parts) >= 3 and f"{parts[-2]}.{parts[-1]}" in two_part_tlds:
-        return ".".join(parts[-3:])
-
-    return ".".join(parts[-2:])
+    """Extract registrable domain using the offline bundled Public Suffix List."""
+    return registrable_domain(hostname)
 
 
 class DNSEmailSecurityCheck:
@@ -44,22 +40,75 @@ class DNSEmailSecurityCheck:
         if not resolver:
             return CheckResult()
 
-        domain = get_registrable_domain(ctx.target.hostname)
+        target_host = (ctx.target.hostname or "").strip().lower().rstrip(".")
+        domain = get_registrable_domain(target_host)
+
+        if is_local_or_ip_host(target_host) or is_shared_platform_domain(target_host):
+            shared = is_shared_platform_domain(target_host)
+            reason = "shared_platform_domain" if shared else "non_public_domain"
+            detail = (
+                f"Host '{target_host}' is on a shared platform suffix (PSL private domain); "
+                "application owner cannot configure zone-level SPF/DMARC records."
+                if shared
+                else f"Host '{target_host}' is a local hostname or IP address; public SPF/DMARC DNS checks are not applicable."
+            )
+            obs_id = f"{ctx.run_id}-obs-dns-email-{uuid.uuid4().hex[:8]}"
+            observations.append(
+                Observation(
+                    id=obs_id,
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    timestamp=ctx.current_iso_timestamp,
+                    kind="dns_email_records",
+                    evidence={
+                        "registrable_domain": domain,
+                        "skipped_reason": reason,
+                        "spf_records": [],
+                        "dmarc_records": [],
+                    },
+                    body_truncated=False,
+                )
+            )
+            for rule_id, stable_prefix in (("dns_spf_missing", "spf"), ("dns_dmarc_missing", "dmarc")):
+                findings.append(
+                    Finding(
+                        id=f"{ctx.run_id}-find-{stable_prefix}-{uuid.uuid4().hex[:8]}",
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        rule_id=rule_id,
+                        status=FindingStatus.inconclusive,
+                        severity=None,
+                        confidence=Confidence.high,
+                        rationale=detail,
+                        reason_code=reason,
+                        verification_predicate="public_registrable_domain == True",
+                        references=["CWE-290", "OWASP-A07:2021"],
+                        target_origin=ctx.target.origin,
+                        stable_key=f"{stable_prefix}_{domain}",
+                        observation_ids=[obs_id],
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                )
+            return CheckResult(observations=observations, findings=findings)
 
         # 1. Query base domain TXT for SPF
+        spf_error: str | None = None
         try:
             base_txts = resolver.resolve_txt(domain)
-        except Exception:
+        except Exception as exc:
             base_txts = []
+            spf_error = str(exc) or exc.__class__.__name__
 
         spf_records = [t for t in base_txts if t.strip().lower().startswith("v=spf1")]
 
         # 2. Query _dmarc.<domain> TXT for DMARC
         dmarc_host = f"_dmarc.{domain}"
+        dmarc_error: str | None = None
         try:
             dmarc_txts = resolver.resolve_txt(dmarc_host)
-        except Exception:
+        except Exception as exc:
             dmarc_txts = []
+            dmarc_error = str(exc) or exc.__class__.__name__
 
         dmarc_records = [t for t in dmarc_txts if "v=dmarc1" in t.strip().lower()]
 
@@ -74,6 +123,8 @@ class DNSEmailSecurityCheck:
                 "registrable_domain": domain,
                 "spf_records": spf_records,
                 "dmarc_records": dmarc_records,
+                "spf_error": spf_error,
+                "dmarc_error": dmarc_error,
                 "dkim_note": "DKIM verification requires a domain-specific selector name and cannot be queried blindly.",
             },
             body_truncated=False,
@@ -81,7 +132,27 @@ class DNSEmailSecurityCheck:
         observations.append(obs)
 
         # SPF Finding
-        if not spf_records:
+        if spf_error is not None:
+            findings.append(
+                Finding(
+                    id=f"{ctx.run_id}-find-spf-err-{uuid.uuid4().hex[:8]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    rule_id="dns_spf_missing",
+                    status=FindingStatus.inconclusive,
+                    severity=None,
+                    confidence=Confidence.low,
+                    rationale=f"DNS TXT lookup for '{domain}' failed ({spf_error}); SPF presence cannot be determined.",
+                    reason_code="spf_lookup_failed",
+                    verification_predicate="dns_txt_lookup_succeeded == True",
+                    references=["CWE-290", "OWASP-A07:2021"],
+                    target_origin=ctx.target.origin,
+                    stable_key=f"spf_{domain}",
+                    observation_ids=[obs_id],
+                    timestamp=ctx.current_iso_timestamp,
+                )
+            )
+        elif not spf_records:
             findings.append(
                 Finding(
                     id=f"{ctx.run_id}-find-spf-missing-{uuid.uuid4().hex[:8]}",
@@ -126,7 +197,27 @@ class DNSEmailSecurityCheck:
             )
 
         # DMARC Finding
-        if not dmarc_records:
+        if dmarc_error is not None:
+            findings.append(
+                Finding(
+                    id=f"{ctx.run_id}-find-dmarc-err-{uuid.uuid4().hex[:8]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    rule_id="dns_dmarc_missing",
+                    status=FindingStatus.inconclusive,
+                    severity=None,
+                    confidence=Confidence.low,
+                    rationale=f"DNS TXT lookup for '{dmarc_host}' failed ({dmarc_error}); DMARC presence cannot be determined.",
+                    reason_code="dmarc_lookup_failed",
+                    verification_predicate="dns_txt_lookup_succeeded == True",
+                    references=["CWE-290", "OWASP-A07:2021"],
+                    target_origin=ctx.target.origin,
+                    stable_key=f"dmarc_{domain}",
+                    observation_ids=[obs_id],
+                    timestamp=ctx.current_iso_timestamp,
+                )
+            )
+        elif not dmarc_records:
             findings.append(
                 Finding(
                     id=f"{ctx.run_id}-find-dmarc-missing-{uuid.uuid4().hex[:8]}",

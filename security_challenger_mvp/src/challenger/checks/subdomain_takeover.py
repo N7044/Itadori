@@ -74,11 +74,13 @@ class SubdomainTakeoverCheck:
             from challenger.discovery.subenum import (
                 enumerate_subdomains,
                 is_enumerable_domain,
+                is_shared_platform_domain,
                 registrable_domain,
             )
 
-            apex = registrable_domain(ctx.target.hostname or "")
-            if is_enumerable_domain(apex):
+            target_host = ctx.target.hostname or ""
+            apex = registrable_domain(target_host)
+            if not is_shared_platform_domain(target_host) and is_enumerable_domain(apex):
                 fetch_fn = getattr(ctx, "subdomain_fetch", None)
                 for name in enumerate_subdomains(apex, fetch=fetch_fn):
                     if name not in subdomains_to_test:
