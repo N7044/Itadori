@@ -326,9 +326,9 @@ _INDEX_HTML = """<!doctype html>
         <div class="stat-foot">across all runs</div>
       </div>
       <div class="stat-card ok" style="--i:2">
-        <div class="stat-label">Rejected (clean)</div>
+        <div class="stat-label">Rejected (no trigger)</div>
         <div class="stat-value" id="stat-rejected">0</div>
-        <div class="stat-foot">probes proven safe</div>
+        <div class="stat-foot">probes did not trigger (not proof of safety)</div>
       </div>
       <div class="stat-card warn" style="--i:3">
         <div class="stat-label">Needs review</div>

@@ -69,6 +69,9 @@ function triggerDownload(filename, content, mimeType) {
 }
 
 function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCount, durationDisplay, counts, p1Count, findings, pullquote }) {
+  const confirmedList = (findings || []).filter((f) => f.status === 'confirmed');
+  const allConfirmedHigh =
+    confirmedList.length > 0 && confirmedList.every((f) => f.confidence === 'high');
   const entriesHtml = findings.map((f) => {
     const refsStr = formatRefs(f.references);
     return `
@@ -185,7 +188,7 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
       <div>
         <h1>${counts.candidate > 0 && counts.confirmed === 0 && counts.rejected === 0
           ? `${escHtml(cap(words(counts.candidate)))} candidate findings, <span class="stamp-word">flagged</span> for review.`
-          : `${escHtml(cap(words(counts.confirmed)))} findings, <span class="stamp-word">proven</span>. ${escHtml(cap(words(counts.rejected)))}, disproven.`}</h1>
+          : `${escHtml(cap(words(counts.confirmed)))} findings, <span class="stamp-word">${allConfirmedHigh ? 'proven' : 'confirmed'}</span>. ${escHtml(cap(words(counts.rejected)))} probes did not trigger.`}</h1>
         <p class="standfirst">An authorised assessment of ${escHtml(hostDisplay)} (${escHtml(dateTime)}), conducted under a binding vow — the kill chain stops at exploitation confirmation. Every claim herein carries its evidence and the precise condition under which it would break: we report what we can defend, and we retract what we cannot. 証拠のみ、推測なし。</p>
       </div>
       <aside class="summary-box">
@@ -376,7 +379,7 @@ export default function Report() {
     } else {
       pullquote = {
         tag: `Assessment Verdict · ${hostDisplay}`,
-        quote: `"No exploitable vulnerabilities were confirmed across ${checksCount} checks. ${counts.rejected} conditions were actively disproven with evidence."`,
+        quote: `"No exploitable vulnerabilities were confirmed across ${checksCount} checks; ${counts.rejected} probes did not trigger (a rejected result is not evidence of safety)."`,
         attr: `${RUN.id} · ${dateTime}`,
       };
     }
@@ -589,8 +592,14 @@ export default function Report() {
                 </>
               ) : (
                 <>
-                  {cap(words(counts.confirmed))} findings, <span className="stamp-word">proven</span>.{' '}
-                  {cap(words(counts.rejected))}, disproven.
+                  {cap(words(counts.confirmed))} findings,{' '}
+                  <span className="stamp-word">
+                    {counts.confirmed > 0 &&
+                    FINDINGS.filter((f) => f.status === 'confirmed').every((f) => f.confidence === 'high')
+                      ? 'proven'
+                      : 'confirmed'}
+                  </span>
+                  . {cap(words(counts.rejected))} probes did not trigger.
                 </>
               )}
             </h1>

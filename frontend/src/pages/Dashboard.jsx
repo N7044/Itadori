@@ -989,7 +989,7 @@ export default function Dashboard() {
         <canvas id="fight"></canvas>
         <div className="kicker"><span className="kj">黒閃</span> a vessel · 46 techniques · one binding vow</div>
         <h1 id="heroTitle"></h1>
-        <p className="hero-sub">Itadori swallowed the curse and became its <b>vessel</b> — power held in check by a vow. This scanner houses 46 hostile techniques and binds them the same way: every payload scoped, every probe logged, and every claim proven. Curses are <b>exorcised</b> or <b>confirmed</b> — never guessed. <span className="kj">推測ではなく証拠を。</span></p>
+        <p className="hero-sub">Itadori swallowed the curse and became its <b>vessel</b> — power held in check by a vow. This scanner houses 46 hostile techniques and binds them the same way: every payload scoped, every probe logged, and every claim backed by evidence. Curses are <b>confirmed</b> or <b>untriggered</b> — never guessed. <span className="kj">推測ではなく証拠を。</span></p>
         <div className="hero-cta">
           <a className="cta solid magnetic" href="#proof">See the exorcisms</a>
           <a className="cta flash magnetic" href="#story" id="bfCta">Black Flash ⛓</a>
