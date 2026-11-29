@@ -229,7 +229,9 @@ class ProberConfig(StrictModel):
 DEFAULT_SENSITIVE_PATHS: list[str] = [
     ".git/config",
     ".git/HEAD",
+    ".git/",
     ".env",
+    ".env.bak",
     ".DS_Store",
     "wp-config.php.bak",
     ".well-known/security.txt",
@@ -237,6 +239,16 @@ DEFAULT_SENSITIVE_PATHS: list[str] = [
     "config.json.bak",
     "docker-compose.yml",
     ".aws/credentials",
+    "metrics",
+    "actuator",
+    "actuator/env",
+    "swagger.json",
+    "openapi.json",
+    "api-docs",
+    "server-status",
+    "backup.sql",
+    "db.sql",
+    "backup.zip",
 ]
 
 
