@@ -285,6 +285,7 @@ def crawl(
                 seed_response = probe
 
     visited_urls: set[str] = set()
+    preserved_urls: set[str] = {clean_seed_url}
     pages: list[CrawledPage] = []
     queue: deque[tuple[str, Target, int]] = deque([(clean_seed_url, seed_target, 0)])
     js_fetches = 0
@@ -329,6 +330,7 @@ def crawl(
                 robots = parse_robots_txt(text)
                 for path in robots.paths:
                     candidate = urllib.parse.urljoin(clean_seed_url, path)
+                    preserved_urls.add(candidate)
                     attack_surface.add_url(candidate)
                     if candidate in visited_urls or not candidate_allowed(candidate):
                         continue
@@ -355,6 +357,7 @@ def crawl(
             _seed_discovered(url, depth=1)
 
     def _seed_discovered(url: str, depth: int) -> None:
+        preserved_urls.add(url)
         attack_surface.add_url(url)
         if url in visited_urls or not candidate_allowed(url):
             return
@@ -404,6 +407,27 @@ def crawl(
             except Exception as exc:
                 error_msg = str(exc)
 
+        html_text = ""
+        page_base = current_url
+        if resp is not None and 200 <= resp.status_code < 300:
+            ct_list = resp.get_all("Content-Type")
+            content_type = ct_list[0].lower() if ct_list else ""
+            if "text/html" in content_type:
+                try:
+                    html_text = resp.body.decode("utf-8", errors="replace")
+                except Exception:
+                    html_text = ""
+                if html_text:
+                    # Parse against the post-redirect URL so relative links
+                    # resolve onto the origin that actually served the page.
+                    page_base = resp.final_url or current_url
+                    # Register SimHash before adding; skip non-preserved near-duplicates
+                    # so catch-all pages do not enter pages/discovered_urls/attack_surface.
+                    if sim_filter is not None:
+                        is_dup = sim_filter.is_duplicate(html_text)
+                        if is_dup and current_url not in preserved_urls:
+                            continue
+
         page_entry = CrawledPage(
             url=current_url,
             target=current_target,
@@ -415,83 +439,67 @@ def crawl(
         attack_surface.add_url(current_url)
 
         # Parse HTML pages: forms, links, script assets
-        if resp is not None and 200 <= resp.status_code < 300:
-            ct_list = resp.get_all("Content-Type")
-            content_type = ct_list[0].lower() if ct_list else ""
-            if "text/html" in content_type:
+        if html_text:
+            if collect_forms:
                 try:
-                    html_text = resp.body.decode("utf-8", errors="replace")
+                    form_ex = FormExtractor(page_base, page_base)
+                    form_ex.feed(html_text)
+                    form_ex.close()
+                    for form in form_ex.forms:
+                        attack_surface.add_form(form)
                 except Exception:
-                    html_text = ""
+                    pass
 
-                if html_text:
-                    # Parse against the post-redirect URL so relative links
-                    # resolve onto the origin that actually served the page.
-                    page_base = resp.final_url or current_url
+            if depth < max_depth:
+                try:
+                    extractor = HTMLLinkExtractor(page_base)
+                    extractor.feed(html_text)
+                    for candidate_link in extractor.links:
+                        if candidate_link in visited_urls or not candidate_allowed(candidate_link):
+                            continue
+                        if sim_filter is None:
+                            attack_surface.add_url(candidate_link)
+                        is_valid, next_target = is_in_scope_and_same_origin(
+                            candidate_link,
+                            seed_target,
+                            config,
+                            same_host_only=same_host_only,
+                        )
+                        if is_valid and next_target is not None:
+                            # Check queue limit to avoid unbounded memory growth
+                            if len(visited_urls) + len(queue) < max_pages * 5:
+                                queue.append((candidate_link, next_target, depth + 1))
 
-                    # Near-duplicate page: record but do not parse/enqueue further
-                    if sim_filter is not None and sim_filter.is_duplicate(html_text):
-                        continue
-
-                    if collect_forms:
-                        try:
-                            form_ex = FormExtractor(page_base, page_base)
-                            form_ex.feed(html_text)
-                            form_ex.close()
-                            for form in form_ex.forms:
-                                attack_surface.add_form(form)
-                        except Exception:
-                            pass
-
-                    if depth < max_depth:
-                        try:
-                            extractor = HTMLLinkExtractor(page_base)
-                            extractor.feed(html_text)
-                            for candidate_link in extractor.links:
-                                if candidate_link in visited_urls or not candidate_allowed(candidate_link):
-                                    continue
-                                attack_surface.add_url(candidate_link)
-                                is_valid, next_target = is_in_scope_and_same_origin(
-                                    candidate_link,
-                                    seed_target,
-                                    config,
-                                    same_host_only=same_host_only,
+                    # JS bundle mining: fetch same-origin script assets and mine endpoints
+                    if js_mining:
+                        for script_url in extractor.script_srcs:
+                            if js_fetches >= js_budget:
+                                break
+                            ok, script_target = is_in_scope_and_same_origin(
+                                script_url, seed_target, config, same_host_only=same_host_only
+                            )
+                            if not ok or script_target is None:
+                                continue
+                            js_fetches += 1
+                            try:
+                                js_resp = transport.request("GET", script_target, headers=extra_headers)
+                            except Exception:
+                                continue
+                            if js_resp.status_code != 200:
+                                continue
+                            js_text = js_resp.body.decode("utf-8", errors="replace")
+                            for endpoint in extract_js_endpoints(js_text, script_url):
+                                ok_ep, ep_target = is_in_scope_and_same_origin(
+                                    endpoint, seed_target, config, same_host_only=same_host_only
                                 )
-                                if is_valid and next_target is not None:
-                                    # Check queue limit to avoid unbounded memory growth
+                                if not ok_ep or ep_target is None:
+                                    continue  # never surface or follow off-origin URLs
+                                attack_surface.add_js_endpoints([endpoint])
+                                if endpoint not in visited_urls and candidate_allowed(endpoint):
                                     if len(visited_urls) + len(queue) < max_pages * 5:
-                                        queue.append((candidate_link, next_target, depth + 1))
-
-                            # JS bundle mining: fetch same-origin script assets and mine endpoints
-                            if js_mining:
-                                for script_url in extractor.script_srcs:
-                                    if js_fetches >= js_budget:
-                                        break
-                                    ok, script_target = is_in_scope_and_same_origin(
-                                        script_url, seed_target, config, same_host_only=same_host_only
-                                    )
-                                    if not ok or script_target is None:
-                                        continue
-                                    js_fetches += 1
-                                    try:
-                                        js_resp = transport.request("GET", script_target, headers=extra_headers)
-                                    except Exception:
-                                        continue
-                                    if js_resp.status_code != 200:
-                                        continue
-                                    js_text = js_resp.body.decode("utf-8", errors="replace")
-                                    for endpoint in extract_js_endpoints(js_text, script_url):
-                                        ok_ep, ep_target = is_in_scope_and_same_origin(
-                                            endpoint, seed_target, config, same_host_only=same_host_only
-                                        )
-                                        if not ok_ep or ep_target is None:
-                                            continue  # never surface or follow off-origin URLs
-                                        attack_surface.add_js_endpoints([endpoint])
-                                        if endpoint not in visited_urls and candidate_allowed(endpoint):
-                                            if len(visited_urls) + len(queue) < max_pages * 5:
-                                                queue.append((endpoint, ep_target, depth + 1))
-                        except Exception:
-                            pass
+                                        queue.append((endpoint, ep_target, depth + 1))
+                except Exception:
+                    pass
 
     discovered_urls = [p.url for p in pages]
     return CrawlResult(

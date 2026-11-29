@@ -22,11 +22,23 @@ _RELATIVE_API_RE = re.compile(r"^(?:api|v\d+|graphql|rest|svc|backend|service)/[
 # probe budget. Anything containing template-expression markers, angle
 # brackets, or a path with no alphanumeric character is not a real endpoint.
 _TEMPLATE_MARKERS = ("${", "{", "}", "%24%7b", "%7b", "%7d", "<", ">", "`", "??")
+_BAD_PATH_CHARS = frozenset(",;\\*+()[]{}^$|<>`'\"")
+_BAD_ANYWHERE_CHARS = frozenset(",;\\()[]{}^$|<>`'\"")
+_MAX_ENDPOINT_LEN = 512
+_MAX_PATH_LEN = 256
 _ALNUM_RE = re.compile(r"[a-z0-9]", re.IGNORECASE)
 
 
 def _plausible_path(value: str) -> bool:
-    path = value.split("?", 1)[0]
+    if len(value) > _MAX_ENDPOINT_LEN:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 or ch in _BAD_ANYWHERE_CHARS for ch in value):
+        return False
+    path = value.split("?", 1)[0].split("#", 1)[0]
+    if len(path) > _MAX_PATH_LEN:
+        return False
+    if any(ch in _BAD_PATH_CHARS for ch in path):
+        return False
     lowered = path.lower()
     if any(m in lowered for m in _TEMPLATE_MARKERS):
         return False
@@ -35,12 +47,12 @@ def _plausible_path(value: str) -> bool:
 
 def _candidate(value: str) -> str | None:
     value = value.strip()
-    if not value or " " in value or "\n" in value:
+    if not value or len(value) > _MAX_ENDPOINT_LEN or any(ch.isspace() or ord(ch) < 32 for ch in value):
         return None
     if value.startswith("//"):
         return None  # protocol-relative: off-origin noise
     if value.startswith(("http://", "https://")):
-        return value
+        return value if _plausible_path(urllib.parse.urlsplit(value).path or "/") else None
     if value.startswith("/"):
         if _STATIC_EXT_RE.search(value.split("?", 1)[0]):
             return None
@@ -50,7 +62,7 @@ def _candidate(value: str) -> str | None:
     if _MIME_RE.match(value):
         return None
     if _RELATIVE_API_RE.match(value):
-        return value
+        return value if _plausible_path(value) else None
     return None
 
 
