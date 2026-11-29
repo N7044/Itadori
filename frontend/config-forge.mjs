@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -103,6 +104,41 @@ function normalizeLimits(limits = {}) {
   return { concurrency, rate, burst: Math.max(1, Math.min(100, Math.ceil(rate))) };
 }
 
+export function isPlaywrightChromiumAvailable(configDir = DEFAULT_CONFIG_DIR) {
+  const winPkg = path.join(configDir, '.venv', 'Lib', 'site-packages', 'playwright');
+  let hasPkg = fs.existsSync(winPkg);
+  if (!hasPkg) {
+    const libDir = path.join(configDir, '.venv', 'lib');
+    try {
+      for (const entry of fs.readdirSync(libDir)) {
+        if (entry.startsWith('python') && fs.existsSync(path.join(libDir, entry, 'site-packages', 'playwright'))) {
+          hasPkg = true;
+          break;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!hasPkg) return false;
+
+  const envRoot = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const roots = envRoot
+    ? [envRoot]
+    : [
+        'D:\\Apps\\ms-playwright',
+        path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright'),
+        path.join(os.homedir(), '.cache', 'ms-playwright'),
+      ];
+  for (const root of roots) {
+    try {
+      const entries = fs.readdirSync(root);
+      if (entries.some((e) => e.startsWith('chromium-') || e.startsWith('chromium_headless_shell-'))) {
+        return true;
+      }
+    } catch { /* ignore */ }
+  }
+  return false;
+}
+
 export function buildConfig(target, checks, limits) {
   const lim = normalizeLimits(limits);
   target = (target || '').trim();
@@ -174,10 +210,19 @@ export function buildConfig(target, checks, limits) {
     lines.push(`  ${key}:`, `    enabled: ${selected.has(key)}`);
     for (const opt of extra) lines.push(`    ${opt}`);
   }
+  const headless = isPlaywrightChromiumAvailable();
+  const crawlerWarn = headless
+    ? []
+    : (() => {
+        console.warn('[config-forge] Playwright/Chromium not available; falling back to headless: false — SPA coverage is reduced.');
+        return ['  # WARNING: Playwright/Chromium unavailable; falling back to static crawl — SPA coverage is reduced.'];
+      })();
   lines.push(
     '',
     'crawler:',
     '  enabled: true',
+    ...crawlerWarn,
+    `  headless: ${headless}`,
     '  max_pages: 30',
     '  max_depth: 2',
     '  same_host_only: true',
@@ -206,6 +251,7 @@ export function buildConfig(target, checks, limits) {
     '',
     'verification:',
     '  refute_votes_enabled: true',
+    '  timing_reverify_enabled: true',
     '  retries: 1',
     '  backoff_seconds: 0.5',
     '',

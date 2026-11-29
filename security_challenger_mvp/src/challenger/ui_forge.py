@@ -6,7 +6,9 @@ dev mode and hosted/production deployments run through the Python backend.
 
 from __future__ import annotations
 
+import importlib.util
 import ipaddress
+import logging
 import os
 import re
 import shutil
@@ -20,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+_logger = logging.getLogger(__name__)
 DEFAULT_MAX_UPLOAD_BYTES = int(os.environ.get("CHALLENGER_MAX_UPLOAD_MB", "100")) * 1024 * 1024
 _MAX_ZIP_ENTRIES = 20_000
 _MAX_ZIP_UNCOMPRESSED_RATIO = 4
@@ -148,6 +151,27 @@ def _normalize_limits(limits: dict[str, Any] | None) -> dict[str, Any]:
     return {"concurrency": concurrency, "rate": rate, "burst": burst}
 
 
+def is_playwright_chromium_available() -> bool:
+    """Return True when playwright is importable and a Chromium browser dir exists."""
+    if importlib.util.find_spec("playwright") is None:
+        return False
+    env_root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if env_root:
+        roots = [Path(env_root)]
+    else:
+        roots = [
+            Path(r"D:\Apps\ms-playwright"),
+            Path.home() / "AppData" / "Local" / "ms-playwright",
+            Path.home() / ".cache" / "ms-playwright",
+        ]
+    for base in roots:
+        if not base.is_dir():
+            continue
+        if any(base.glob("chromium-*")) or any(base.glob("chromium_headless_shell-*")):
+            return True
+    return False
+
+
 def build_custom_config(
     target: str,
     checks: list[str],
@@ -249,10 +273,21 @@ def build_custom_config(
         lines.append(f"    enabled: {str(key in selected).lower()}")
         for opt in extra:
             lines.append(f"    {opt}")
-    lines.extend([
+    headless = is_playwright_chromium_available()
+    crawler_lines = [
         "",
         "crawler:",
         "  enabled: true",
+    ]
+    if not headless:
+        _logger.warning(
+            "Playwright/Chromium not available; falling back to headless: false — SPA coverage is reduced."
+        )
+        crawler_lines.append(
+            "  # WARNING: Playwright/Chromium unavailable; falling back to static crawl — SPA coverage is reduced."
+        )
+    crawler_lines.extend([
+        f"  headless: {str(headless).lower()}",
         "  max_pages: 30",
         "  max_depth: 2",
         "  same_host_only: true",
@@ -281,6 +316,7 @@ def build_custom_config(
         "",
         "verification:",
         "  refute_votes_enabled: true",
+        "  timing_reverify_enabled: true",
         "  retries: 1",
         "  backoff_seconds: 0.5",
         "",
@@ -294,6 +330,7 @@ def build_custom_config(
         f"  - {target_url}",
         "",
     ])
+    lines.extend(crawler_lines)
     return fname, "\n".join(lines)
 
 
