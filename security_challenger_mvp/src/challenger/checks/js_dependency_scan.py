@@ -90,6 +90,16 @@ def _extract_script_srcs(html_text: str) -> list[str]:
     return srcs
 
 
+_JS_BANNER_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("jquery", re.compile(r"\bjQuery(?:\s+JavaScript\s+Library)?\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+    ("lodash", re.compile(r"\blodash\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+    ("bootstrap", re.compile(r"\bBootstrap\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+    ("angular", re.compile(r"\bAngularJS\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+    ("react", re.compile(r"\bReact(?:\.development|\.production\.min)?\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+    ("vue", re.compile(r"\bVue(?:\.js)?\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)),
+]
+
+
 class JSDependencyScanCheck:
     """Check for known-vulnerable JavaScript client dependencies."""
 
@@ -111,17 +121,42 @@ class JSDependencyScanCheck:
         script_srcs = _extract_script_srcs(body_str)
 
         detected_libs: list[dict[str, str]] = []
+        seen_lib_vers: set[tuple[str, str]] = set()
+
+        def _record_lib(lib_name: str, ver_str: str, source: str) -> None:
+            key = (lib_name, ver_str)
+            if key in seen_lib_vers:
+                return
+            seen_lib_vers.add(key)
+            detected_libs.append({
+                "library": lib_name,
+                "version": ver_str,
+                "src": source[:150],
+            })
 
         for src in script_srcs:
             for lib_name, pattern in LIBRARY_VERSION_PATTERNS:
                 m = pattern.search(src)
                 if m:
-                    ver_str = m.group(1)
-                    detected_libs.append({
-                        "library": lib_name,
-                        "version": ver_str,
-                        "src": src[:150],
-                    })
+                    _record_lib(lib_name, m.group(1), src)
+
+        ct = next(
+            (v for k, v in (ctx.response.headers or []) if k.lower() == "content-type"),
+            "",
+        ).lower()
+        target_path = ctx.target.path or ""
+        is_js_asset = "javascript" in ct or target_path.lower().endswith(".js")
+        if is_js_asset:
+            asset_label = f"{target_path}?{ctx.target.query}" if ctx.target.query else target_path
+            for lib_name, pattern in LIBRARY_VERSION_PATTERNS:
+                m = pattern.search(asset_label)
+                if m:
+                    _record_lib(lib_name, m.group(1), asset_label)
+            banner_head = body_str[:4096]
+            for lib_name, pattern in _JS_BANNER_PATTERNS:
+                m = pattern.search(banner_head)
+                if m:
+                    _record_lib(lib_name, m.group(1), asset_label or "js_banner")
 
         obs_id = f"{ctx.run_id}-obs-js-deps-{uuid.uuid4().hex[:8]}"
         obs = Observation(

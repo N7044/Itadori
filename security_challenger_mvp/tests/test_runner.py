@@ -796,4 +796,162 @@ def test_finding_auth_context_compat_transition_and_runner_stamping():
     assert bola_fail.auth_context == "authenticated"
 
 
+def test_crawled_js_bundles_scanned_by_secrets_and_js_deps_only():
+    """Item 1.4: Crawled same-origin JS bodies reach secrets_scan & js_dependency_scan without entering targets_to_scan."""
+    from challenger.config import CrawlerConfig, JSDependencyScanConfig, SecretsConfig, XSSCheckConfig
+
+    fake_aws_key = "AKIA" + "X7Q2M9RZ4BCD8WYP"
+    html = (
+        b"<html><head>"
+        b'<script src="/static/app.js"></script>'
+        b'<script src="/vendor/bundle.js"></script>'
+        b"</head><body><a href=\"/about\">About</a></body></html>"
+    )
+    app_js = f'const cfg = {{ awsKey: "{fake_aws_key}", endpoint: "/api/v1/health" }};\n'.encode()
+    vendor_js = b"/*! jQuery v3.4.1 | (c) JS Foundation */\nwindow.jQuery = {};\n"
+
+    requested_paths: list[tuple[str, str, str]] = []
+    transport_mock = MagicMock(spec=PinnedTransport)
+    transport_mock.audit_log = MagicMock(events=[])
+    transport_mock.ssl_context_factory = None
+    transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    def _req(method, target, **kwargs):
+        requested_paths.append((method, target.path, target.query))
+        if target.path == "/static/app.js":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "application/javascript")],
+                body=app_js,
+                final_url="https://lab.test/static/app.js",
+            )
+        if target.path == "/vendor/bundle.js":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "application/javascript")],
+                body=vendor_js,
+                final_url="https://lab.test/vendor/bundle.js",
+            )
+        if target.path == "/about":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html")],
+                body=b"<html><body>About</body></html>",
+                final_url="https://lab.test/about",
+            )
+        return NetworkResponse(
+            status_code=200,
+            headers=[("Content-Type", "text/html")],
+            body=html,
+            final_url="https://lab.test/",
+        )
+
+    transport_mock.request.side_effect = _req
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        crawler=CrawlerConfig(enabled=True, js_mining=True, max_pages=10, max_depth=1),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            xss=XSSCheckConfig(enabled=True),
+            secrets=SecretsConfig(enabled=True),
+            js_dependency_scan=JSDependencyScanConfig(enabled=True),
+        ),
+        targets=["https://lab.test/"],
+    )
+    transport_mock.config = cfg
+
+    report = run_scan(cfg, transport=transport_mock)
+
+    # 1. JS bundle URLs must NOT enter targets_scanned or receive active probe queries
+    assert not any(u.endswith(".js") for u in report.targets_scanned)
+    js_requests = [r for r in requested_paths if r[1].endswith(".js")]
+    assert len(js_requests) == 2
+    assert all(m == "GET" and q == "" for m, _, q in js_requests)
+
+    # 2. secrets_scan confirms leaked key in /static/app.js with redacted evidence only
+    secret_findings = [
+        f for f in report.findings
+        if f.check == "secrets_scan" and f.status == FindingStatus.confirmed
+    ]
+    assert len(secret_findings) == 1
+    assert secret_findings[0].target_url == "https://lab.test/static/app.js"
+    assert secret_findings[0].auth_context == "unauthenticated"
+    assert fake_aws_key not in report.model_dump_json()
+
+    # 3. js_dependency_scan confirms vulnerable jQuery banner in /vendor/bundle.js
+    js_dep_findings = [
+        f for f in report.findings
+        if f.check == "js_dependency_scan" and f.status == FindingStatus.confirmed
+    ]
+    assert len(js_dep_findings) == 1
+    assert js_dep_findings[0].rule_id == "vulnerable_js_library"
+    assert js_dep_findings[0].target_url == "https://lab.test/vendor/bundle.js"
+    assert "CVE-2020-11022" in js_dep_findings[0].references
+    assert js_dep_findings[0].auth_context == "unauthenticated"
+
+
+def test_crawled_js_bundles_respect_size_cap():
+    """Item 1.4: JS bundle inspection enforces a byte cap before running secrets_scan."""
+    from challenger.config import CrawlerConfig, SecretsConfig
+
+    fake_aws_key = "AKIA" + "X7Q2M9RZ4BCD8WYP"
+    oversized_js = (b"// " + b"A" * 200 + b"\n" + f'const secret = "{fake_aws_key}";\n'.encode())
+    html = b'<html><head><script src="/static/huge.js"></script></head><body>Ok</body></html>'
+
+    transport_mock = MagicMock(spec=PinnedTransport)
+    transport_mock.audit_log = MagicMock(events=[])
+    transport_mock.ssl_context_factory = None
+    transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    def _req(method, target, **kwargs):
+        if target.path == "/static/huge.js":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "application/javascript")],
+                body=oversized_js,
+                final_url="https://lab.test/static/huge.js",
+            )
+        return NetworkResponse(
+            status_code=200,
+            headers=[("Content-Type", "text/html")],
+            body=html,
+            final_url="https://lab.test/",
+        )
+
+    transport_mock.request.side_effect = _req
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        limits=LimitsConfig(max_response_bytes=128),
+        crawler=CrawlerConfig(enabled=True, js_mining=True, max_pages=5, max_depth=1),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            secrets=SecretsConfig(enabled=True),
+        ),
+        targets=["https://lab.test/"],
+    )
+    transport_mock.config = cfg
+
+    report = run_scan(cfg, transport=transport_mock)
+    assert not any(f.check == "secrets_scan" and f.status == FindingStatus.confirmed for f in report.findings)
+    assert fake_aws_key not in report.model_dump_json()
+
+
+
+
 

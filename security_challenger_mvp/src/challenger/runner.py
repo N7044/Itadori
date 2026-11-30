@@ -199,8 +199,11 @@ def run_scan(
 
     # Expand targets via bounded crawler if enabled
     targets_to_scan: list[str] = list(config.targets)
+    crawled_js_bundles: list[Any] = []
+    seen_crawled_js_urls: set[str] = set()
     if getattr(config, "crawler", None) and config.crawler.enabled:
         from challenger.crawler import crawl
+        max_js_bytes = min(524_288, getattr(config.limits, "max_response_bytes", 524_288) or 524_288)
         for seed in config.targets:
             try:
                 crawl_res = crawl(
@@ -221,6 +224,7 @@ def run_scan(
                     collect_forms=config.crawler.collect_forms,
                     headless=config.crawler.headless,
                     auth=config.crawler.auth,
+                    max_js_bytes=max_js_bytes,
                 )
                 if crawl_res.auth_evidence:
                     observations.append(
@@ -247,6 +251,10 @@ def run_scan(
                 for js_url in crawl_res.attack_surface.js_endpoints:
                     if js_url not in targets_to_scan:
                         targets_to_scan.append(js_url)
+                for js_bundle in getattr(crawl_res, "js_bundles", []) or []:
+                    if js_bundle.url not in seen_crawled_js_urls:
+                        seen_crawled_js_urls.add(js_bundle.url)
+                        crawled_js_bundles.append(js_bundle)
                 surface_summary = crawl_res.attack_surface.summary()
                 if any(surface_summary.values()):
                     observations.append(
@@ -903,14 +911,14 @@ def run_scan(
     # targets so SQLite primary-key persistence never fails.
     seen_obs_evidence: dict[str, str] = {}
     used_obs_ids: set[str] = set()
-    for tidx, outcome in enumerate(outcomes):
-        targets_scanned.append(outcome["raw_url"])
+
+    def _merge_batch(obs_items: list[Observation], find_items: list[Finding], suffix_base: int) -> None:
         obs_remap: dict[str, str] = {}
-        for o in outcome["observations"]:
+        for o in obs_items:
             ev_sig = json.dumps(o.evidence, sort_keys=True, default=str)
             if o.id in used_obs_ids and seen_obs_evidence.get(o.id) != ev_sig:
                 orig_id = o.id
-                suffix_n = tidx
+                suffix_n = suffix_base
                 candidate_id = f"{orig_id}~{suffix_n}"
                 while candidate_id in used_obs_ids:
                     suffix_n += 1
@@ -921,16 +929,60 @@ def run_scan(
             seen_obs_evidence.setdefault(o.id, ev_sig)
             observations.append(o)
 
-        for f in outcome["findings"]:
+        for f in find_items:
             if obs_remap and f.observation_ids:
                 f.observation_ids = [obs_remap.get(oid, oid) for oid in f.observation_ids]
             findings.append(f)
+
+    for tidx, outcome in enumerate(outcomes):
+        targets_scanned.append(outcome["raw_url"])
+        _merge_batch(outcome["observations"], outcome["findings"], tidx)
 
         policy_blocks.extend(outcome["policy_blocks"])
         for _chk_name in outcome["checks_run"]:
             record_check_run(_chk_name)
         for _chk_name in outcome["checks_skipped"]:
             record_check_skip(_chk_name)
+
+    # Run passive JS bundle inspection (secrets_scan + js_dependency_scan) on
+    # same-origin crawled JS bodies WITHOUT adding .js URLs to targets_to_scan.
+    if crawled_js_bundles:
+        js_bundle_checks: list[tuple[str, Any]] = []
+        if getattr(config.checks, "secrets", None) and config.checks.secrets.enabled:
+            from challenger.secrets.engine import SecretsScanCheck
+            js_bundle_checks.append(("secrets_scan", SecretsScanCheck()))
+        if getattr(config.checks, "js_dependency_scan", None) and config.checks.js_dependency_scan.enabled:
+            from challenger.checks.js_dependency_scan import JSDependencyScanCheck
+            js_bundle_checks.append(("js_dependency_scan", JSDependencyScanCheck()))
+
+        for chk_name, chk in js_bundle_checks:
+            if not is_phase_allowed(chk_name, max_phase):
+                record_check_skip(chk_name)
+                continue
+            record_check_run(chk_name)
+            for bidx, bundle in enumerate(crawled_js_bundles):
+                bctx = CheckContext(
+                    run_id=scan_id,
+                    target=bundle.target,
+                    response=bundle.response,
+                    config=config,
+                    transport=None,
+                    resolver=getattr(transport, "resolver", None),
+                    now=get_time,
+                )
+                try:
+                    bres = chk.run(bctx)
+                except Exception:
+                    continue
+                for o in bres.observations:
+                    if o.target_url is None:
+                        o.target_url = bundle.url
+                for f in bres.findings:
+                    if f.target_url is None:
+                        f.target_url = bundle.url
+                    if f.auth_context is None:
+                        f.auth_context = _resolve_auth_context(config, f)
+                _merge_batch(bres.observations, bres.findings, len(outcomes) + bidx)
 
     # Serial re-verification of parallel-run timing confirmations (runs after
     # the pool drained = concurrency 1). Non-reproducing differentials are

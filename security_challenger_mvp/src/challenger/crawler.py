@@ -70,6 +70,13 @@ class CrawledPage:
 
 
 @dataclass
+class CrawledJSBundle:
+    url: str
+    target: Target
+    response: NetworkResponse
+
+
+@dataclass
 class CrawlResult:
     seed_url: str
     pages: list[CrawledPage]
@@ -79,6 +86,7 @@ class CrawlResult:
     # bootstrapped before crawling (see discovery/auth.py). Never contains
     # credentials or cookie values.
     auth_evidence: dict | None = None
+    js_bundles: list[CrawledJSBundle] = field(default_factory=list)
 
 
 def is_in_scope_and_same_origin(
@@ -180,6 +188,7 @@ def crawl(
     auth: Any = None,
     throttle_retries: int = 2,
     throttle_backoff: float = 0.5,
+    max_js_bytes: int = 524_288,
 ) -> CrawlResult:
     """Bounded, scope-enforced crawler with aggressive discovery features.
 
@@ -287,6 +296,8 @@ def crawl(
     visited_urls: set[str] = set()
     preserved_urls: set[str] = {clean_seed_url}
     pages: list[CrawledPage] = []
+    js_bundles: list[CrawledJSBundle] = []
+    seen_js_urls: set[str] = set()
     queue: deque[tuple[str, Target, int]] = deque([(clean_seed_url, seed_target, 0)])
     js_fetches = 0
     js_budget = max_pages * 3
@@ -475,11 +486,14 @@ def crawl(
                         for script_url in extractor.script_srcs:
                             if js_fetches >= js_budget:
                                 break
+                            if script_url in seen_js_urls:
+                                continue
                             ok, script_target = is_in_scope_and_same_origin(
                                 script_url, seed_target, config, same_host_only=same_host_only
                             )
                             if not ok or script_target is None:
                                 continue
+                            seen_js_urls.add(script_url)
                             js_fetches += 1
                             try:
                                 js_resp = transport.request("GET", script_target, headers=extra_headers)
@@ -487,7 +501,24 @@ def crawl(
                                 continue
                             if js_resp.status_code != 200:
                                 continue
-                            js_text = js_resp.body.decode("utf-8", errors="replace")
+                            cap = max(1, int(max_js_bytes))
+                            capped_body = js_resp.body[:cap]
+                            was_truncated = js_resp.body_truncated or len(js_resp.body) > cap
+                            js_bundles.append(
+                                CrawledJSBundle(
+                                    url=script_url,
+                                    target=script_target,
+                                    response=NetworkResponse(
+                                        status_code=js_resp.status_code,
+                                        headers=js_resp.headers,
+                                        body=capped_body,
+                                        final_url=js_resp.final_url or script_url,
+                                        body_truncated=was_truncated,
+                                        elapsed_ms=js_resp.elapsed_ms,
+                                    ),
+                                )
+                            )
+                            js_text = capped_body.decode("utf-8", errors="replace")
                             for endpoint in extract_js_endpoints(js_text, script_url):
                                 ok_ep, ep_target = is_in_scope_and_same_origin(
                                     endpoint, seed_target, config, same_host_only=same_host_only
@@ -508,4 +539,5 @@ def crawl(
         discovered_urls=discovered_urls,
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
+        js_bundles=js_bundles,
     )
