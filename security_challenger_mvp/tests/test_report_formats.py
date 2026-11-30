@@ -463,3 +463,66 @@ def test_exploitable_by_anyone_and_known_vuln_candidates_sections_never_mixed(tm
     assert sarif_by_id["f-unauth-med"] is False
 
 
+def test_new_chain_rules_render_in_all_report_formats(tmp_path):
+    """Item 3.2: New chain rules derived via build_attack_chains render in HTML, PDF, MD, TXT, and SARIF."""
+    from pypdf import PdfReader
+    from challenger.models import Confidence, Finding, FindingStatus, Severity
+    from challenger.report import render_html, render_sarif, write_pdf
+
+    storage_dir = tmp_path / "data"
+    storage_dir.mkdir()
+    report = make_sample_report(storage_dir)
+    report.kill_chain = {}  # trigger _report_kill_chain -> build_attack_chains fallback
+    report.findings = [
+        Finding(
+            id="f-dir-1",
+            run_id=report.run_id,
+            check="sensitive_paths",
+            rule_id="directory_listing_exposed",
+            status=FindingStatus.confirmed,
+            severity=Severity.medium,
+            confidence=Confidence.high,
+            rationale="Directory listing at ftp",
+            reason_code="directory_listing_exposed",
+            verification_predicate="dir == True",
+            observation_ids=[],
+            target_origin="https://lab.test:443",
+            target_url="https://lab.test/ftp",
+            stable_key="ftp",
+            auth_context="unauthenticated",
+            timestamp="2026-10-24T12:00:01Z",
+        ),
+        Finding(
+            id="f-bak-1",
+            run_id=report.run_id,
+            check="sensitive_paths",
+            rule_id="sensitive_path_exposed",
+            status=FindingStatus.confirmed,
+            severity=Severity.high,
+            confidence=Confidence.high,
+            rationale="Backup exposed",
+            reason_code="path_exposed",
+            verification_predicate="bak == True",
+            observation_ids=[],
+            target_origin="https://lab.test:443",
+            target_url="https://lab.test/ftp/coupons_2013.md.bak",
+            stable_key="ftp/coupons_2013.md.bak",
+            auth_context="unauthenticated",
+            timestamp="2026-10-24T12:00:01Z",
+        ),
+    ]
+
+    for rendered in (render_html(report), render_markdown(report), render_txt(report)):
+        assert "Directory Listing + Exposed Backup File" in rendered
+
+    pdf_path = write_pdf(report, storage_dir / "new_chain.pdf", storage_directory=storage_dir)
+    pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages)
+    assert "Directory Listing + Exposed Backup File" in pdf_text
+
+    sarif = render_sarif(report)
+    assert [c["chain_id"] for c in sarif["runs"][0]["properties"]["attack_chains"]] == [
+        "directory_listing_to_backup_exposure"
+    ]
+
+
+
