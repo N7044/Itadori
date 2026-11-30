@@ -616,4 +616,92 @@ def test_config_summary_records_enabled_checks_equal_to_executed_list():
     assert report.config_summary["checks_enabled"] == len(executed)
 
 
+def test_origin_scoped_checks_attributed_to_origin_root_or_configured_path():
+    """Origin-scoped checks must probe and be attributed to the origin root (or
+    explicitly configured path), never whichever crawled URL claimed them first."""
+    from challenger.config import (
+        MultiAccountIDORConfig,
+        ResetPoisoningConfig,
+        SensitivePathsConfig,
+    )
+
+    probed_by_check: list[tuple[str, str]] = []
+    transport_mock = MagicMock(spec=PinnedTransport)
+    transport_mock.audit_log = MagicMock(events=[])
+    transport_mock.ssl_context_factory = None
+    transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    def _request(method, target, **kwargs):
+        probed_by_check.append((method, target.path))
+        if target.path == "/.env":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/plain")],
+                body=b"APP_KEY=secret123\n",
+                final_url="https://lab.test/.env",
+            )
+        if target.path == "/api/private/1":
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "application/json")],
+                body=b'{"secret":"account_a_data"}',
+                final_url="https://lab.test/api/private/1",
+            )
+        return NetworkResponse(
+            status_code=200,
+            headers=[("Content-Type", "text/html")],
+            body=b"<html><body>ok</body></html>",
+            final_url=f"https://lab.test{target.path}",
+        )
+
+    transport_mock.request.side_effect = _request
+
+    config = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            sensitive_paths=SensitivePathsConfig(enabled=True, paths=[".env"]),
+            reset_poisoning=ResetPoisoningConfig(enabled=True),
+            multi_account_idor=MultiAccountIDORConfig(
+                enabled=True,
+                path="/api/private/1",
+                account_a_headers={"Authorization": "Bearer A"},
+                account_b_headers={"Authorization": "Bearer B"},
+            ),
+        ),
+        targets=["https://lab.test/ftp/eastere.gg", "https://lab.test/rest/admin"],
+    )
+
+    report = run_scan(config, transport=transport_mock)
+
+    rp_findings = [f for f in report.findings if f.check == "reset_poisoning"]
+    rp_obs = [o for o in report.observations if o.check == "reset_poisoning"]
+    assert rp_findings and rp_obs
+    assert rp_findings[0].target_url in {"https://lab.test/", rp_obs[0].target_url}
+    assert "/ftp/eastere.gg" not in rp_findings[0].target_url
+    assert rp_obs[0].target_url == "https://lab.test/reset"
+    assert rp_obs[0].evidence.get("probed_url") == "https://lab.test/reset"
+
+    sp_findings = [f for f in report.findings if f.check == "sensitive_paths"]
+    sp_obs = [o for o in report.observations if o.check == "sensitive_paths"]
+    assert sp_findings and sp_obs
+    assert sp_findings[0].target_url == "https://lab.test/.env"
+    assert sp_obs[0].evidence.get("probed_url") == "https://lab.test/.env"
+
+    bola_findings = [f for f in report.findings if f.check == "multi_account_idor"]
+    bola_obs = [o for o in report.observations if o.check == "multi_account_idor"]
+    assert bola_findings and bola_obs
+    assert bola_findings[0].target_url == "https://lab.test/api/private/1"
+    assert bola_obs[0].target_url == "https://lab.test/api/private/1"
+    assert bola_obs[0].evidence.get("probed_url") == "https://lab.test/api/private/1"
+
+
 

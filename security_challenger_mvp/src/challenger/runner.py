@@ -60,6 +60,72 @@ def _full_url(t: Target) -> str:
     return urllib.parse.urlunsplit((t.scheme, netloc, t.path or "/", t.query or "", ""))
 
 
+def _origin_probe_path(config: AppConfig, chk_name: str) -> str:
+    """Return the explicitly configured path for an origin-scoped check, else '/'."""
+    if chk_name == "multi_account_idor":
+        cfg = getattr(config.checks, "multi_account_idor", None)
+        p = getattr(cfg, "path", None)
+        if isinstance(p, str) and p.strip():
+            return "/" + p.strip().lstrip("/")
+    elif chk_name == "race_condition":
+        cfg = getattr(config.checks, "race_condition", None)
+        p = getattr(cfg, "path", None)
+        if isinstance(p, str) and p.strip():
+            return "/" + p.strip().lstrip("/")
+    elif chk_name == "iast_correlation":
+        cfg = getattr(config.checks, "iast_correlation", None)
+        paths = getattr(cfg, "probe_paths", None) or []
+        if paths and isinstance(paths[0], str) and paths[0].strip():
+            return "/" + paths[0].strip().lstrip("/")
+    return "/"
+
+
+def _resolve_probed_url(base_target: Target, evidence: dict[str, Any] | None, fallback_url: str) -> str:
+    """Resolve the URL actually probed from observation evidence, falling back to origin/configured URL."""
+    if not isinstance(evidence, dict):
+        return fallback_url
+    for key in ("url", "final_url", "path", "matched_path", "target", "endpoint"):
+        val = evidence.get(key)
+        if not isinstance(val, str):
+            continue
+        raw = val.strip()
+        if not raw or raw.startswith("("):
+            continue
+        if raw.startswith(("http://", "https://")):
+            return raw
+        parsed = urllib.parse.urlsplit("/" + raw.lstrip("/"))
+        probed = Target(
+            scheme=base_target.scheme,
+            hostname=base_target.hostname,
+            port=base_target.port,
+            path=parsed.path or "/",
+            query=parsed.query or "",
+        )
+        return _full_url(probed)
+    return fallback_url
+
+
+def _stamp_origin_attribution(
+    base_target: Target,
+    fallback_url: str,
+    obs_list: list[Observation],
+    find_list: list[Finding],
+) -> None:
+    """Record the actually probed URL on origin-scoped observations and findings."""
+    obs_urls: dict[str, str] = {}
+    for obs in obs_list:
+        probed_url = _resolve_probed_url(base_target, obs.evidence, fallback_url)
+        if isinstance(obs.evidence, dict):
+            obs.evidence.setdefault("probed_url", probed_url)
+        if obs.target_url is None:
+            obs.target_url = probed_url
+        obs_urls[obs.id] = probed_url
+    for finding in find_list:
+        if finding.target_url is None:
+            linked = next((obs_urls[oid] for oid in finding.observation_ids if oid in obs_urls), None)
+            finding.target_url = linked or fallback_url
+
+
 def run_scan(
     config: AppConfig,
     *,
@@ -331,9 +397,17 @@ def run_scan(
                     local_checks_skipped.append("tls_certificate")
                     return _outcome()
                 local_checks_run.append("tls_certificate")
+                tls_origin_target = Target(
+                    scheme=target.scheme,
+                    hostname=target.hostname,
+                    port=target.port,
+                    path="/",
+                    query="",
+                )
+                tls_origin_url = _full_url(tls_origin_target)
                 tls_ctx = CheckContext(
                     run_id=scan_id,
-                    target=target,
+                    target=tls_origin_target,
                     response=None,
                     config=config,
                     transport=transport,
@@ -341,6 +415,9 @@ def run_scan(
                 )
                 try:
                     tls_res = TLSCertCheck().run(tls_ctx)
+                    _stamp_origin_attribution(
+                        tls_origin_target, tls_origin_url, tls_res.observations, tls_res.findings
+                    )
                     local_observations.extend(tls_res.observations)
                     local_findings.extend(tls_res.findings)
                     _tls_status = "done"
@@ -361,6 +438,7 @@ def run_scan(
                             timestamp=get_time().isoformat(),
                             rule_id="check_internal_error",
                             target_origin=target.origin,
+                            target_url=tls_origin_url,
                             stable_key="tls_certificate",
                         )
                     )
@@ -570,8 +648,47 @@ def run_scan(
                            "planned": len(target_checks)})
                     continue
             local_checks_run.append(chk_name)
+            is_origin_scoped = chk_name in _ORIGIN_SCOPED_CHECKS or chk_name in {
+                "tls_certificate",
+                "prober_enrichment",
+            }
+            if is_origin_scoped:
+                probe_path = _origin_probe_path(config, chk_name)
+                origin_target = Target(
+                    scheme=target.scheme,
+                    hostname=target.hostname,
+                    port=target.port,
+                    path=probe_path,
+                    query="",
+                )
+                origin_url = _full_url(origin_target)
+                origin_resp = response
+                if (
+                    chk_name in {"waf_fingerprint", "prober_enrichment", "dependency_audit", "cloud_config"}
+                    and (target.path != probe_path or target.query)
+                ):
+                    try:
+                        origin_resp = transport.request("GET", origin_target)
+                    except Exception:
+                        origin_resp = response
+                run_ctx = CheckContext(
+                    run_id=scan_id,
+                    target=origin_target,
+                    response=origin_resp,
+                    config=config,
+                    transport=transport,
+                    now=get_time,
+                )
+            else:
+                origin_target = target
+                origin_url = raw_url
+                run_ctx = ctx
             try:
-                check_res = chk.run(ctx)
+                check_res = chk.run(run_ctx)
+                if is_origin_scoped:
+                    _stamp_origin_attribution(
+                        origin_target, origin_url, check_res.observations, check_res.findings
+                    )
                 local_observations.extend(check_res.observations)
                 local_findings.extend(check_res.findings)
             except Exception:
@@ -591,6 +708,7 @@ def run_scan(
                         timestamp=get_time().isoformat(),
                         rule_id="check_internal_error",
                         target_origin=target.origin,
+                        target_url=origin_url if is_origin_scoped else None,
                         stable_key=chk_name,
                     )
                 )
