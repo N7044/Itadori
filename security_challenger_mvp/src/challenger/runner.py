@@ -921,6 +921,16 @@ def run_scan(
                         reason_code=f"{f.reason_code or 'timing'}_reverify_failed",
                         timestamp=get_time().isoformat(),
                     )
+                else:
+                    f = f.model_copy(
+                        update={
+                            "rationale": (
+                                f.rationale
+                                + " CONFIRMED by serial timing re-verification: "
+                                "reproduced consistently at concurrency 1."
+                            )
+                        }
+                    )
             result.append(f)
         return result
 

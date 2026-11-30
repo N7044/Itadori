@@ -68,7 +68,32 @@ function triggerDownload(filename, content, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function isExploitableByAnyone(f) {
+  if (!f) return false;
+  if (typeof f.exploitableByAnyone === 'boolean') return f.exploitableByAnyone;
+  if (f.status !== 'confirmed' || f.authContext !== 'unauthenticated') return false;
+  if (f.sev !== 'high' && f.sev !== 'critical') return false;
+  const rid = f.ruleId || '';
+  const rc = f.reasonCode || '';
+  const timingOnly =
+    rid === 'cmdi_time_based' ||
+    rid === 'sqli_time_based' ||
+    rid === 'request_smuggling_desync' ||
+    rc === 'cmdi_time_differential' ||
+    rc === 'sqli_time_differential' ||
+    rc === 'desync_timing_differential';
+  if (!timingOnly) return true;
+  const rat = String(f.t || '').toLowerCase();
+  return rat.includes('serial timing re-verification') || rat.includes('serially re-verified');
+}
+
+function isKnownVulnCandidate(f) {
+  return Boolean(f && f.status === 'candidate' && f.reasonCode === 'known_vulnerable_version_candidate');
+}
+
 function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCount, durationDisplay, counts, p1Count, findings, pullquote }) {
+  const exploitableList = (findings || []).filter(isExploitableByAnyone);
+  const candidateList = (findings || []).filter(isKnownVulnCandidate);
   const confirmedList = (findings || []).filter((f) => f.status === 'confirmed');
   const allConfirmedHigh =
     confirmedList.length > 0 && confirmedList.every((f) => f.confidence === 'high');
@@ -211,6 +236,18 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
       <blockquote>${escHtml(pullquote.quote)}</blockquote>
       <div class="attr">${escHtml(pullquote.attr)}</div>
     </aside>
+    <section class="limitations" style="margin-bottom:24px">
+      <h4>Exploitable by Anyone (${exploitableList.length})</h4>
+      ${exploitableList.length
+        ? `<ol>${exploitableList.map((f) => `<li><strong>[${escHtml(String(f.sev).toUpperCase())}] ${escHtml(f.ruleId || f.check)}</strong> (<code>${escHtml(f.url || f.origin || run.target)}</code>): ${escHtml(f.t)}</li>`).join('')}</ol>`
+        : '<p style="font-size:12px;margin:4px 0">None confirmed.</p>'}
+    </section>
+    <section class="limitations" style="margin-bottom:24px">
+      <h4>Known-vulnerable components (unverified) (${candidateList.length})</h4>
+      ${candidateList.length
+        ? `<ol>${candidateList.map((f) => `<li><strong>[CANDIDATE] ${escHtml(f.ruleId || f.check)}</strong> (<code>${escHtml(f.url || f.origin || run.target)}</code>): ${escHtml(f.t)}</li>`).join('')}</ol>`
+        : '<p style="font-size:12px;margin:4px 0">None identified.</p>'}
+    </section>
     ${Array.isArray(run.attackChains) && run.attackChains.length ? `
     <section class="limitations" style="margin-bottom:24px">
       <h4>Demonstrated Attack Chains (${run.attackChains.length})</h4>
@@ -251,6 +288,26 @@ function buildMarkdownReport({ run, hostDisplay, dateTime, checksCount, duration
     `- **Verdicts:** ${counts.confirmed} confirmed · ${counts.rejected} rejected · ${counts.inconclusive} inconclusive · ${counts.error} error`,
     '',
   ];
+  const exploitableList = (findings || []).filter(isExploitableByAnyone);
+  const candidateList = (findings || []).filter(isKnownVulnCandidate);
+  lines.push(`## Exploitable by Anyone (${exploitableList.length})`);
+  if (!exploitableList.length) {
+    lines.push('_None confirmed._');
+  } else {
+    exploitableList.forEach((f) => {
+      lines.push(`- **[${String(f.sev).toUpperCase()}] \`${f.ruleId || f.check}\`** (\`${f.url || f.origin || run.target}\`): ${f.t}`);
+    });
+  }
+  lines.push('');
+  lines.push(`## Known-vulnerable components (unverified) (${candidateList.length})`);
+  if (!candidateList.length) {
+    lines.push('_None identified._');
+  } else {
+    candidateList.forEach((f) => {
+      lines.push(`- **[CANDIDATE / UNVERIFIED] \`${f.ruleId || f.check}\`** (\`${f.url || f.origin || run.target}\`): ${f.t}`);
+    });
+  }
+  lines.push('');
   if (Array.isArray(run.attackChains) && run.attackChains.length) {
     lines.push(`## Demonstrated Attack Chains (${run.attackChains.length})`);
     run.attackChains.forEach((c) => {
@@ -668,6 +725,39 @@ export default function Report() {
           <blockquote>{pullquote.quote}</blockquote>
           <div className="attr">{pullquote.attr}</div>
         </aside>
+
+        <section className="pullquote" style={{ marginTop: 0 }}>
+          <div className="pq-tag">Exploitable by Anyone ({FINDINGS.filter(isExploitableByAnyone).length})</div>
+          {FINDINGS.filter(isExploitableByAnyone).length === 0 ? (
+            <div className="attr">None confirmed.</div>
+          ) : (
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+              {FINDINGS.filter(isExploitableByAnyone).map((f, idx) => (
+                <li key={`exp-${f.id}-${idx}`} style={{ marginBottom: 6 }}>
+                  <strong>[{String(f.sev).toUpperCase()}] {f.ruleId || f.check}</strong> ({f.url || f.origin || RUN.target}): {f.t}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="pullquote" style={{ marginTop: 0 }}>
+          <div className="pq-tag">Known-vulnerable components (unverified) ({FINDINGS.filter(isKnownVulnCandidate).length})</div>
+          <div className="attr" style={{ marginBottom: 6 }}>
+            Version-inferred CPE candidates only (versions may be backported or spoofed; kept strictly separate from verified findings).
+          </div>
+          {FINDINGS.filter(isKnownVulnCandidate).length === 0 ? (
+            <div className="attr">None identified.</div>
+          ) : (
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {FINDINGS.filter(isKnownVulnCandidate).map((f, idx) => (
+                <li key={`cand-${f.id}-${idx}`} style={{ marginBottom: 6 }}>
+                  <strong>[CANDIDATE] {f.ruleId || f.check}</strong> ({f.url || f.origin || RUN.target}): {f.t}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         {Array.isArray(RUN.attackChains) && RUN.attackChains.length > 0 && (
           <section className="pullquote" style={{ marginTop: 0 }}>

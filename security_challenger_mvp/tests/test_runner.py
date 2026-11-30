@@ -1069,6 +1069,48 @@ def test_runner_populates_attack_surface_endpoints_without_extra_probes_or_consu
     assert "/api/admin/export" not in requested_paths
 
 
+def test_parallel_timing_confirmation_reverified_serially_is_marked():
+    """Item 3.1: Parallel timing confirmation that reproduces serially gets marked for exploitable_by_anyone."""
+    from challenger.config import LimitsConfig, ParamProbeCheckConfig, VerificationConfig
+    from challenger.report import is_exploitable_by_anyone
+
+    class _FakeSleepTransport:
+        audit_log = MagicMock(events=[])
+        ssl_context_factory = None
+        resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+        def request(self, method, target, **kwargs):
+            q = target.query or ""
+            elapsed = 2500.0 if "sleep" in q.lower() else 10.0
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html")],
+                body=b"<html>ok</html>",
+                final_url=f"https://lab.test{target.path}",
+                elapsed_ms=elapsed,
+            )
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"], allowed_ports_by_scheme={"https": [443]}),
+        limits=LimitsConfig(max_concurrent_targets=2, requests_per_second=100.0),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            cmdi=ParamProbeCheckConfig(enabled=True),
+        ),
+        verification=VerificationConfig(timing_reverify_enabled=True),
+        targets=["https://lab.test/a?host=127.0.0.1", "https://lab.test/b?host=127.0.0.1"],
+    )
+    report = run_scan(cfg, transport=_FakeSleepTransport())
+    cmdi_confirmed = [f for f in report.findings if f.rule_id == "cmdi_time_based" and f.status == FindingStatus.confirmed]
+    assert cmdi_confirmed
+    assert all(is_exploitable_by_anyone(f) for f in cmdi_confirmed)
+
+
+
 
 
 

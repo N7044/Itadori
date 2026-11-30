@@ -80,6 +80,83 @@ def _derived_kill_chain_phases(report: ScanReport) -> dict[str, dict[str, Any]]:
     return phases
 
 
+_TIMING_ONLY_RULES = frozenset({
+    "cmdi_time_based",
+    "sqli_time_based",
+    "request_smuggling_desync",
+})
+_TIMING_ONLY_REASONS = frozenset({
+    "cmdi_time_differential",
+    "sqli_time_differential",
+    "desync_timing_differential",
+    "timing_differential",
+})
+_TIMING_ONLY_OBS_KINDS = frozenset({
+    "cmdi_time_differential",
+    "sqli_time_differential",
+    "request_smuggling_desync",
+})
+
+
+def _is_timing_only_finding(
+    finding: Finding,
+    obs_by_id: dict[str, Observation] | None = None,
+) -> bool:
+    if (finding.rule_id or "") in _TIMING_ONLY_RULES:
+        return True
+    if (finding.reason_code or "") in _TIMING_ONLY_REASONS:
+        return True
+    if obs_by_id:
+        for oid in finding.observation_ids:
+            obs = obs_by_id.get(oid)
+            if obs is not None and obs.kind in _TIMING_ONLY_OBS_KINDS:
+                return True
+    return False
+
+
+def _is_serially_reverified(
+    finding: Finding,
+    obs_by_id: dict[str, Observation] | None = None,
+) -> bool:
+    rationale = (finding.rationale or "").lower()
+    if "serial timing re-verification" in rationale or "serially re-verified" in rationale:
+        return True
+    if obs_by_id:
+        for oid in finding.observation_ids:
+            obs = obs_by_id.get(oid)
+            if obs is not None and isinstance(obs.evidence, dict) and obs.evidence.get("serial_reverified") is True:
+                return True
+    return False
+
+
+def is_exploitable_by_anyone(
+    finding: Finding,
+    obs_by_id: dict[str, Observation] | None = None,
+) -> bool:
+    """Derived flag (never stored in fingerprint): unauthenticated confirmed high/critical non-timing issue."""
+    status_val = finding.status.value if hasattr(finding.status, "value") else str(finding.status)
+    if status_val != "confirmed":
+        return False
+    if finding.auth_context != "unauthenticated":
+        return False
+    sev_val = (
+        finding.severity.value
+        if hasattr(finding.severity, "value")
+        else (str(finding.severity) if finding.severity else "")
+    ).lower()
+    if sev_val not in ("high", "critical"):
+        return False
+    if _is_timing_only_finding(finding, obs_by_id) and not _is_serially_reverified(finding, obs_by_id):
+        return False
+    return True
+
+
+def is_known_vulnerable_version_candidate(finding: Finding) -> bool:
+    """True for unverified candidate findings promoted from exact CPE+version matches."""
+    status_val = finding.status.value if hasattr(finding.status, "value") else str(finding.status)
+    return status_val == "candidate" and finding.reason_code == "known_vulnerable_version_candidate"
+
+
 def _finding_chain_ids(finding: Finding, attack_chains: list[dict[str, Any]]) -> list[str]:
     """Return chain IDs whose steps reference this finding by ID."""
     chain_ids: list[str] = []
@@ -167,6 +244,40 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="meta-card"><strong>Started</strong> {{ report.started_at }}</div>
         <div class="meta-card"><strong>Finished</strong> {{ report.finished_at }}</div>
     </div>
+
+    <h2>Exploitable by Anyone ({{ exploitable_by_anyone | length }})</h2>
+    <div class="detail-row"><em>Confirmed unauthenticated High/Critical findings (excluding unverified timing-only signals).</em></div>
+    {% if not exploitable_by_anyone %}
+    <div class="detail-row">None confirmed.</div>
+    {% else %}
+    {% for f in exploitable_by_anyone %}
+    <div class="finding-card">
+        <div class="finding-header">
+            <span><strong>{{ f.check }}</strong> &middot; <code>{{ f.rule_id or f.check }}</code></span>
+            <span class="badge badge-sev-{{ f.severity.value if hasattr(f.severity, 'value') else f.severity }}">{{ f.severity.value if hasattr(f.severity, 'value') else f.severity }}</span>
+        </div>
+        <div class="rationale">{{ f.rationale }}</div>
+        <div class="detail-row"><strong>Target:</strong> <code>{{ f.target_url or f.target_origin or '-' }}</code> | <strong>Auth:</strong> <code>{{ f.auth_context }}</code></div>
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    <h2>Known-vulnerable components (unverified) ({{ known_vuln_candidates | length }})</h2>
+    <div class="detail-row"><em>Version-inferred candidate findings from CPE matches; versions may be backported or spoofed and are never mixed into Exploitable by Anyone.</em></div>
+    {% if not known_vuln_candidates %}
+    <div class="detail-row">None identified.</div>
+    {% else %}
+    {% for f in known_vuln_candidates %}
+    <div class="finding-card">
+        <div class="finding-header">
+            <span><strong>{{ f.check }}</strong> &middot; <code>{{ f.rule_id or f.check }}</code></span>
+            <span class="badge badge-candidate">candidate (unverified)</span>
+        </div>
+        <div class="rationale">{{ f.rationale }}</div>
+        <div class="detail-row"><strong>Target:</strong> <code>{{ f.target_url or f.target_origin or '-' }}</code></div>
+    </div>
+    {% endfor %}
+    {% endif %}
 
     <h2>Targets Scanned</h2>
     <ul>
@@ -348,6 +459,9 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
     effective_label = benchmark_label or report.config_summary.get("benchmark_label")
     kill_chain = _report_kill_chain(report)
     enrichment = _enrichment_payload(report)
+    obs_map = {o.id: o for o in report.observations}
+    exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
+    known_vuln_candidates = [f for f in report.findings if is_known_vulnerable_version_candidate(f)]
 
     return template.render(
         report=report,
@@ -356,6 +470,9 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
         benchmark_label=effective_label,
         kill_chain=kill_chain,
         enrichment=enrichment,
+        exploitable_by_anyone=exploitable_by_anyone,
+        known_vuln_candidates=known_vuln_candidates,
+        hasattr=hasattr,
     )
 
 
@@ -462,6 +579,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
     kill_chain = _report_kill_chain(report)
     attack_chains = kill_chain.get("attack_chains") or []
     enrichment = _enrichment_payload(report)
+    obs_map = {o.id: o for o in report.observations}
 
     for f in report.findings:
         s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
@@ -494,6 +612,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "confidence": f.confidence.value if hasattr(f.confidence, "value") else str(f.confidence),
                     "kill_chain_phase": f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else f.kill_chain_phase,
                     "auth_context": f.auth_context,
+                    "exploitable_by_anyone": is_exploitable_by_anyone(f, obs_by_id=obs_map),
                     "reason_code": f.reason_code,
                     "verification_predicate": f.verification_predicate,
                     "attack_chain_ids": _finding_chain_ids(f, attack_chains),
@@ -769,6 +888,40 @@ def write_pdf(
     story.append(summary_table)
     story.append(Spacer(1, 10))
 
+    obs_map = {o.id: o for o in report.observations}
+    exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
+    known_vuln_candidates = [f for f in report.findings if is_known_vulnerable_version_candidate(f)]
+
+    story.append(Paragraph(f"Exploitable by Anyone ({len(exploitable_by_anyone)})", h2_style))
+    if not exploitable_by_anyone:
+        story.append(Paragraph("None confirmed.", body_style))
+    else:
+        for f in exploitable_by_anyone:
+            sev_val = f.severity.value if hasattr(f.severity, "value") else str(f.severity or "high")
+            story.append(
+                Paragraph(
+                    f"<b>[{_safe_text(sev_val.upper())}]</b> <code>{_safe_text(f.rule_id or f.check)}</code> "
+                    f"({_safe_text(f.target_url or f.target_origin or '-')}, auth={_safe_text(str(f.auth_context))}): "
+                    f"{_safe_text(f.rationale)}",
+                    body_style,
+                )
+            )
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph(f"Known-vulnerable components (unverified) ({len(known_vuln_candidates)})", h2_style))
+    if not known_vuln_candidates:
+        story.append(Paragraph("None identified.", body_style))
+    else:
+        for f in known_vuln_candidates:
+            story.append(
+                Paragraph(
+                    f"<b>[CANDIDATE - UNVERIFIED]</b> <code>{_safe_text(f.rule_id or f.check)}</code> "
+                    f"({_safe_text(f.target_url or f.target_origin or '-')}): {_safe_text(f.rationale)}",
+                    body_style,
+                )
+            )
+    story.append(Spacer(1, 10))
+
     # Targets Scanned
     story.append(Paragraph("Targets Scanned", h2_style))
     targets_text = "<br/>".join(_safe_text(t) for t in report.targets_scanned) or "None"
@@ -966,6 +1119,29 @@ def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -
     lines.append(f"| Execution Errors | {error_count} |")
     lines.append("")
 
+    obs_map = {o.id: o for o in report.observations}
+    exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
+    known_vuln_candidates = [f for f in report.findings if is_known_vulnerable_version_candidate(f)]
+
+    lines.append(f"## Exploitable by Anyone ({len(exploitable_by_anyone)})")
+    if not exploitable_by_anyone:
+        lines.append("_None confirmed._")
+    else:
+        for f in exploitable_by_anyone:
+            sev = (f.severity.value if hasattr(f.severity, "value") else str(f.severity or "")).upper()
+            target = f.target_url or f.target_origin or "-"
+            lines.append(f"- **[{sev}] `{f.rule_id or f.check}`** (`{target}`, auth: `{f.auth_context}`): {f.rationale}")
+    lines.append("")
+
+    lines.append(f"## Known-vulnerable components (unverified) ({len(known_vuln_candidates)})")
+    if not known_vuln_candidates:
+        lines.append("_None identified._")
+    else:
+        for f in known_vuln_candidates:
+            target = f.target_url or f.target_origin or "-"
+            lines.append(f"- **[CANDIDATE / UNVERIFIED] `{f.rule_id or f.check}`** (`{target}`): {f.rationale}")
+    lines.append("")
+
     if kill_chain.get("phases"):
         lines.append("## Kill Chain Flow")
         lines.append("| Phase | Checks Run | Checks Skipped | Findings |")
@@ -1125,6 +1301,29 @@ def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str
     lines.append(f"  Rejected:      {rejected_count}")
     lines.append(f"  Inconclusive:  {inconclusive_count}")
     lines.append(f"  Errors:        {error_count}")
+    lines.append("-" * 80)
+
+    obs_map = {o.id: o for o in report.observations}
+    exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
+    known_vuln_candidates = [f for f in report.findings if is_known_vulnerable_version_candidate(f)]
+
+    lines.append(f"Exploitable by Anyone ({len(exploitable_by_anyone)}):")
+    if not exploitable_by_anyone:
+        lines.append("  (None confirmed)")
+    else:
+        for f in exploitable_by_anyone:
+            sev = (f.severity.value if hasattr(f.severity, "value") else str(f.severity or "")).upper()
+            target = f.target_url or f.target_origin or "-"
+            lines.append(f"  [{sev}] {f.rule_id or f.check} ({target}, auth={f.auth_context}): {f.rationale}")
+    lines.append("-" * 80)
+
+    lines.append(f"Known-vulnerable components (unverified) ({len(known_vuln_candidates)}):")
+    if not known_vuln_candidates:
+        lines.append("  (None identified)")
+    else:
+        for f in known_vuln_candidates:
+            target = f.target_url or f.target_origin or "-"
+            lines.append(f"  [CANDIDATE] {f.rule_id or f.check} ({target}): {f.rationale}")
     lines.append("-" * 80)
 
     if kill_chain.get("phases"):

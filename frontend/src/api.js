@@ -147,6 +147,29 @@ function parseTargets(raw) {
   return [];
 }
 
+function isTimingOnlyFinding(f, obsList) {
+  const rid = f.rule_id || '';
+  const rc = f.reason_code || '';
+  if (rid === 'cmdi_time_based' || rid === 'sqli_time_based' || rid === 'request_smuggling_desync') return true;
+  if (rc === 'cmdi_time_differential' || rc === 'sqli_time_differential' || rc === 'desync_timing_differential' || rc === 'timing_differential') return true;
+  return (obsList || []).some((o) => o && (o.kind === 'cmdi_time_differential' || o.kind === 'sqli_time_differential' || o.kind === 'request_smuggling_desync'));
+}
+
+function isSeriallyReverifiedFinding(f, obsList) {
+  const rat = String(f.rationale || '').toLowerCase();
+  if (rat.includes('serial timing re-verification') || rat.includes('serially re-verified')) return true;
+  return (obsList || []).some((o) => o && o.evidence && o.evidence.serial_reverified === true);
+}
+
+function deriveExploitableByAnyone(f, obsList) {
+  if (f.status !== 'confirmed') return false;
+  if (f.auth_context !== 'unauthenticated') return false;
+  const sev = String(f.severity || '').toLowerCase();
+  if (sev !== 'high' && sev !== 'critical') return false;
+  if (isTimingOnlyFinding(f, obsList) && !isSeriallyReverifiedFinding(f, obsList)) return false;
+  return true;
+}
+
 function mapFinding(f, obsById) {
   const obsList = obsById && Array.isArray(f.observation_ids)
     ? f.observation_ids.map((id) => obsById.get(id)).filter(Boolean)
@@ -168,6 +191,7 @@ function mapFinding(f, obsById) {
     reasonCode: f.reason_code || null,
     confidence: f.confidence || 'medium',
     authContext: f.auth_context || null,
+    exploitableByAnyone: deriveExploitableByAnyone(f, obsList),
     timestamp: f.timestamp || null,
     fingerprint: f.fingerprint || null,
     references: f.references || [],
