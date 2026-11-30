@@ -1,0 +1,32 @@
+id: ds-store-exposure
+info:
+  name: Exposed macOS .DS_Store directory index
+  severity: low
+  description: macOS Finder .DS_Store binary index file is accessible, leaking sibling
+    filenames.
+  tags:
+  - ide
+  - macos
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.DS_Store'
+  headers:
+    Range: bytes=0-63
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - startswith(body_hex, '0000000142756431')
+    - not contains(tolower(body), '<html')
+    condition: and

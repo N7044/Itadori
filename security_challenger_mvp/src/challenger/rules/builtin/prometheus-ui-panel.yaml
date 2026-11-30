@@ -1,0 +1,27 @@
+id: prometheus-ui-panel
+info:
+  name: Prometheus web expression console detected
+  severity: informational
+  description: A Prometheus web expression UI was detected passively.
+  tags:
+  - panel
+  - monitoring
+  - prometheus
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/graph'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Prometheus Time Series Collection

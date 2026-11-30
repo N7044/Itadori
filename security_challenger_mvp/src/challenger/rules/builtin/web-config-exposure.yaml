@@ -1,0 +1,38 @@
+id: web-config-exposure
+info:
+  name: Exposed IIS web.config configuration
+  severity: high
+  description: ASP.NET / IIS web.config XML file is publicly readable.
+  tags:
+  - config
+  - iis
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/web.config'
+  - '{{BaseURL}}/Web.config'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <configuration
+  - type: word
+    part: body
+    words:
+    - <system.web
+    - <connectionStrings
+    - <appSettings
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

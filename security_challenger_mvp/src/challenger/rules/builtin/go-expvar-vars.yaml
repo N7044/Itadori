@@ -1,0 +1,34 @@
+id: go-expvar-vars
+info:
+  name: Exposed Go expvar runtime variables
+  severity: medium
+  description: Go /debug/vars endpoint exposes process command line flags and memory
+    stats.
+  tags:
+  - go
+  - debug
+  - metrics
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/debug/vars'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - '"cmdline"'
+    - '"memstats"'
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

@@ -1,0 +1,31 @@
+id: admin-login-panel
+info:
+  name: Generic administrative login panel detected
+  severity: informational
+  description: An administrative login interface was detected passively (no credentials
+    tested).
+  tags:
+  - panel
+  - admin
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/admin'
+  - '{{BaseURL}}/administrator'
+  - '{{BaseURL}}/admin/login'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(tolower(body), '<form') and (contains(tolower(body), 'type="password"')
+      or contains(tolower(body), "type='password'")) and (contains(tolower(body),
+      'admin') or contains(tolower(body), 'administrator'))

@@ -1,0 +1,32 @@
+id: swagger-json-exposure
+info:
+  name: Exposed Swagger / API-docs JSON specification
+  severity: informational
+  description: A Swagger/OpenAPI JSON endpoint is publicly accessible.
+  tags:
+  - swagger
+  - api-docs
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/swagger.json'
+  - '{{BaseURL}}/api-docs'
+  - '{{BaseURL}}/v2/api-docs'
+  - '{{BaseURL}}/v3/api-docs'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - (contains(body, '"swagger":') or contains(body, '"openapi":')) and contains(body,
+      '"paths"')
+    - not contains(tolower(body), '<html')
+    condition: and

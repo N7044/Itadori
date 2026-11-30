@@ -1,0 +1,31 @@
+id: npmrc-pypirc-exposure
+info:
+  name: Exposed package registry credentials (.npmrc / .pypirc)
+  severity: high
+  description: Package manager config (.npmrc or .pypirc) is readable, frequently
+    carrying auth tokens.
+  tags:
+  - credentials
+  - config
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.npmrc'
+  - '{{BaseURL}}/.pypirc'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, 'registry=') or contains(body, '_authToken') or (contains(body,
+      '[distutils]') and contains(body, 'index-servers'))
+    - not contains(tolower(body), '<html')
+    condition: and

@@ -1,0 +1,34 @@
+id: spring-actuator-heapdump
+info:
+  name: Exposed Spring Actuator JVM heap dump
+  severity: critical
+  description: Spring Actuator heapdump exposes raw JVM heap memory via capped byte-range
+    verification.
+  tags:
+  - spring
+  - actuator
+  - heapdump
+  - credentials
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/actuator/heapdump'
+  - '{{BaseURL}}/heapdump'
+  headers:
+    Range: bytes=0-63
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - startswith(body, 'JAVA PROFILE 1.0')
+    - not contains(tolower(body), '<html')
+    condition: and

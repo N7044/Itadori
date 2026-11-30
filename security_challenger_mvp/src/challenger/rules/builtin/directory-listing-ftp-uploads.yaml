@@ -1,0 +1,41 @@
+id: directory-listing-ftp-uploads
+info:
+  name: Directory listing enabled on content directory
+  severity: medium
+  description: Automatic web directory indexing discloses filenames and directory
+    trees under common file directories.
+  tags:
+  - directory-listing
+  - misconfig
+  - exposure
+  references:
+  - CWE-548
+  cwe_id: CWE-548
+phase: delivery
+max_requests: 6
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/ftp/'
+  - '{{BaseURL}}/uploads/'
+  - '{{BaseURL}}/files/'
+  - '{{BaseURL}}/backup/'
+  - '{{BaseURL}}/assets/'
+  - '{{BaseURL}}/static/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Index of /
+    - Directory listing for /
+    condition: or
+  - type: word
+    part: body
+    words:
+    - <a href=
+    - Parent Directory
+    condition: or

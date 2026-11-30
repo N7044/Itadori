@@ -1,0 +1,30 @@
+id: bzr-repo-exposure
+info:
+  name: Exposed Bazaar repository metadata
+  severity: high
+  description: Bazaar version control branch format metadata is publicly readable.
+  tags:
+  - vcs
+  - bzr
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.bzr/branch/format'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Bazaar Branch Format
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

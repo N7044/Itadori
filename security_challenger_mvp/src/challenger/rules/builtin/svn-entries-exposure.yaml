@@ -1,0 +1,33 @@
+id: svn-entries-exposure
+info:
+  name: Exposed Subversion repository metadata
+  severity: high
+  description: Subversion working-copy metadata (.svn/entries or wc.db) is publicly
+    readable.
+  tags:
+  - vcs
+  - svn
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.svn/entries'
+  - '{{BaseURL}}/.svn/wc.db'
+  headers:
+    Range: bytes=0-4095
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - startswith(body, 'SQLite format 3') or regex('^(8|9|10|12)\r?\ndir\r?\n', body)
+    - not contains(tolower(body), '<html')
+    condition: and

@@ -1,0 +1,36 @@
+id: wp-config-backup-exposure
+info:
+  name: Exposed WordPress configuration backup
+  severity: critical
+  description: A backup copy of wp-config.php is downloadable as plaintext, leaking
+    database credentials and salts.
+  tags:
+  - wordpress
+  - backup
+  - credentials
+  references:
+  - CWE-530
+  cwe_id: CWE-530
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/wp-config.php.bak'
+  - '{{BaseURL}}/wp-config.php~'
+  - '{{BaseURL}}/wp-config.php.save'
+  - '{{BaseURL}}/wp-config.bak'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - DB_NAME
+    - DB_PASSWORD
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

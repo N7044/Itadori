@@ -1,0 +1,32 @@
+id: spring-actuator-configprops
+info:
+  name: Exposed Spring Actuator configuration properties
+  severity: high
+  description: Spring Actuator configprops discloses application configuration trees
+    and service settings.
+  tags:
+  - spring
+  - actuator
+  - config
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/actuator/configprops'
+  - '{{BaseURL}}/configprops'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, '"contexts"') and (contains(body, '"beans"') or contains(body,
+      '"properties"'))
+    - not contains(tolower(body), '<html')
+    condition: and

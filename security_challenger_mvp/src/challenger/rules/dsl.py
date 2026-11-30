@@ -213,6 +213,7 @@ def validate_dsl(expression: str) -> None:
         "content_length": 0,
         "content_type": "",
         "body": "",
+        "body_hex": "",
         "header": "",
         "raw": "",
     }

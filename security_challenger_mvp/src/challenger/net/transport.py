@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
+import re
 import socket
 import ssl
 import time
@@ -207,7 +208,16 @@ class PinnedTransport:
             ssock.sendall(request_payload)
 
             # 8. Hand-written HTTP/1.1 response parser
-            response = self._parse_http_response(ssock, deadline, target)
+            range_cap: int | None = None
+            if headers:
+                hdr_items = headers.items() if isinstance(headers, dict) else headers
+                for hk, hv in hdr_items:
+                    if str(hk).lower() == "range":
+                        m = re.match(r"^\s*bytes\s*=\s*0-(\d+)\s*$", str(hv), re.IGNORECASE)
+                        if m:
+                            range_cap = int(m.group(1)) + 1
+                        break
+            response = self._parse_http_response(ssock, deadline, target, max_bytes=range_cap)
             elapsed_ms = (self.clock() - start_time) * 1000.0
             self.audit_log.record(
                 event_type="request",
@@ -371,9 +381,18 @@ class PinnedTransport:
                 raise TimeoutError("total_deadline_exceeded") from exc
             raise TimeoutError("read_timeout") from exc
 
-    def _parse_http_response(self, sock: socket.socket, deadline: float, target: Target) -> NetworkResponse:
+    def _parse_http_response(
+        self,
+        sock: socket.socket,
+        deadline: float,
+        target: Target,
+        *,
+        max_bytes: int | None = None,
+    ) -> NetworkResponse:
         max_header_bytes = self.config.limits.max_header_bytes
         max_response_bytes = self.config.limits.max_response_bytes
+        if max_bytes is not None and max_bytes > 0:
+            max_response_bytes = min(max_response_bytes, max_bytes)
 
         buffer = bytearray()
         header_end = -1

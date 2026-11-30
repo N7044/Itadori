@@ -1,0 +1,31 @@
+id: spring-actuator-mappings
+info:
+  name: Exposed Spring Actuator route mappings
+  severity: medium
+  description: Spring Actuator mappings disclose all controller HTTP routes and handler
+    bindings.
+  tags:
+  - spring
+  - actuator
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/actuator/mappings'
+  - '{{BaseURL}}/mappings'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, 'dispatcherServlets') or (contains(body, '"contexts"') and contains(body,
+      '"mappings"'))
+    - not contains(tolower(body), '<html')
+    condition: and

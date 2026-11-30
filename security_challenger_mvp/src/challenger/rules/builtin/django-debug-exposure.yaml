@@ -1,0 +1,28 @@
+id: django-debug-exposure
+info:
+  name: Exposed Django Debug Toolbar or debug endpoint
+  severity: medium
+  description: Django Debug Toolbar or debug internals are accessible.
+  tags:
+  - django
+  - debug
+  - exposure
+  references:
+  - CWE-489
+  cwe_id: CWE-489
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/__debug__/'
+  - '{{BaseURL}}/_debug/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, 'djdt') or contains(body, 'Django Debug Toolbar') or (contains(body,
+      'Request Method') and contains(body, 'Django Version'))

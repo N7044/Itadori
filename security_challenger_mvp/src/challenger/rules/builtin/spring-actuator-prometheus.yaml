@@ -1,0 +1,32 @@
+id: spring-actuator-prometheus
+info:
+  name: Exposed Spring Actuator Prometheus endpoint
+  severity: medium
+  description: Spring Boot Actuator Prometheus metrics are publicly accessible.
+  tags:
+  - spring
+  - actuator
+  - metrics
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/actuator/prometheus'
+  - '{{BaseURL}}/manage/prometheus'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - (?m)^# TYPE (jvm_|http_server_|process_)
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

@@ -1,0 +1,39 @@
+id: appsettings-json-exposure
+info:
+  name: Exposed .NET appsettings JSON configuration
+  severity: medium
+  description: ASP.NET Core appsettings JSON configuration file is publicly accessible.
+  tags:
+  - config
+  - dotnet
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/appsettings.json'
+  - '{{BaseURL}}/appsettings.Development.json'
+  - '{{BaseURL}}/appsettings.Production.json'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - ^\s*\{
+  - type: word
+    part: body
+    words:
+    - '"ConnectionStrings"'
+    - '"Logging"'
+    - '"AllowedHosts"'
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

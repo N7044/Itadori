@@ -347,7 +347,25 @@ class RuleEngineCheck:
                         continue
 
                     evaluated += 1
-                    view = ResponseView.from_response(response_or_exc)
+                    view_resp = response_or_exc
+                    for hk, hv in variant_headers.items():
+                        if hk.lower() == "range":
+                            import re as _re
+                            rm = _re.match(r"^\s*bytes\s*=\s*0-(\d+)\s*$", hv, _re.IGNORECASE)
+                            if rm:
+                                cap = int(rm.group(1)) + 1
+                                if len(view_resp.body) > cap:
+                                    view_resp = NetworkResponse(
+                                        status_code=view_resp.status_code,
+                                        headers=view_resp.headers,
+                                        body=view_resp.body[:cap],
+                                        final_url=view_resp.final_url,
+                                        body_truncated=True,
+                                        hop_chain=view_resp.hop_chain,
+                                        elapsed_ms=view_resp.elapsed_ms,
+                                    )
+                            break
+                    view = ResponseView.from_response(view_resp)
                     block_matched, hits = evaluate_matchers(
                         request.matchers, view, condition=request.matchers_condition
                     )

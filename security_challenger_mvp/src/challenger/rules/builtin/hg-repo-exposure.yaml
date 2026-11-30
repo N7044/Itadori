@@ -1,0 +1,30 @@
+id: hg-repo-exposure
+info:
+  name: Exposed Mercurial repository metadata
+  severity: high
+  description: Mercurial repository configuration or format metadata is publicly readable.
+  tags:
+  - vcs
+  - hg
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.hg/requires'
+  - '{{BaseURL}}/.hg/hgrc'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - (contains(body, 'revlogv1') and contains(body, 'store')) or (contains(body,
+      '[paths]') and contains(body, 'default'))
+    - not contains(tolower(body), '<html')
+    condition: and
