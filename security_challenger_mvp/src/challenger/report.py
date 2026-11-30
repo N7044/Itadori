@@ -79,12 +79,42 @@ def _derived_kill_chain_phases(report: ScanReport) -> dict[str, dict[str, Any]]:
     return phases
 
 
+def _finding_chain_ids(finding: Finding, attack_chains: list[dict[str, Any]]) -> list[str]:
+    """Return chain IDs whose steps reference this finding by ID."""
+    chain_ids: list[str] = []
+    for chain in attack_chains:
+        cid = chain.get("chain_id")
+        if not cid:
+            continue
+        for step in chain.get("steps") or []:
+            if finding.id in (step.get("finding_ids") or []):
+                chain_ids.append(str(cid))
+                break
+    return chain_ids
+
+
+def _enrichment_payload(report: ScanReport) -> dict[str, Any] | None:
+    """Return enrichment dict tagged explicitly as advisory intelligence, or None if absent."""
+    if not report.enrichment:
+        return None
+    payload = dict(report.enrichment)
+    payload["advisory_only"] = True
+    payload.setdefault("label", "Advisory threat intelligence — not verified findings")
+    return payload
+
+
 def _report_kill_chain(report: ScanReport) -> dict[str, Any]:
     kill_chain = report.kill_chain or {}
+    attack_chains = kill_chain.get("attack_chains")
+    if attack_chains is None:
+        from challenger.analysis.chains import build_attack_chains
+
+        attack_chains = build_attack_chains(report.findings, report.observations)
     return {
         "max_phase": kill_chain.get("max_phase") or report.config_summary.get("kill_chain_max_phase", "not_recorded"),
         "out_of_scope_phases": kill_chain.get("out_of_scope_phases") or list(OUT_OF_SCOPE_PHASES),
         "phases": kill_chain.get("phases") or _derived_kill_chain_phases(report),
+        "attack_chains": attack_chains,
     }
 
 
@@ -158,6 +188,60 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         {% if data.get('checks_skipped') %} — gated: {{ data.get('checks_skipped', []) | join(', ') }}{% endif %}
     </div>
     {% endfor %}
+
+    {% if kill_chain.get('attack_chains') %}
+    <h2>Demonstrated Attack Chains ({{ kill_chain.get('attack_chains') | length }})</h2>
+    {% for chain in kill_chain.get('attack_chains', []) %}
+    <div class="finding">
+        <div class="finding-header">
+            <span class="sev-{{ chain.get('severity', 'medium') | lower }}">[{{ chain.get('severity', 'medium') | upper }}]</span>
+            {{ chain.get('name', chain.get('chain_id', 'Attack Chain')) }}
+            <small><code>{{ chain.get('chain_id', '') }}</code></small>
+        </div>
+        <div class="detail-row">{{ chain.get('narrative', '') }}</div>
+        {% if chain.get('steps') %}
+        <div class="detail-row"><strong>Steps ({{ chain.get('step_count', chain.get('steps', []) | length) }}):</strong>
+            {% for step in chain.get('steps', []) %}
+            <code>{{ step.get('step', '') }}</code> ({{ (step.get('finding_ids') or step.get('rule_ids') or []) | join(', ') }}){% if not loop.last %} &rarr; {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    {% if enrichment %}
+    <h2>Threat Intelligence Overlay <small>(Advisory Intelligence &mdash; Not Verified Findings)</small></h2>
+    <div class="detail-row"><em>Advisory threat-intel overlay from CPE/CVE/KEV/EPSS lookup; items below are intelligence cues, not verified findings.</em></div>
+    {% if enrichment.get('kev_hits') %}
+    <div class="detail-row"><strong>CISA KEV Hits:</strong> {{ enrichment.get('kev_hits', []) | join(', ') }}</div>
+    {% endif %}
+    {% for tex in enrichment.get('tech_exposures', []) %}
+    <div class="finding">
+        <div class="finding-header">
+            {{ tex.get('tech_name', 'Technology') }} {{ tex.get('version', '') }}
+            {% if tex.get('match_method') %}<small>({{ tex.get('match_method') }})</small>{% endif %}
+        </div>
+        {% if tex.get('cpe') %}<div class="detail-row"><strong>CPE:</strong> <code>{{ tex.get('cpe') }}</code></div>{% endif %}
+        {% for cve in tex.get('cves', []) %}
+        <div class="detail-row">
+            <code>{{ cve.get('cve_id') }}</code>
+            — CVSS: {{ cve.get('cvss_score', '-') }} ({{ cve.get('cvss_severity', '-') }})
+            | EPSS: {{ cve.get('epss_score', '-') }}
+            {% if cve.get('in_kev') %} | <strong>IN KEV</strong>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endfor %}
+    {% if enrichment.get('finding_enrichments') %}
+    <div class="detail-row"><strong>Finding Priority Overlays:</strong></div>
+    <ul>
+        {% for fe in enrichment.get('finding_enrichments', []) %}
+        <li><code>{{ fe.get('rule_id', '-') }}</code>: priority <strong>{{ fe.get('priority', '-') }}</strong> (SLA {{ fe.get('sla_hours', '-') }}h){% if fe.get('in_kev') %} — IN KEV{% endif %}{% if fe.get('related_cves') %} — CVEs: {{ fe.get('related_cves', []) | join(', ') }}{% endif %}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
 
     <h2>Findings by Status</h2>
     {% for status, findings in findings_by_status.items() %}
@@ -262,6 +346,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
 
     effective_label = benchmark_label or report.config_summary.get("benchmark_label")
     kill_chain = _report_kill_chain(report)
+    enrichment = _enrichment_payload(report)
 
     return template.render(
         report=report,
@@ -269,6 +354,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
         observations_evidence_json=obs_evidence_json,
         benchmark_label=effective_label,
         kill_chain=kill_chain,
+        enrichment=enrichment,
     )
 
 
@@ -372,6 +458,9 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     inconclusive_findings: list[dict[str, Any]] = []
     error_findings: list[dict[str, Any]] = []
+    kill_chain = _report_kill_chain(report)
+    attack_chains = kill_chain.get("attack_chains") or []
+    enrichment = _enrichment_payload(report)
 
     for f in report.findings:
         s_val = f.status.value if hasattr(f.status, "value") else str(f.status)
@@ -406,6 +495,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "auth_context": f.auth_context,
                     "reason_code": f.reason_code,
                     "verification_predicate": f.verification_predicate,
+                    "attack_chain_ids": _finding_chain_ids(f, attack_chains),
                 },
             }
             if f.fingerprint:
@@ -455,6 +545,8 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "error_count": len(error_findings),
                     "inconclusive_findings": inconclusive_findings,
                     "error_findings": error_findings,
+                    "attack_chains": attack_chains,
+                    "intelligence_enrichment": enrichment,
                 },
             }
         ],
@@ -682,6 +774,65 @@ def write_pdf(
     story.append(Paragraph(targets_text, body_style))
     story.append(Spacer(1, 10))
 
+    # Demonstrated Attack Chains
+    kill_chain = _report_kill_chain(report)
+    attack_chains = kill_chain.get("attack_chains") or []
+    if attack_chains:
+        story.append(Paragraph(f"Demonstrated Attack Chains ({len(attack_chains)})", h2_style))
+        for chain in attack_chains:
+            sev_val = str(chain.get("severity") or "medium").upper()
+            cname = chain.get("name") or chain.get("chain_id") or "Attack Chain"
+            cid = chain.get("chain_id") or ""
+            story.append(
+                Paragraph(
+                    f"<b>[{_safe_text(sev_val)}] {_safe_text(cname)}</b> (<code>{_safe_text(cid)}</code>)",
+                    body_style,
+                )
+            )
+            if chain.get("narrative"):
+                story.append(Paragraph(_safe_text(str(chain["narrative"])), body_style))
+            steps_desc = " -> ".join(
+                f"{s.get('step', '')} ({', '.join(s.get('finding_ids') or s.get('rule_ids') or [])})"
+                for s in (chain.get("steps") or [])
+            )
+            if steps_desc:
+                story.append(Paragraph(f"Steps: {_safe_text(steps_desc)}", body_style))
+        story.append(Spacer(1, 10))
+
+    # Threat Intelligence Overlay (Advisory Intelligence)
+    enrichment = _enrichment_payload(report)
+    if enrichment:
+        story.append(Paragraph("Threat Intelligence Overlay (Advisory Intelligence - Not Verified Findings)", h2_style))
+        story.append(
+            Paragraph(
+                "<i>Advisory threat-intel overlay from CPE/CVE/KEV/EPSS lookup; items below are intelligence cues, not verified findings.</i>",
+                body_style,
+            )
+        )
+        kev_hits = enrichment.get("kev_hits") or []
+        if kev_hits:
+            story.append(Paragraph(f"<b>CISA KEV Hits:</b> {_safe_text(', '.join(kev_hits))}", body_style))
+        for tex in enrichment.get("tech_exposures") or []:
+            tech_title = f"{tex.get('tech_name', 'Technology')} {tex.get('version', '')}".strip()
+            story.append(Paragraph(f"<b>{_safe_text(tech_title)}</b> ({_safe_text(str(tex.get('match_method', '')))}): <code>{_safe_text(str(tex.get('cpe', '-')))}</code>", body_style))
+            for cve in tex.get("cves") or []:
+                kev_flag = " [IN KEV]" if cve.get("in_kev") else ""
+                story.append(
+                    Paragraph(
+                        f"- <code>{_safe_text(str(cve.get('cve_id', '')))}</code> CVSS {_safe_text(str(cve.get('cvss_score', '-')))} | EPSS {_safe_text(str(cve.get('epss_score', '-')))}{_safe_text(kev_flag)}",
+                        body_style,
+                    )
+                )
+        for fe in enrichment.get("finding_enrichments") or []:
+            cves_str = ", ".join(fe.get("related_cves") or [])
+            story.append(
+                Paragraph(
+                    f"- <code>{_safe_text(str(fe.get('rule_id', '-')))}</code>: Priority {_safe_text(str(fe.get('priority', '-')))} (SLA {_safe_text(str(fe.get('sla_hours', '-')))}h){' | ' + _safe_text(cves_str) if cves_str else ''}",
+                    body_style,
+                )
+            )
+        story.append(Spacer(1, 10))
+
     # Detailed Findings
     story.append(Paragraph("Detailed Findings", h2_style))
 
@@ -826,6 +977,47 @@ def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -
             lines.append(f"| {phase_name} | {checks_run} | {checks_skipped} | {finding_total} |")
         lines.append("")
 
+    attack_chains = kill_chain.get("attack_chains") or []
+    if attack_chains:
+        lines.append(f"## Demonstrated Attack Chains ({len(attack_chains)})")
+        for chain in attack_chains:
+            sev = str(chain.get("severity") or "medium").upper()
+            cname = chain.get("name") or chain.get("chain_id") or "Attack Chain"
+            cid = chain.get("chain_id") or ""
+            lines.append(f"- **[{sev}] {cname}** (`{cid}`)")
+            if chain.get("narrative"):
+                lines.append(f"  - {chain['narrative']}")
+            steps_desc = " -> ".join(
+                f"`{s.get('step', '')}` ({', '.join(s.get('finding_ids') or s.get('rule_ids') or [])})"
+                for s in (chain.get("steps") or [])
+            )
+            if steps_desc:
+                lines.append(f"  - Steps: {steps_desc}")
+        lines.append("")
+
+    enrichment = _enrichment_payload(report)
+    if enrichment:
+        lines.append("## Threat Intelligence Overlay (Advisory Intelligence — Not Verified Findings)")
+        lines.append("_Advisory threat-intel overlay from CPE/CVE/KEV/EPSS lookup; items below are intelligence cues, not verified findings._")
+        kev_hits = enrichment.get("kev_hits") or []
+        if kev_hits:
+            lines.append(f"- **CISA KEV Hits:** {', '.join(kev_hits)}")
+        for tex in enrichment.get("tech_exposures") or []:
+            tech_title = f"{tex.get('tech_name', 'Technology')} {tex.get('version', '')}".strip()
+            lines.append(f"- **{tech_title}** (`{tex.get('cpe', '-')}`, {tex.get('match_method', '-')})")
+            for cve in tex.get("cves") or []:
+                kev_flag = " **IN KEV**" if cve.get("in_kev") else ""
+                lines.append(
+                    f"  - `{cve.get('cve_id')}`: CVSS {cve.get('cvss_score', '-')} ({cve.get('cvss_severity', '-')}) | EPSS {cve.get('epss_score', '-')}{kev_flag}"
+                )
+        for fe in enrichment.get("finding_enrichments") or []:
+            cves_str = ", ".join(fe.get("related_cves") or [])
+            lines.append(
+                f"- **Finding Overlay `{fe.get('rule_id', '-')}`:** priority {fe.get('priority', '-')} (SLA {fe.get('sla_hours', '-')}h)"
+                + (f" — CVEs: {cves_str}" if cves_str else "")
+            )
+        lines.append("")
+
     # Detailed Findings Table
     lines.append("## Findings Detail")
     if not report.findings:
@@ -942,6 +1134,44 @@ def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str
             finding_counts = phase_data.get("findings", {})
             finding_total = sum(finding_counts.values()) if isinstance(finding_counts, dict) else 0
             lines.append(f"  {phase_name}: run=[{run_list}] skipped=[{skipped_list}] findings={finding_total}")
+        lines.append("-" * 80)
+
+    attack_chains = kill_chain.get("attack_chains") or []
+    if attack_chains:
+        lines.append(f"DEMONSTRATED ATTACK CHAINS ({len(attack_chains)}):")
+        for chain in attack_chains:
+            sev = str(chain.get("severity") or "medium").upper()
+            cname = chain.get("name") or chain.get("chain_id") or "Attack Chain"
+            lines.append(f"  [{sev}] {cname} ({chain.get('chain_id', '')})")
+            if chain.get("narrative"):
+                lines.append(f"    Narrative: {chain['narrative']}")
+            steps_desc = " -> ".join(
+                f"{s.get('step', '')} ({', '.join(s.get('finding_ids') or s.get('rule_ids') or [])})"
+                for s in (chain.get("steps") or [])
+            )
+            if steps_desc:
+                lines.append(f"    Steps:     {steps_desc}")
+        lines.append("-" * 80)
+
+    enrichment = _enrichment_payload(report)
+    if enrichment:
+        lines.append("THREAT INTELLIGENCE OVERLAY (ADVISORY INTELLIGENCE - NOT VERIFIED FINDINGS):")
+        lines.append("  Note: Advisory CPE/CVE/KEV/EPSS cues only, not verified findings.")
+        kev_hits = enrichment.get("kev_hits") or []
+        if kev_hits:
+            lines.append(f"  CISA KEV Hits: {', '.join(kev_hits)}")
+        for tex in enrichment.get("tech_exposures") or []:
+            tech_title = f"{tex.get('tech_name', 'Technology')} {tex.get('version', '')}".strip()
+            lines.append(f"  Tech: {tech_title} ({tex.get('cpe', '-')}, {tex.get('match_method', '-')})")
+            for cve in tex.get("cves") or []:
+                kev_flag = " [IN KEV]" if cve.get("in_kev") else ""
+                lines.append(
+                    f"    - {cve.get('cve_id')}: CVSS {cve.get('cvss_score', '-')} ({cve.get('cvss_severity', '-')}) | EPSS {cve.get('epss_score', '-')}{kev_flag}"
+                )
+        for fe in enrichment.get("finding_enrichments") or []:
+            lines.append(
+                f"  Finding Overlay [{fe.get('rule_id', '-')}]: priority {fe.get('priority', '-')} (SLA {fe.get('sla_hours', '-')}h)"
+            )
         lines.append("-" * 80)
 
     lines.append("DETAILED FINDINGS:")

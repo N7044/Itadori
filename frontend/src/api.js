@@ -375,11 +375,27 @@ function applyRunData(runObj, findingsList, observationsList) {
       if (o && o.id && !obsById.has(o.id)) obsById.set(o.id, o);
     });
   }
+  const attackChains = Array.isArray(runObj.kill_chain?.attack_chains)
+    ? runObj.kill_chain.attack_chains
+    : [];
+  const chainByFindingId = new Map();
+  attackChains.forEach((chain) => {
+    const label = chain.name || chain.chain_id;
+    (chain.steps || []).forEach((step) => {
+      (step.finding_ids || []).forEach((fid) => {
+        if (fid && !chainByFindingId.has(fid)) chainByFindingId.set(fid, label);
+      });
+    });
+  });
+
   const seenIds = new Set();
   const mapped = (findingsList || []).map((f, idx) => {
     const item = mapFinding(f, obsById);
     if (seenIds.has(item.id)) item.id = `${item.id}~${idx}`;
     seenIds.add(item.id);
+    if (!item.chain && chainByFindingId.has(item.id)) {
+      item.chain = chainByFindingId.get(item.id);
+    }
     return item;
   });
   const counts = {
@@ -418,6 +434,8 @@ function applyRunData(runObj, findingsList, observationsList) {
   RUN.toolVersion = runObj.tool_version || null;
   RUN.limitations = Array.isArray(runObj.limitations) ? runObj.limitations : [];
   RUN.configSummary = cfg;
+  RUN.attackChains = attackChains;
+  RUN.enrichment = runObj.enrichment || null;
   RUN.isSideWeapon = false;
 
   RUN.stats.confirmed = summaryCounts.confirmed ?? counts.confirmed;

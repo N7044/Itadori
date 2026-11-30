@@ -192,3 +192,89 @@ def test_auth_context_rendered_across_formats_and_storage(tmp_path):
     stored_findings = db.get_findings(report.run_id)
     assert stored_findings[0]["auth_context"] == "cross_account"
 
+
+def test_attack_chains_and_enrichment_rendered_across_formats_and_storage(tmp_path):
+    from pypdf import PdfReader
+    from challenger.report import _report_kill_chain, render_html, write_pdf
+    from challenger.storage import Storage
+
+    storage_dir = tmp_path / "data"
+    storage_dir.mkdir()
+    report = make_sample_report(storage_dir)
+    report.kill_chain = {
+        "max_phase": "exploitation_confirmation",
+        "phases": {},
+        "attack_chains": [
+            {
+                "chain_id": "session_hijack_via_xss",
+                "name": "Session Hijacking via XSS + Weak Session IDs",
+                "severity": "high",
+                "narrative": "XSS plus predictable session IDs enables full account impersonation.",
+                "step_count": 2,
+                "steps": [
+                    {"step": "xss_execution", "finding_ids": ["f-xss-1"], "rule_ids": ["xss_reflected"]},
+                    {"step": "weak_session_ids", "finding_ids": ["f-sess-1"], "rule_ids": ["session_security_weak_id"]},
+                ],
+            }
+        ],
+    }
+    report.enrichment = {
+        "generated_at": "2026-11-30T00:00:00Z",
+        "offline": True,
+        "sources": {"nvd": "cache", "kev": "cache"},
+        "tech_exposures": [
+            {
+                "tech_name": "Nginx",
+                "version": "1.18.0",
+                "cpe": "cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*",
+                "match_method": "cpe",
+                "cves": [
+                    {
+                        "cve_id": "CVE-2021-23017",
+                        "cvss_score": 7.7,
+                        "cvss_severity": "HIGH",
+                        "in_kev": True,
+                        "epss_score": 0.85,
+                    }
+                ],
+            }
+        ],
+        "finding_enrichments": [
+            {
+                "finding_fingerprint": "fp-xss",
+                "rule_id": "xss_reflected",
+                "cwe_ids": ["CWE-79"],
+                "related_cves": [],
+                "max_cvss": 7.7,
+                "max_epss": 0.85,
+                "in_kev": True,
+                "priority": "P1",
+                "sla_hours": 24,
+                "compliance": {"OWASP-A03:2021": ["ASVS-V5"]},
+            }
+        ],
+        "kev_hits": ["CVE-2021-23017"],
+        "notes": [],
+    }
+
+    kc = _report_kill_chain(report)
+    assert len(kc["attack_chains"]) == 1
+    assert kc["attack_chains"][0]["chain_id"] == "session_hijack_via_xss"
+
+    for rendered in (render_html(report), render_markdown(report), render_txt(report)):
+        assert "Session Hijacking via XSS + Weak Session IDs" in rendered
+        assert "CVE-2021-23017" in rendered
+        assert "not verified findings" in rendered.lower()
+
+    pdf_path = write_pdf(report, storage_dir / "chains_intel.pdf", storage_directory=storage_dir)
+    pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages)
+    assert "Session Hijacking via XSS" in pdf_text
+    assert "CVE-2021-23017" in pdf_text
+    assert "not verified findings" in pdf_text.lower()
+
+    db = Storage(storage_dir / "scans.sqlite3", storage_directory=storage_dir)
+    db.save_report(report)
+    loaded = db.get_run(report.run_id)
+    assert loaded["kill_chain"]["attack_chains"][0]["chain_id"] == "session_hijack_via_xss"
+    assert loaded["enrichment"]["kev_hits"] == ["CVE-2021-23017"]
+

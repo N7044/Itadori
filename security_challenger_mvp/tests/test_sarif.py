@@ -142,3 +142,36 @@ def test_sarif_includes_auth_context_property():
     sarif = render_sarif(_report([f]))
     props = sarif["runs"][0]["results"][0]["properties"]
     assert props["auth_context"] == "unauthenticated"
+
+
+def test_sarif_includes_attack_chains_and_enrichment_properties():
+    report = _report([_finding("f-chain", FindingStatus.confirmed, Severity.high)])
+    report.kill_chain = {
+        "max_phase": "exploitation_confirmation",
+        "phases": {},
+        "attack_chains": [
+            {
+                "chain_id": "mass_poisoning_via_desync",
+                "name": "Mass User Poisoning",
+                "severity": "high",
+                "narrative": "Smuggling plus cache weakness",
+                "step_count": 1,
+                "steps": [{"step": "desync", "finding_ids": ["f-chain"], "rule_ids": ["content_security_policy"]}],
+            }
+        ],
+    }
+    report.enrichment = {
+        "generated_at": "2026-11-30T00:00:00Z",
+        "offline": True,
+        "sources": {"nvd": "cache"},
+        "tech_exposures": [],
+        "finding_enrichments": [],
+        "kev_hits": ["CVE-2021-23017"],
+        "notes": [],
+    }
+    sarif = render_sarif(report)
+    run_props = sarif["runs"][0]["properties"]
+    assert run_props["attack_chains"][0]["chain_id"] == "mass_poisoning_via_desync"
+    assert run_props["intelligence_enrichment"]["kev_hits"] == ["CVE-2021-23017"]
+    assert run_props["intelligence_enrichment"]["advisory_only"] is True
+    assert sarif["runs"][0]["results"][0]["properties"]["attack_chain_ids"] == ["mass_poisoning_via_desync"]

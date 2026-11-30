@@ -211,6 +211,22 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
       <blockquote>${escHtml(pullquote.quote)}</blockquote>
       <div class="attr">${escHtml(pullquote.attr)}</div>
     </aside>
+    ${Array.isArray(run.attackChains) && run.attackChains.length ? `
+    <section class="limitations" style="margin-bottom:24px">
+      <h4>Demonstrated Attack Chains (${run.attackChains.length})</h4>
+      <ol>
+        ${run.attackChains.map((c) => `<li><strong>[${escHtml(String(c.severity || 'medium').toUpperCase())}] ${escHtml(c.name || c.chain_id)}</strong>: ${escHtml(c.narrative || '')}</li>`).join('')}
+      </ol>
+    </section>` : ''}
+    ${run.enrichment ? `
+    <section class="limitations" style="margin-bottom:24px">
+      <h4>Threat Intelligence Overlay (Advisory Intelligence — Not Verified Findings)</h4>
+      <p style="font-size:12px;margin:4px 0 8px">Advisory CPE/CVE/KEV/EPSS cues only; items below are intelligence, not verified findings.</p>
+      ${Array.isArray(run.enrichment.kev_hits) && run.enrichment.kev_hits.length ? `<p><strong>CISA KEV Hits:</strong> ${escHtml(run.enrichment.kev_hits.join(', '))}</p>` : ''}
+      <ol>
+        ${(run.enrichment.tech_exposures || []).map((t) => `<li><strong>${escHtml(t.tech_name || 'Tech')} ${escHtml(t.version || '')}</strong>: ${escHtml((t.cves || []).map((c) => `${c.cve_id} (CVSS ${c.cvss_score ?? '-'}${c.in_kev ? ', IN KEV' : ''})`).join(', ') || t.cpe || '')}</li>`).join('')}
+      </ol>
+    </section>` : ''}
     <main>${entriesHtml || '<div style="padding:36px 0;color:#a39c8e;font-family:monospace">No findings recorded for this run.</div>'}</main>
     ${limitationsHtml}
     <footer>
@@ -234,9 +250,27 @@ function buildMarkdownReport({ run, hostDisplay, dateTime, checksCount, duration
     `- **Checks:** ${checksCount}`,
     `- **Verdicts:** ${counts.confirmed} confirmed · ${counts.rejected} rejected · ${counts.inconclusive} inconclusive · ${counts.error} error`,
     '',
-    '## Findings',
-    '',
   ];
+  if (Array.isArray(run.attackChains) && run.attackChains.length) {
+    lines.push(`## Demonstrated Attack Chains (${run.attackChains.length})`);
+    run.attackChains.forEach((c) => {
+      lines.push(`- **[${String(c.severity || 'medium').toUpperCase()}] ${c.name || c.chain_id}** (\`${c.chain_id || ''}\`): ${c.narrative || ''}`);
+    });
+    lines.push('');
+  }
+  if (run.enrichment) {
+    lines.push('## Threat Intelligence Overlay (Advisory Intelligence — Not Verified Findings)');
+    lines.push('_Advisory CPE/CVE/KEV/EPSS cues only; items below are intelligence, not verified findings._');
+    if (Array.isArray(run.enrichment.kev_hits) && run.enrichment.kev_hits.length) {
+      lines.push(`- **CISA KEV Hits:** ${run.enrichment.kev_hits.join(', ')}`);
+    }
+    (run.enrichment.tech_exposures || []).forEach((t) => {
+      const cves = (t.cves || []).map((c) => `${c.cve_id} (CVSS ${c.cvss_score ?? '-'}${c.in_kev ? ', IN KEV' : ''})`).join(', ');
+      lines.push(`- **${t.tech_name || 'Tech'} ${t.version || ''}**: ${cves || t.cpe || '-'}`);
+    });
+    lines.push('');
+  }
+  lines.push('## Findings', '');
   findings.forEach((f) => {
     lines.push(`### [${f.status.toUpperCase()}] ${f.t}`);
     lines.push(`- **ID:** \`${f.id}\` | **Check:** \`${f.check}\` | **Severity:** ${f.sev} | **Confidence:** ${f.confidence || 'medium'}${f.authContext ? ` | **Auth:** \`${f.authContext}\`` : ''}`);
@@ -634,6 +668,46 @@ export default function Report() {
           <blockquote>{pullquote.quote}</blockquote>
           <div className="attr">{pullquote.attr}</div>
         </aside>
+
+        {Array.isArray(RUN.attackChains) && RUN.attackChains.length > 0 && (
+          <section className="pullquote" style={{ marginTop: 0 }}>
+            <div className="pq-tag">Demonstrated Attack Chains ({RUN.attackChains.length})</div>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+              {RUN.attackChains.map((c, idx) => (
+                <li key={c.chain_id || idx} style={{ marginBottom: 6 }}>
+                  <strong>[{String(c.severity || 'medium').toUpperCase()}] {c.name || c.chain_id}</strong>
+                  {c.narrative ? ` — ${c.narrative}` : ''}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {RUN.enrichment && (
+          <section className="pullquote" style={{ marginTop: 0 }}>
+            <div className="pq-tag">Threat Intelligence Overlay · Advisory Intelligence — Not Verified Findings</div>
+            <div className="attr" style={{ marginBottom: 8 }}>
+              Advisory threat-intel overlay from CPE/CVE/KEV/EPSS lookup; items here are intelligence cues, not verified findings.
+            </div>
+            {Array.isArray(RUN.enrichment.kev_hits) && RUN.enrichment.kev_hits.length > 0 && (
+              <div style={{ marginBottom: 6 }}>
+                <strong>CISA KEV Hits:</strong> {RUN.enrichment.kev_hits.join(', ')}
+              </div>
+            )}
+            {Array.isArray(RUN.enrichment.tech_exposures) && RUN.enrichment.tech_exposures.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {RUN.enrichment.tech_exposures.map((t, idx) => (
+                  <li key={`${t.tech_name || 'tech'}-${idx}`}>
+                    <strong>{t.tech_name || 'Technology'} {t.version || ''}</strong>:{' '}
+                    {(t.cves || [])
+                      .map((c) => `${c.cve_id} (CVSS ${c.cvss_score ?? '-'}${c.in_kev ? ', IN KEV' : ''})`)
+                      .join(', ') || t.cpe || '-'}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
         <nav className="filter-bar">
           <span className="lbl">Verdict</span>

@@ -84,12 +84,13 @@ def test_storage_init_creates_schema_and_version(tmp_path: Path):
         cursor = conn.cursor()
         cursor.execute("SELECT version, applied_at FROM schema_version ORDER BY version ASC;")
         rows = cursor.fetchall()
-        assert len(rows) == 5
+        assert len(rows) == 6
         assert rows[0]["version"] == 1
         assert rows[1]["version"] == 2
         assert rows[2]["version"] == 3
         assert rows[3]["version"] == 4
         assert rows[4]["version"] == 5
+        assert rows[5]["version"] == 6
         assert rows[-1]["version"] == CURRENT_SCHEMA_VERSION
 
 
@@ -129,14 +130,14 @@ def test_storage_migration_v1_to_v2_on_existing_db(tmp_path: Path):
         )
         conn.commit()
 
-    # Now open with Storage - this should trigger migration 1 -> 2 -> 3 -> 4 -> 5
+    # Now open with Storage - this should trigger migration 1 -> 2 -> 3 -> 4 -> 5 -> 6
     storage = Storage(db_path, storage_directory=tmp_path / "data")
 
     with storage._connect() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT version FROM schema_version ORDER BY version ASC;")
         versions = [row["version"] for row in cursor.fetchall()]
-        assert versions == [1, 2, 3, 4, 5]
+        assert versions == [1, 2, 3, 4, 5, 6]
 
         # Verify baselines table was created
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='baselines';")

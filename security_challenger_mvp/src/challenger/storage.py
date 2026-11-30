@@ -10,7 +10,7 @@ from challenger.audit import AuditEvent
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 from challenger.report import PolicyBlock, ScanReport
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 MIGRATION_1_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -110,6 +110,11 @@ MIGRATION_5_SQL = """
 ALTER TABLE findings ADD COLUMN auth_context TEXT;
 """
 
+MIGRATION_6_SQL = """
+ALTER TABLE scan_runs ADD COLUMN kill_chain_json TEXT DEFAULT '{}';
+ALTER TABLE scan_runs ADD COLUMN enrichment_json TEXT;
+"""
+
 
 class StorageError(Exception):
     """Base exception for challenger storage operations."""
@@ -161,6 +166,7 @@ class Storage:
                 self._apply_migration_3(cursor)
                 self._apply_migration_4(cursor)
                 self._apply_migration_5(cursor)
+                self._apply_migration_6(cursor)
             else:
                 cursor.execute("SELECT MAX(version) AS max_v FROM schema_version;")
                 row = cursor.fetchone()
@@ -180,6 +186,8 @@ class Storage:
                     self._apply_migration_4(cursor)
                 if current_ver < 5:
                     self._apply_migration_5(cursor)
+                if current_ver < 6:
+                    self._apply_migration_6(cursor)
 
     def _apply_migration_1(self, cursor: sqlite3.Cursor) -> None:
         cursor.executescript(MIGRATION_1_SQL)
@@ -221,6 +229,14 @@ class Storage:
             (5, now_iso),
         )
 
+    def _apply_migration_6(self, cursor: sqlite3.Cursor) -> None:
+        cursor.executescript(MIGRATION_6_SQL)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?);",
+            (6, now_iso),
+        )
+
     def save_report(self, report: ScanReport) -> None:
         """Atomically persist a ScanReport.
         
@@ -244,8 +260,9 @@ class Storage:
                 INSERT INTO scan_runs (
                     run_id, started_at, finished_at, tool_version,
                     trust_source, targets_scanned, unsupported_checks,
-                    limitations, config_summary, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    limitations, config_summary, created_at,
+                    kill_chain_json, enrichment_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     report.run_id,
@@ -258,6 +275,8 @@ class Storage:
                     json.dumps(report.limitations),
                     json.dumps(report.config_summary),
                     now_iso,
+                    json.dumps(report.kill_chain or {}),
+                    json.dumps(report.enrichment) if report.enrichment is not None else None,
                 ),
             )
 
@@ -468,6 +487,16 @@ class Storage:
                 "findings": findings,
                 "audit_events": audit_events,
                 "policy_blocks": policy_blocks,
+                "kill_chain": (
+                    json.loads(run_row["kill_chain_json"])
+                    if "kill_chain_json" in run_row.keys() and run_row["kill_chain_json"]
+                    else {}
+                ),
+                "enrichment": (
+                    json.loads(run_row["enrichment_json"])
+                    if "enrichment_json" in run_row.keys() and run_row["enrichment_json"]
+                    else None
+                ),
             }
 
     def list_runs(self) -> list[dict[str, Any]]:
