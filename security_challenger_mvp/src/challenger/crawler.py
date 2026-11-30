@@ -10,7 +10,7 @@ import urllib.parse
 from challenger.config import AppConfig, CrawlerConfig, normalize_hostname
 from challenger.discovery.attack import AttackSurface
 from challenger.discovery.forms import FormExtractor
-from challenger.discovery.jsminer import extract_js_endpoints
+from challenger.discovery.jsminer import extract_js_endpoint_details, extract_js_endpoints
 from challenger.discovery.knownfiles import parse_robots_txt, parse_sitemap_xml
 from challenger.discovery.simhash import SimilarityFilter
 from challenger.discovery.urlshape import URLShapeNormalizer
@@ -519,13 +519,24 @@ def crawl(
                                 )
                             )
                             js_text = capped_body.decode("utf-8", errors="replace")
+                            in_scope_details = []
+                            for detail in extract_js_endpoint_details(js_text, script_url):
+                                ok_ep, _ = is_in_scope_and_same_origin(
+                                    detail["url"], seed_target, config, same_host_only=same_host_only
+                                )
+                                if ok_ep:
+                                    in_scope_details.append(detail)
+                            if in_scope_details:
+                                attack_surface.add_js_endpoint_details(in_scope_details, source="js-mining")
                             for endpoint in extract_js_endpoints(js_text, script_url):
                                 ok_ep, ep_target = is_in_scope_and_same_origin(
                                     endpoint, seed_target, config, same_host_only=same_host_only
                                 )
                                 if not ok_ep or ep_target is None:
                                     continue  # never surface or follow off-origin URLs
-                                attack_surface.add_js_endpoints([endpoint])
+                                if endpoint not in attack_surface.js_endpoints:
+                                    attack_surface.js_endpoints.append(endpoint)
+                                attack_surface.add_url(endpoint)
                                 if endpoint not in visited_urls and candidate_allowed(endpoint):
                                     if len(visited_urls) + len(queue) < max_pages * 5:
                                         queue.append((endpoint, ep_target, depth + 1))

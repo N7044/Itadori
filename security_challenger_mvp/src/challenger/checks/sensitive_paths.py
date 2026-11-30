@@ -449,6 +449,11 @@ class SensitivePathsCheck:
             observations.append(obs)
 
             if is_exposed:
+                if (
+                    clean_path.lower().rstrip("/").endswith(("swagger.json", "openapi.json", "api-docs", "openapi.yaml", "swagger.yaml"))
+                    and getattr(ctx, "openapi_docs", None) is not None
+                ):
+                    ctx.openapi_docs.append((full_target_url, body.decode("utf-8", errors="replace")))
                 severity = (
                     "medium"
                     if discovered_kind == "directory_listing"

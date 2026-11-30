@@ -1006,6 +1006,70 @@ def test_runner_sensitive_paths_flags_crawled_and_js_mined_artifacts():
     assert "secret_tar_payload" not in report.model_dump_json()
 
 
+def test_runner_populates_attack_surface_endpoints_without_extra_probes_or_consumption():
+    """Item 2.5: Populate read-only attack_surface.endpoints from crawl/js/openapi without extra probes or check consumption."""
+    from challenger.config import CrawlerConfig, SensitivePathsConfig, XSSCheckConfig
+
+    html = (
+        b'<html><head><script src="/app.js"></script></head>'
+        b'<body><form method="POST" action="/login"><input name="user"><input name="pass"></form></body></html>'
+    )
+    js_body = b'axios.post("/api/checkout", { coupon: c, qty: 1 });'
+    openapi_doc = (
+        b'{"openapi":"3.0.1","paths":{"/api/admin/export":{"post":{"requestBody":{"content":{"application/json":{"schema":{"properties":{"format":{"type":"string"}}}}}}}}}}'
+    )
+
+    requested_paths: list[str] = []
+    transport_mock = MagicMock(spec=PinnedTransport)
+    transport_mock.audit_log = MagicMock(events=[])
+    transport_mock.ssl_context_factory = None
+    transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    def _req(method, target, **kwargs):
+        requested_paths.append(target.path)
+        if target.path == "/app.js":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "application/javascript")], body=js_body, final_url="https://lab.test/app.js")
+        if target.path == "/openapi.json":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "application/json")], body=openapi_doc, final_url="https://lab.test/openapi.json")
+        if target.path == "/":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "text/html")], body=html, final_url="https://lab.test/")
+        return NetworkResponse(status_code=404, headers=[("Content-Type", "text/plain")], body=b"not found", final_url=f"https://lab.test{target.path}")
+
+    transport_mock.request.side_effect = _req
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        crawler=CrawlerConfig(enabled=True, js_mining=True, collect_forms=True, max_pages=10, max_depth=1),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            xss=XSSCheckConfig(enabled=True),
+            sensitive_paths=SensitivePathsConfig(enabled=True, paths=["openapi.json"]),
+        ),
+        targets=["https://lab.test/"],
+    )
+    transport_mock.config = cfg
+
+    report = run_scan(cfg, transport=transport_mock)
+    endpoints = report.attack_surface.get("endpoints", [])
+    by_key = {(e["url"], e["method"], e["source"]): e["params"] for e in endpoints}
+
+    assert by_key[("https://lab.test/login", "POST", "form")] == ["user", "pass"]
+    assert by_key[("https://lab.test/api/checkout", "POST", "js-mining")] == ["coupon", "qty"]
+    assert by_key[("https://lab.test/api/admin/export", "POST", "openapi")] == ["format"]
+
+    # Must NOT probe openapi.json twice and must NOT consume /api/admin/export in active checks yet
+    assert requested_paths.count("/openapi.json") == 1
+    assert "/api/admin/export" not in requested_paths
+
+
+
 
 
 

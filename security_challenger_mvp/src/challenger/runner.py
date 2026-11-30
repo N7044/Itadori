@@ -172,7 +172,10 @@ def run_scan(
     inspected_tls_origins: set[tuple[str, str, int]] = set()
     enriched_origins: set[tuple[str, str, int]] = set()
     origin_scoped_done: set[tuple[tuple[str, str, int], str]] = set()
+    from challenger.discovery.attack import AttackSurface
     from challenger.net.soft404 import Soft404Cache
+    scan_attack_surface = AttackSurface()
+    openapi_docs: list[tuple[str, str]] = []
     soft_404_cache = Soft404Cache()
     # Guards the check-then-set claims on the origin-scoped sets above when
     # targets are scanned concurrently (limits.max_concurrent_targets > 1).
@@ -257,6 +260,22 @@ def run_scan(
                     if js_bundle.url not in seen_crawled_js_urls:
                         seen_crawled_js_urls.add(js_bundle.url)
                         crawled_js_bundles.append(js_bundle)
+                for ep in getattr(crawl_res.attack_surface, "endpoints", []) or []:
+                    scan_attack_surface.add_endpoint(
+                        ep.url, method=ep.method, params=ep.params, source=ep.source
+                    )
+                for crawled_page in getattr(crawl_res, "pages", []) or []:
+                    p_url = getattr(crawled_page, "url", "") or ""
+                    p_resp = getattr(crawled_page, "response", None)
+                    if (
+                        p_resp is not None
+                        and p_resp.status_code == 200
+                        and p_resp.body
+                        and p_url.lower().split("?", 1)[0].endswith(
+                            ("swagger.json", "openapi.json", "api-docs", "openapi.yaml", "swagger.yaml")
+                        )
+                    ):
+                        openapi_docs.append((p_url, p_resp.body.decode("utf-8", errors="replace")))
                 surface_summary = crawl_res.attack_surface.summary()
                 if any(surface_summary.values()):
                     observations.append(
@@ -270,6 +289,10 @@ def run_scan(
                                 "seed_url": crawl_res.seed_url,
                                 **surface_summary,
                                 "get_form_targets": crawl_res.attack_surface.get_form_targets(),
+                                "endpoints": [
+                                    e.to_dict()
+                                    for e in (getattr(crawl_res.attack_surface, "endpoints", []) or [])
+                                ],
                             },
                         )
                     )
@@ -491,6 +514,7 @@ def run_scan(
             transport=transport,
             soft_404_cache=soft_404_cache,
             discovered_urls=tuple(targets_to_scan),
+            openapi_docs=openapi_docs,
             now=get_time,
         )
 
@@ -713,6 +737,7 @@ def run_scan(
                     transport=transport,
                     soft_404_cache=soft_404_cache,
                     discovered_urls=tuple(targets_to_scan),
+                    openapi_docs=openapi_docs,
                     now=get_time,
                 )
             else:
@@ -1154,6 +1179,20 @@ def run_scan(
     except Exception:
         kill_chain_summary.setdefault("attack_chains", [])
 
+    # Parse any already-fetched OpenAPI/Swagger documents into the read-only
+    # endpoint inventory without making any extra requests.
+    seen_openapi_urls: set[str] = set()
+    for doc_url, doc_text in openapi_docs:
+        if doc_url in seen_openapi_urls:
+            continue
+        seen_openapi_urls.add(doc_url)
+        scan_attack_surface.add_openapi_spec(doc_text, doc_url)
+
+    attack_surface_payload = {
+        "endpoints": [e.to_dict() for e in scan_attack_surface.endpoints],
+        "summary": scan_attack_surface.summary(),
+    }
+
     report = ScanReport(
         run_id=scan_id,
         started_at=started_at,
@@ -1169,6 +1208,7 @@ def run_scan(
         limitations=list(MANDATORY_LIMITATIONS),
         config_summary=config_summary,
         kill_chain=kill_chain_summary,
+        attack_surface=attack_surface_payload,
     )
 
     # Threat-intel enrichment (opt-in). Never breaks the scan: failures are

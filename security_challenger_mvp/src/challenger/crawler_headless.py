@@ -209,13 +209,28 @@ def crawl_headless(
 
             page = context.new_page()
             page.route("**/*", _route_handler)
-            xhr_endpoints: list[str] = []
-            page.on(
-                "request",
-                lambda req: xhr_endpoints.append(req.url)
-                if req.resource_type in ("xhr", "fetch")
-                else None,
-            )
+            xhr_requests: list[tuple[str, str, list[str]]] = []
+
+            def _record_xhr(req: Any) -> None:
+                if req.resource_type not in ("xhr", "fetch"):
+                    return
+                param_names: list[str] = []
+                try:
+                    post_data = req.post_data
+                    if post_data:
+                        stripped = post_data.strip()
+                        if stripped.startswith("{"):
+                            import json as _json
+                            parsed_json = _json.loads(stripped)
+                            if isinstance(parsed_json, dict):
+                                param_names = [str(k) for k in parsed_json.keys()]
+                        elif "=" in stripped:
+                            param_names = [k for k, _ in urllib.parse.parse_qsl(stripped, keep_blank_values=True) if k]
+                except Exception:
+                    param_names = []
+                xhr_requests.append((req.url, (req.method or "GET").upper(), param_names))
+
+            page.on("request", _record_xhr)
 
             # Interactive form login before crawling. The session lives in the
             # browser context (cookies/storage), so all later pages and XHRs
@@ -297,12 +312,17 @@ def crawl_headless(
                         pass
 
             # XHR/fetch endpoints the app called while rendering (SPA surface).
-            for endpoint in xhr_endpoints:
+            for endpoint, req_method, req_params in xhr_requests:
                 ok, _ = is_in_scope_and_same_origin(
                     endpoint, seed_target, config, same_host_only=same_host_only
                 )
                 if ok:
-                    attack_surface.add_js_endpoints([endpoint])
+                    if endpoint not in attack_surface.js_endpoints:
+                        attack_surface.js_endpoints.append(endpoint)
+                    attack_surface.add_url(endpoint)
+                    attack_surface.add_endpoint(
+                        endpoint, method=req_method, params=req_params, source="headless"
+                    )
 
             context.close()
         finally:

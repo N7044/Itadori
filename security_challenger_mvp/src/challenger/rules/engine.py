@@ -448,6 +448,17 @@ class RuleEngineCheck:
                         matched_path = target.path
                         matcher_hits = hits
                         extractor_outputs = output_extracts
+                        if (
+                            rule.id in ("openapi-json-exposure", "swagger-json-exposure", "openapi-yaml-exposure")
+                            and getattr(ctx, "openapi_docs", None) is not None
+                        ):
+                            base_netloc = (
+                                ctx.target.hostname
+                                if (ctx.target.scheme == "https" and ctx.target.port == 443)
+                                or (ctx.target.scheme == "http" and ctx.target.port == 80)
+                                else f"{ctx.target.hostname}:{ctx.target.port}"
+                            )
+                            ctx.openapi_docs.append((f"{ctx.target.scheme}://{base_netloc}{target.path}", view.body_text))
 
         # Blind confirmation: matchers said nothing — did the target call back?
         if oob_token is not None and not matched and oob_session is not None:

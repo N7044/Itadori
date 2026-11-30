@@ -93,3 +93,28 @@ def test_rejects_regex_comma_and_overlong_junk_keeps_legitimate_apis():
         "https://lab.test/api/Users",
         "https://lab.test/api/v2/items?sort=asc",
     ]
+
+
+def test_extracts_method_and_params_from_fetch_axios_xhr():
+    from challenger.discovery.jsminer import extract_js_endpoint_details
+
+    js = '''
+    const reNoise = "/g,";
+    fetch("/api/users?role=admin", {
+        method: "POST",
+        body: JSON.stringify({ username: u, email: e })
+    });
+    axios.put("/api/orders/1", { status, notes: noteText });
+    xhr.open("DELETE", "/api/items?id=5");
+    xhr.open("POST", "/api/submit");
+    xhr.send("csrf=abc&amount=10");
+    '''
+    details = extract_js_endpoint_details(js, "https://lab.test/static/app.js")
+    by_key = {(d["url"], d["method"]): d["params"] for d in details}
+
+    assert not any("/g," in d["url"] for d in details)
+    assert by_key[("https://lab.test/api/users", "POST")] == ["role", "username", "email"]
+    assert by_key[("https://lab.test/api/orders/1", "PUT")] == ["status", "notes"]
+    assert by_key[("https://lab.test/api/items", "DELETE")] == ["id"]
+    assert by_key[("https://lab.test/api/submit", "POST")] == ["csrf", "amount"]
+

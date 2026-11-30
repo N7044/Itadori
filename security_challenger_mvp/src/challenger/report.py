@@ -41,6 +41,7 @@ class ScanReport(StrictModel):
     limitations: list[str]
     config_summary: dict[str, Any]
     kill_chain: dict[str, Any] = Field(default_factory=dict)
+    attack_surface: dict[str, Any] = Field(default_factory=dict)
     enrichment: dict[str, Any] | None = None  # threat-intel overlay (optional, post-scan)
 
 

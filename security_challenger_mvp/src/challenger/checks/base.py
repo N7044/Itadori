@@ -44,6 +44,8 @@ class CheckContext:
     soft_404_cache: Any = None
     # Crawler- and JS-mined URLs discovered during reconnaissance.
     discovered_urls: tuple[str, ...] | list[str] = ()
+    # Optional collector for already-fetched verified OpenAPI/Swagger documents (url, body_text).
+    openapi_docs: list[tuple[str, str]] | None = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
 
     @property
