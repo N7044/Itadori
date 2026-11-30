@@ -1178,7 +1178,7 @@ def run_scan(
         try:
             import os
 
-            from challenger.intel.enrich import Enricher
+            from challenger.intel.enrich import Enricher, promote_tech_exposures_to_findings
 
             enricher = Enricher(
                 cache_dir=Path(intel_cfg.cache_dir),
@@ -1190,6 +1190,16 @@ def run_scan(
             )
             intel_report = enricher.run(report)
             report.enrichment = intel_report.model_dump()
+            candidate_findings = promote_tech_exposures_to_findings(report, intel_report)
+            if candidate_findings:
+                report.findings.extend(candidate_findings)
+                recon_counts = (
+                    report.kill_chain.get("phases", {})
+                    .get("reconnaissance", {})
+                    .get("findings")
+                )
+                if isinstance(recon_counts, dict):
+                    recon_counts["candidate"] = recon_counts.get("candidate", 0) + len(candidate_findings)
         except Exception as exc:
             report.limitations.append(
                 f"Threat-intel enrichment failed: {type(exc).__name__}"
