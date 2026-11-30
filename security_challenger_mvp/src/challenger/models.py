@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from challenger.config import StrictModel
@@ -26,6 +26,9 @@ class Confidence(str, Enum):
     low = "low"
     medium = "medium"
     high = "high"
+
+
+AuthContext = Literal["unauthenticated", "authenticated", "cross_account"]
 
 
 class Observation(StrictModel):
@@ -79,6 +82,7 @@ class Finding(StrictModel):
     fingerprint: str | None = None
     references: list[str] = Field(default_factory=list)
     kill_chain_phase: KillChainPhase | None = None
+    auth_context: AuthContext | None = None
 
     @model_validator(mode="after")
     def validate_severity(self) -> "Finding":
@@ -116,6 +120,7 @@ class Finding(StrictModel):
         *,
         severity: Severity | None = None,
         confidence: Confidence | None = None,
+        auth_context: AuthContext | None = None,
         rationale: str | None = None,
         reason_code: str | None = None,
         timestamp: str | None = None,
@@ -162,4 +167,5 @@ class Finding(StrictModel):
             fingerprint=new_fp,
             references=list(self.references),
             kill_chain_phase=self.kill_chain_phase,
+            auth_context=auth_context if auth_context is not None else self.auth_context,
         )

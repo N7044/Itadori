@@ -126,6 +126,26 @@ def _stamp_origin_attribution(
             finding.target_url = linked or fallback_url
 
 
+def _resolve_auth_context(config: AppConfig, finding: Finding) -> str:
+    """Determine auth_context for a finding centrally without overwriting check values."""
+    if finding.auth_context is not None:
+        return finding.auth_context
+    if finding.check == "multi_account_idor":
+        rc = finding.reason_code or ""
+        if rc in ("cross_account_object_access", "cross_account_access_denied", "ambiguous_cross_account_response"):
+            return "cross_account"
+        if rc == "ownership_baseline_failed":
+            return "authenticated"
+        return "unauthenticated"
+    chk_cfg = getattr(config.checks, finding.check, None)
+    if chk_cfg is not None:
+        for attr in ("account_a_headers", "account_b_headers", "auth_headers", "session_headers"):
+            hdrs = getattr(chk_cfg, attr, None)
+            if isinstance(hdrs, dict) and hdrs:
+                return "authenticated"
+    return "unauthenticated"
+
+
 def run_scan(
     config: AppConfig,
     *,
@@ -295,6 +315,8 @@ def run_scan(
             for _f in local_findings:
                 if _f.target_url is None:
                     _f.target_url = raw_url
+                if _f.auth_context is None:
+                    _f.auth_context = _resolve_auth_context(config, _f)
             for _o in local_observations:
                 if _o.target_url is None:
                     _o.target_url = raw_url

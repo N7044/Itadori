@@ -185,6 +185,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="detail-row"><strong>Reason Code:</strong> <code>{{ f.reason_code }}</code></div>
         {% endif %}
         <div class="detail-row"><strong>Kill Chain Phase:</strong> <code>{{ f.kill_chain_phase.value if f.kill_chain_phase else 'unassigned' }}</code></div>
+        {% if f.auth_context %}
+        <div class="detail-row"><strong>Auth Context:</strong> <code>{{ f.auth_context }}</code></div>
+        {% endif %}
         {% if f.references %}
         <div class="detail-row">
             <strong>Taxonomy:</strong>
@@ -400,6 +403,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "check": f.check,
                     "confidence": f.confidence.value if hasattr(f.confidence, "value") else str(f.confidence),
                     "kill_chain_phase": f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else f.kill_chain_phase,
+                    "auth_context": f.auth_context,
                     "reason_code": f.reason_code,
                     "verification_predicate": f.verification_predicate,
                 },
@@ -708,7 +712,8 @@ def write_pdf(
             finding_flowables.append(
                 Paragraph(
                     f"<b>{_safe_text(f.check)}</b> - <code>{_safe_text(f.rule_id or f.check)}</code> "
-                    f"| Phase: <b>{_safe_text(phase_val)}</b> | Severity: <b>{_safe_text(sev_val.upper())}</b> | Confidence: {_safe_text(conf_val)}",
+                    f"| Phase: <b>{_safe_text(phase_val)}</b> | Severity: <b>{_safe_text(sev_val.upper())}</b> | Confidence: {_safe_text(conf_val)}"
+                    + (f" | Auth Context: <code>{_safe_text(f.auth_context)}</code>" if f.auth_context else ""),
                     body_style,
                 )
             )
@@ -826,17 +831,18 @@ def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -
     if not report.findings:
         lines.append("_No findings recorded._")
     else:
-        lines.append("| Status | Severity | Phase | Check | Rule ID | Target | Rationale | References |")
-        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+        lines.append("| Status | Severity | Phase | Auth Context | Check | Rule ID | Target | Rationale | References |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
         for f in report.findings:
             stat = f.status.value.upper()
             sev = (f.severity.upper() if f.severity else "-")
             phase = f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else (f.kill_chain_phase or "-")
+            auth_ctx = f.auth_context or "-"
             rule = f.rule_id or "-"
             target = f.target_url or f.target_origin or "-"
             rat = f.rationale.replace("|", "\\|")
             refs = ", ".join(f.references) if f.references else "-"
-            lines.append(f"| {stat} | {sev} | {phase} | {f.check} | `{rule}` | {target} | {rat} | {refs} |")
+            lines.append(f"| {stat} | {sev} | {phase} | {auth_ctx} | {f.check} | `{rule}` | {target} | {rat} | {refs} |")
     lines.append("")
 
     # Technology Fingerprinting / Informational Observations
@@ -947,6 +953,8 @@ def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str
             phase_str = f.kill_chain_phase.value if hasattr(f.kill_chain_phase, "value") else (f.kill_chain_phase or "unassigned")
             lines.append(f"  [{f.status.value.upper()}]{sev_str} {f.check} / {f.rule_id or 'unknown'} ({f.target_origin or 'target'})")
             lines.append(f"    Phase:       {phase_str}")
+            if f.auth_context:
+                lines.append(f"    AuthContext: {f.auth_context}")
             lines.append(f"    Rationale:   {f.rationale}")
             lines.append(f"    Predicate:   {f.verification_predicate}")
             if f.references:

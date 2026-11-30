@@ -167,6 +167,7 @@ function mapFinding(f, obsById) {
     ruleId: f.rule_id || f.check,
     reasonCode: f.reason_code || null,
     confidence: f.confidence || 'medium',
+    authContext: f.auth_context || null,
     timestamp: f.timestamp || null,
     fingerprint: f.fingerprint || null,
     references: f.references || [],

@@ -163,6 +163,7 @@ class MultiAccountIDORCheck:
                     "no ownership baseline — check the configured path and credentials."
                 ),
                 reason_code="ownership_baseline_failed",
+                auth_context="authenticated",
                 **base,
             )
         if anon_exposed:
@@ -177,6 +178,7 @@ class MultiAccountIDORCheck:
                     "control, no account swap even needed."
                 ),
                 reason_code="object_public_without_auth",
+                auth_context="unauthenticated",
                 **base,
             )
         if resp_b is not None and resp_b.status_code == 200 and similarity >= _SIMILARITY_THRESHOLD:
@@ -191,6 +193,7 @@ class MultiAccountIDORCheck:
                     "one user can read another user's resource."
                 ),
                 reason_code="cross_account_object_access",
+                auth_context="cross_account",
                 **base,
             )
         if resp_b is not None and resp_b.status_code in (401, 403, 404):
@@ -204,6 +207,7 @@ class MultiAccountIDORCheck:
                     f"(HTTP {resp_b.status_code}); object-level authorization enforced."
                 ),
                 reason_code="cross_account_access_denied",
+                auth_context="cross_account",
                 **base,
             )
         return Finding(
@@ -217,5 +221,6 @@ class MultiAccountIDORCheck:
                 "proof nor a clean refusal (API may scope content per caller)."
             ),
             reason_code="ambiguous_cross_account_response",
+            auth_context="cross_account",
             **base,
         )

@@ -94,6 +94,7 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
               <div><span>Recorded</span><strong>${escHtml(formatDateTime(f.timestamp || run.startedAt || run.when))}</strong></div>
               <div><span>Phase</span><strong>${escHtml(f.phase || '—')}</strong></div>
               <div><span>Confidence</span><strong>${escHtml(f.confidence || 'medium')}</strong></div>
+              ${f.authContext ? `<div><span>Auth Context</span><strong>${escHtml(f.authContext)}</strong></div>` : ''}
               ${f.reasonCode ? `<div><span>Reason Code</span><strong>${escHtml(f.reasonCode)}</strong></div>` : ''}
               ${refsStr ? `<div><span>Taxonomy</span><strong>${escHtml(refsStr)}</strong></div>` : ''}
               ${f.fingerprint ? `<div><span>Fingerprint</span><strong>${escHtml(f.fingerprint)}</strong></div>` : ''}
@@ -238,7 +239,7 @@ function buildMarkdownReport({ run, hostDisplay, dateTime, checksCount, duration
   ];
   findings.forEach((f) => {
     lines.push(`### [${f.status.toUpperCase()}] ${f.t}`);
-    lines.push(`- **ID:** \`${f.id}\` | **Check:** \`${f.check}\` | **Severity:** ${f.sev} | **Confidence:** ${f.confidence || 'medium'}`);
+    lines.push(`- **ID:** \`${f.id}\` | **Check:** \`${f.check}\` | **Severity:** ${f.sev} | **Confidence:** ${f.confidence || 'medium'}${f.authContext ? ` | **Auth:** \`${f.authContext}\`` : ''}`);
     lines.push(`- **Host / URL:** \`${f.url || f.origin || run.target}\``);
     if (f.timestamp) lines.push(`- **Timestamp:** ${formatDateTime(f.timestamp)}`);
     const refsStr = formatRefs(f.references);
@@ -719,6 +720,7 @@ export default function Report() {
                         <div><span>Date / Time</span><strong>{findingDate}</strong></div>
                         <div><span>Kill-Chain Phase</span><strong>{f.phase || '—'}</strong></div>
                         <div><span>Confidence</span><strong>{f.confidence || 'medium'}</strong></div>
+                        {f.authContext && <div><span>Auth Context</span><strong>{f.authContext}</strong></div>}
                         {f.reasonCode && <div><span>Reason Code</span><strong>{f.reasonCode}</strong></div>}
                         {refsStr && <div><span>Taxonomy</span><strong>{refsStr}</strong></div>}
                         {f.fingerprint && <div><span>Fingerprint</span><strong>{f.fingerprint}</strong></div>}

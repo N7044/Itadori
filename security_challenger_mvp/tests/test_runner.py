@@ -704,4 +704,96 @@ def test_origin_scoped_checks_attributed_to_origin_root_or_configured_path():
     assert bola_obs[0].evidence.get("probed_url") == "https://lab.test/api/private/1"
 
 
+def test_finding_auth_context_compat_transition_and_runner_stamping():
+    from challenger.config import MultiAccountIDORConfig
+    from challenger.models import Confidence, Finding, FindingStatus
+
+    # 1. Backward compat: old Finding JSON without auth_context loads with None
+    legacy_dict = {
+        "id": "f-old",
+        "run_id": "run-old",
+        "check": "headers",
+        "status": "confirmed",
+        "severity": "low",
+        "confidence": "high",
+        "rationale": "Missing CSP",
+        "verification_predicate": "true",
+        "observation_ids": [],
+        "timestamp": "2026-01-01T00:00:00Z",
+    }
+    legacy = Finding.model_validate(legacy_dict)
+    assert legacy.auth_context is None
+
+    # 2. Transition preserves auth_context
+    stamped = legacy.model_copy(update={"auth_context": "authenticated"})
+    transitioned = stamped.transition(FindingStatus.rejected, severity=None)
+    assert transitioned.auth_context == "authenticated"
+
+    # 3. Runner central stamping: unauthenticated vs cross_account vs authenticated
+    def _scan_with_idor(resp_a, resp_b, resp_anon):
+        transport_mock = MagicMock(spec=PinnedTransport)
+        transport_mock.audit_log = MagicMock(events=[])
+        transport_mock.ssl_context_factory = None
+        transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+        def _req(method, target, **kwargs):
+            hdrs = dict(kwargs.get("headers") or {})
+            if target.path == "/api/obj":
+                if hdrs.get("Authorization") == "Bearer A":
+                    return resp_a
+                if hdrs.get("Authorization") == "Bearer B":
+                    return resp_b
+                return resp_anon
+            return NetworkResponse(
+                status_code=200, headers=[("Content-Type", "text/html")], body=b"ok", final_url="https://lab.test/"
+            )
+
+        transport_mock.request.side_effect = _req
+        cfg = AppConfig(
+            authorization=AuthorizationConfig(acknowledged=True),
+            scope=ScopeConfig(
+                allowed_hosts=["lab.test"],
+                allowed_schemes=["https"],
+                allowed_ports_by_scheme={"https": [443]},
+            ),
+            checks=ChecksConfig(
+                headers=HeaderCheckConfig(enabled=True),
+                cookies=ToggleCheckConfig(enabled=False),
+                cors=ToggleCheckConfig(enabled=False),
+                tls_certificate=ToggleCheckConfig(enabled=False),
+                multi_account_idor=MultiAccountIDORConfig(
+                    enabled=True,
+                    path="/api/obj",
+                    account_a_headers={"Authorization": "Bearer A"},
+                    account_b_headers={"Authorization": "Bearer B"},
+                ),
+            ),
+            targets=["https://lab.test/"],
+        )
+        return run_scan(cfg, transport=transport_mock)
+
+    ok_a = NetworkResponse(status_code=200, headers=[], body=b'{"owner":"alice","secret":"xyz"}', final_url="https://lab.test/api/obj")
+    deny = NetworkResponse(status_code=403, headers=[], body=b"forbidden", final_url="https://lab.test/api/obj")
+
+    # Case A: cross-account access confirmed -> cross_account; headers -> unauthenticated
+    rep_cross = _scan_with_idor(ok_a, ok_a, deny)
+    hdrs_f = [f for f in rep_cross.findings if f.check == "headers"]
+    assert hdrs_f and all(f.auth_context == "unauthenticated" for f in hdrs_f)
+    bola_cross = [f for f in rep_cross.findings if f.check == "multi_account_idor"][0]
+    assert bola_cross.reason_code == "cross_account_object_access"
+    assert bola_cross.auth_context == "cross_account"
+
+    # Case B: public without auth -> unauthenticated
+    rep_pub = _scan_with_idor(ok_a, ok_a, ok_a)
+    bola_pub = [f for f in rep_pub.findings if f.check == "multi_account_idor"][0]
+    assert bola_pub.reason_code == "object_public_without_auth"
+    assert bola_pub.auth_context == "unauthenticated"
+
+    # Case C: account A fails baseline -> authenticated (A credentials tested)
+    rep_fail = _scan_with_idor(deny, deny, deny)
+    bola_fail = [f for f in rep_fail.findings if f.check == "multi_account_idor"][0]
+    assert bola_fail.reason_code == "ownership_baseline_failed"
+    assert bola_fail.auth_context == "authenticated"
+
+
 

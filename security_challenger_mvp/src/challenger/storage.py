@@ -10,7 +10,7 @@ from challenger.audit import AuditEvent
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 from challenger.report import PolicyBlock, ScanReport
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 MIGRATION_1_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -106,6 +106,10 @@ MIGRATION_4_SQL = """
 ALTER TABLE findings ADD COLUMN target_url TEXT;
 """
 
+MIGRATION_5_SQL = """
+ALTER TABLE findings ADD COLUMN auth_context TEXT;
+"""
+
 
 class StorageError(Exception):
     """Base exception for challenger storage operations."""
@@ -156,6 +160,7 @@ class Storage:
                 self._apply_migration_2(cursor)
                 self._apply_migration_3(cursor)
                 self._apply_migration_4(cursor)
+                self._apply_migration_5(cursor)
             else:
                 cursor.execute("SELECT MAX(version) AS max_v FROM schema_version;")
                 row = cursor.fetchone()
@@ -173,6 +178,8 @@ class Storage:
                     self._apply_migration_3(cursor)
                 if current_ver < 4:
                     self._apply_migration_4(cursor)
+                if current_ver < 5:
+                    self._apply_migration_5(cursor)
 
     def _apply_migration_1(self, cursor: sqlite3.Cursor) -> None:
         cursor.executescript(MIGRATION_1_SQL)
@@ -204,6 +211,14 @@ class Storage:
         cursor.execute(
             "INSERT INTO schema_version (version, applied_at) VALUES (?, ?);",
             (4, now_iso),
+        )
+
+    def _apply_migration_5(self, cursor: sqlite3.Cursor) -> None:
+        cursor.executescript(MIGRATION_5_SQL)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?);",
+            (5, now_iso),
         )
 
     def save_report(self, report: ScanReport) -> None:
@@ -292,6 +307,7 @@ class Storage:
                         f.fingerprint,
                         json.dumps(f.references),
                         getattr(f.kill_chain_phase, "value", f.kill_chain_phase),
+                        f.auth_context,
                     )
                     for f in report.findings
                 ]
@@ -301,8 +317,8 @@ class Storage:
                         id, run_id, check_name, status, severity, confidence,
                         rationale, verification_predicate, reason_code,
                         observation_ids, timestamp, rule_id, target_origin,
-                        target_url, stable_key, fingerprint, references_json, kill_chain_phase
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        target_url, stable_key, fingerprint, references_json, kill_chain_phase, auth_context
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """,
                     find_rows,
                 )
@@ -409,6 +425,7 @@ class Storage:
                     "fingerprint": f["fingerprint"] if "fingerprint" in f.keys() else None,
                     "references": json.loads(f["references_json"]) if "references_json" in f.keys() and f["references_json"] else [],
                     "kill_chain_phase": f["kill_chain_phase"] if "kill_chain_phase" in f.keys() else None,
+                    "auth_context": f["auth_context"] if "auth_context" in f.keys() else None,
                 }
                 for f in find_rows
             ]
@@ -542,6 +559,7 @@ class Storage:
                     "fingerprint": f["fingerprint"] if "fingerprint" in f.keys() else None,
                     "references": json.loads(f["references_json"]) if "references_json" in f.keys() and f["references_json"] else [],
                     "kill_chain_phase": f["kill_chain_phase"] if "kill_chain_phase" in f.keys() else None,
+                    "auth_context": f["auth_context"] if "auth_context" in f.keys() else None,
                 }
                 for f in rows
             ]

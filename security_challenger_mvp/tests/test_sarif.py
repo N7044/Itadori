@@ -133,3 +133,12 @@ def test_write_sarif_rejects_storage_dir_itself(tmp_path):
     report = _report([])
     with pytest.raises(ValueError, match="traversal"):
         write_sarif(report, tmp_path, storage_directory=tmp_path)
+
+
+def test_sarif_includes_auth_context_property():
+    f = _finding("f-auth", FindingStatus.confirmed, Severity.high).model_copy(
+        update={"auth_context": "unauthenticated"}
+    )
+    sarif = render_sarif(_report([f]))
+    props = sarif["runs"][0]["results"][0]["properties"]
+    assert props["auth_context"] == "unauthenticated"

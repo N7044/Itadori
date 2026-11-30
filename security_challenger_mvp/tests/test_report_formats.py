@@ -165,3 +165,30 @@ def test_cli_formats_markdown_and_txt(tmp_path: Path):
     assert "# Security Challenger Assessment Report" in md_files[0].read_text(encoding="utf-8")
     assert "SECURITY CHALLENGER ASSESSMENT REPORT" in txt_files[0].read_text(encoding="utf-8")
 
+
+def test_auth_context_rendered_across_formats_and_storage(tmp_path):
+    from pypdf import PdfReader
+    from challenger.report import render_html, write_pdf
+    from challenger.storage import Storage
+
+    storage_dir = tmp_path / "data"
+    storage_dir.mkdir()
+    report = make_sample_report(storage_dir)
+    report.findings[0] = report.findings[0].model_copy(update={"auth_context": "cross_account"})
+
+    html = render_html(report)
+    md = render_markdown(report)
+    txt = render_txt(report)
+    assert "cross_account" in html
+    assert "cross_account" in md
+    assert "cross_account" in txt
+
+    pdf_path = write_pdf(report, storage_dir / "out.pdf", storage_directory=storage_dir)
+    pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages)
+    assert "cross_account" in pdf_text
+
+    db = Storage(storage_dir / "scans.sqlite3", storage_directory=storage_dir)
+    db.save_report(report)
+    stored_findings = db.get_findings(report.run_id)
+    assert stored_findings[0]["auth_context"] == "cross_account"
+
