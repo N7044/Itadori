@@ -172,6 +172,8 @@ def run_scan(
     inspected_tls_origins: set[tuple[str, str, int]] = set()
     enriched_origins: set[tuple[str, str, int]] = set()
     origin_scoped_done: set[tuple[tuple[str, str, int], str]] = set()
+    from challenger.net.soft404 import Soft404Cache
+    soft_404_cache = Soft404Cache()
     # Guards the check-then-set claims on the origin-scoped sets above when
     # targets are scanned concurrently (limits.max_concurrent_targets > 1).
     claim_lock = threading.Lock()
@@ -487,6 +489,7 @@ def run_scan(
             response=response,
             config=config,
             transport=transport,
+            soft_404_cache=soft_404_cache,
             now=get_time,
         )
 
@@ -707,6 +710,7 @@ def run_scan(
                     response=origin_resp,
                     config=config,
                     transport=transport,
+                    soft_404_cache=soft_404_cache,
                     now=get_time,
                 )
             else:

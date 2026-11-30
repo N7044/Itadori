@@ -40,6 +40,8 @@ class CheckContext:
     # Optional injectable fetcher for cloud provider endpoints (bucket
     # probing). Same offline-testing role as subdomain_fetch.
     cloud_fetch: Any = None
+    # Shared per-scan cache of origin-level soft-404 / catch-all baselines.
+    soft_404_cache: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
 
     @property

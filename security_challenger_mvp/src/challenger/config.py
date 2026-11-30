@@ -198,6 +198,7 @@ class RuleEngineConfig(StrictModel):
     rule_paths: list[str] = Field(default_factory=list)
     use_builtin: bool = True
     max_rule_requests: int = Field(default=10, ge=1, le=100)
+    max_total_requests: int | None = Field(default=None, ge=1, le=5000)
     strict: bool = False
     # Seconds to wait for an out-of-band callback when a rule uses the
     # {{CallbackURL}} marker (blind-vulnerability confirmation).

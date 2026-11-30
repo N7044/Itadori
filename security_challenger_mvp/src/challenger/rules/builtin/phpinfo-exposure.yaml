@@ -25,6 +25,10 @@ requests:
       - type: word
         part: body
         words: ["PHP Version", "phpinfo()"]
+        condition: and
+      - type: word
+        part: body
+        words: ["Zend Engine", "Build Date", "Configure Command", "Loaded Configuration File", "PHP Credits"]
         condition: or
     extractors:
       - type: regex
