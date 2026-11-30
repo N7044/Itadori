@@ -42,6 +42,8 @@ class CheckContext:
     cloud_fetch: Any = None
     # Shared per-scan cache of origin-level soft-404 / catch-all baselines.
     soft_404_cache: Any = None
+    # Crawler- and JS-mined URLs discovered during reconnaissance.
+    discovered_urls: tuple[str, ...] | list[str] = ()
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
 
     @property

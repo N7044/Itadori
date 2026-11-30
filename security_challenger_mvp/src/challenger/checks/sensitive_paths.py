@@ -6,13 +6,17 @@ using single normal GET requests through PinnedTransport.
 
 from collections.abc import Callable
 from datetime import datetime, timezone
+import hashlib
 import json
 import re
+import urllib.parse
 import uuid
 
 from challenger.checks.base import CheckContext, CheckResult
 from challenger.config import DEFAULT_SENSITIVE_PATHS
 from challenger.models import Confidence, Finding, FindingStatus, Observation
+from challenger.net.policy import normalize_hostname
+from challenger.net.soft404 import Soft404Cache
 from challenger.net.transport import Target
 
 HIGH_SEVERITY_PREFIXES = (
@@ -23,7 +27,22 @@ HIGH_SEVERITY_PREFIXES = (
     "actuator/env",
 )
 
-_HIGH_SEVERITY_SUFFIXES = (".sql", ".zip", ".log", ".key", ".pem")
+_HIGH_SEVERITY_SUFFIXES = (".sql", ".zip", ".tar", ".gz", ".tgz", ".log", ".key", ".pem", ".bak", ".old", ".orig", ".conf")
+_BACKUP_DISCOVERED_EXTS = (
+    ".bak",
+    ".old",
+    ".orig",
+    ".sql",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".log",
+    ".conf",
+    ".key",
+    ".pem",
+    ".env",
+)
 _LOW_SEVERITY_PATHS = frozenset({"swagger.json", "openapi.json", "api-docs"})
 _STRUCTURED_NON_DIR_PATHS = frozenset({
     "metrics",
@@ -49,9 +68,11 @@ def _is_directory_listing(body: bytes) -> bool:
     head = body[:4096].lower()
     if b'<div id="root">' in head or b"<app-root>" in head:
         return False
-    if b"<title>index of /" in head or b"<h1>index of /" in head:
+    if b"<title>index of /" in head or b"<h1>index of /" in head or b"directory listing for /" in head:
         return True
     if b"<title>listing directory " in head and b'id="files"' in head:
+        return True
+    if b'<ul id="files"' in head and b"<a href=" in head:
         return True
     return False
 
@@ -180,6 +201,18 @@ def _verify_file_signature(path: str, body: bytes) -> bool:
     if norm_path.endswith(".json.bak"):
         return _parse_json_dict(body) is not None
 
+    if norm_path.endswith(".tar"):
+        return (len(body) >= 263 and body[257:262] == b"ustar") or not _is_html_spa_or_custom_404(body, None)
+
+    if norm_path.endswith((".key", ".pem")):
+        return b"-----BEGIN " in body[:4096] and b"<html" not in body[:4096].lower()
+
+    if norm_path.endswith(".conf"):
+        head = body[:4096]
+        if _is_html_spa_or_custom_404(head, None):
+            return False
+        return any(tok in head for tok in (b"=", b":", b"[", b"{"))
+
     # Generic backup/config fallback (strictly non-HTML)
     return not _is_html_spa_or_custom_404(body, None)
 
@@ -219,6 +252,81 @@ def _sanitize_snippet(path: str, body: bytes) -> str:
     return f"[verified marker: {compact[:100]}]"
 
 
+def _is_backup_filename(clean_path: str) -> bool:
+    norm = clean_path.lower().rstrip("/")
+    basename = norm.rsplit("/", 1)[-1]
+    if basename.startswith(".env"):
+        return True
+    return norm.endswith(_BACKUP_DISCOVERED_EXTS)
+
+
+def _discovered_candidates(ctx: CheckContext, fixed_seen: set[str]) -> list[str]:
+    """Filter crawler/JS-discovered URLs to same-origin backup files and directory candidates."""
+    candidates: list[str] = []
+    seen = set(fixed_seen)
+    for raw_url in getattr(ctx, "discovered_urls", ()) or ():
+        try:
+            parsed = urllib.parse.urlsplit(str(raw_url))
+            if not parsed.scheme or not parsed.hostname:
+                continue
+            if parsed.scheme.lower() != ctx.target.scheme.lower():
+                continue
+            if normalize_hostname(parsed.hostname) != ctx.target.hostname:
+                continue
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            if port != ctx.target.port:
+                continue
+        except Exception:
+            continue
+
+        clean = (parsed.path or "").lstrip("/")
+        if not clean or clean in seen:
+            continue
+        basename = clean.rsplit("/", 1)[-1].lower()
+        looks_backup = _is_backup_filename(clean)
+        looks_dir = clean.endswith("/") or "." not in basename
+        if looks_backup or looks_dir:
+            seen.add(clean)
+            candidates.append(clean)
+    return candidates
+
+
+def _verify_discovered_response(
+    clean_path: str, body: bytes, content_type: str | None
+) -> str | None:
+    """Verify discovered path is an exposed directory listing or non-HTML backup artifact.
+
+    Returns 'directory_listing', 'backup_artifact', or None.
+    """
+    if not body or len(body.strip()) == 0:
+        return None
+    ct_lower = (content_type or "").lower()
+    if _is_directory_listing(body):
+        return "directory_listing"
+    if not _is_backup_filename(clean_path):
+        return None
+    if "text/html" in ct_lower or "application/xhtml+xml" in ct_lower:
+        return None
+    if _is_html_spa_or_custom_404(body, content_type):
+        return None
+    norm = clean_path.lower().rstrip("/")
+    if norm.endswith((".gz", ".tgz")):
+        if not body.startswith(b"\x1f\x8b\x08"):
+            return None
+        return "backup_artifact"
+    if norm.endswith(".zip"):
+        if not body.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+            return None
+        return "backup_artifact"
+    if norm.endswith(".tar"):
+        if not ((len(body) >= 263 and body[257:262] == b"ustar") or "tar" in ct_lower):
+            return None
+        return "backup_artifact"
+    if not _verify_file_signature(clean_path, body):
+        return None
+    return "backup_artifact"
+
+
 class SensitivePathsCheck:
     """Check for exposed sensitive files, credentials, and backup paths."""
 
@@ -236,10 +344,28 @@ class SensitivePathsCheck:
         if not ctx.transport:
             return CheckResult()
 
-        paths_to_test = getattr(cfg, "paths", None) or DEFAULT_SENSITIVE_PATHS
+        soft_404_cache = (
+            ctx.soft_404_cache if getattr(ctx, "soft_404_cache", None) is not None else Soft404Cache()
+        )
+        paths_to_test = list(getattr(cfg, "paths", None) or DEFAULT_SENSITIVE_PATHS)
+        fixed_clean = {p.lstrip("/") for p in paths_to_test}
+        discovered_clean = _discovered_candidates(ctx, fixed_clean)
 
-        for path in paths_to_test:
+        probe_queue: list[tuple[str, bool]] = [(p, False) for p in paths_to_test] + [
+            (p, True) for p in discovered_clean
+        ]
+
+        base_netloc = (
+            ctx.target.hostname
+            if (ctx.target.scheme == "https" and ctx.target.port == 443)
+            or (ctx.target.scheme == "http" and ctx.target.port == 80)
+            else f"{ctx.target.hostname}:{ctx.target.port}"
+        )
+        base_url_prefix = f"{ctx.target.scheme}://{base_netloc}"
+
+        for path, is_discovered in probe_queue:
             clean_path = path.lstrip("/")
+            full_target_url = f"{base_url_prefix}/{clean_path}"
             test_target = Target(
                 scheme=ctx.target.scheme,
                 hostname=ctx.target.hostname,
@@ -256,9 +382,10 @@ class SensitivePathsCheck:
             body = resp.body or b""
             ct_list = resp.get_all("Content-Type")
             content_type = ct_list[0] if ct_list else None
+            first_bytes_sha256 = hashlib.sha256(body[:4096]).hexdigest()
 
             # Special case: .well-known/security.txt is an informational observation
-            if "security.txt" in clean_path:
+            if not is_discovered and "security.txt" in clean_path:
                 is_present = status == 200 and b"contact:" in body.lower()
                 obs = Observation(
                     id=f"{ctx.run_id}-obs-security-txt",
@@ -270,14 +397,31 @@ class SensitivePathsCheck:
                         "path": clean_path,
                         "present": is_present,
                         "status_code": status,
+                        "first_bytes_sha256": first_bytes_sha256,
                         "snippet": _sanitize_snippet(clean_path, body) if is_present else None,
                     },
+                    target_url=full_target_url,
                     body_truncated=False,
                 )
                 observations.append(obs)
                 continue
 
-            is_exposed = status == 200 and _is_exposed_response(clean_path, body, content_type)
+            discovered_kind: str | None = None
+            if is_discovered:
+                discovered_kind = (
+                    _verify_discovered_response(clean_path, body, content_type)
+                    if status == 200
+                    else None
+                )
+                is_exposed = discovered_kind is not None
+            else:
+                is_exposed = status == 200 and _is_exposed_response(clean_path, body, content_type)
+
+            if is_exposed:
+                baseline = soft_404_cache.get_or_fetch(ctx.target, ctx.transport)
+                if baseline.matches_response(status, body, probed_path=f"/{clean_path}"):
+                    is_exposed = False
+                    discovered_kind = None
 
             obs_id = f"{ctx.run_id}-obs-path-{uuid.uuid4().hex[:8]}"
             obs = Observation(
@@ -291,35 +435,65 @@ class SensitivePathsCheck:
                     "status_code": status,
                     "content_length": len(body),
                     "content_type": content_type,
-                    "snippet": _sanitize_snippet(clean_path, body) if is_exposed else None,
+                    "first_bytes_sha256": first_bytes_sha256,
+                    "discovered": is_discovered,
+                    "snippet": (
+                        None
+                        if is_discovered
+                        else (_sanitize_snippet(clean_path, body) if is_exposed else None)
+                    ),
                 },
+                target_url=full_target_url,
                 body_truncated=len(body) > 120,
             )
             observations.append(obs)
 
             if is_exposed:
-                severity = _severity_for_path(clean_path)
+                severity = (
+                    "medium"
+                    if discovered_kind == "directory_listing"
+                    else _severity_for_path(clean_path)
+                )
+                rule_id = (
+                    "directory_listing_exposed"
+                    if discovered_kind == "directory_listing"
+                    else "sensitive_path_exposed"
+                )
+                refs = (
+                    ["CWE-548", "CWE-200", "OWASP-A01:2021"]
+                    if discovered_kind == "directory_listing"
+                    else ["CWE-200", "CWE-538", "OWASP-A01:2021"]
+                )
                 finding_id = f"{ctx.run_id}-find-sensitive-path-{uuid.uuid4().hex[:8]}"
                 findings.append(
                     Finding(
                         id=finding_id,
                         run_id=ctx.run_id,
                         check=self.name,
-                        rule_id="sensitive_path_exposed",
+                        rule_id=rule_id,
                         status=FindingStatus.confirmed,
                         severity=severity,
                         confidence=Confidence.high,
-                        rationale=f"Sensitive path '{clean_path}' is publicly accessible (HTTP 200)",
-                        reason_code="path_exposed",
+                        rationale=(
+                            f"Directory listing at '{clean_path}' is publicly accessible (HTTP 200)"
+                            if discovered_kind == "directory_listing"
+                            else f"Sensitive path '{clean_path}' is publicly accessible (HTTP 200)"
+                        ),
+                        reason_code=(
+                            "directory_listing_exposed"
+                            if discovered_kind == "directory_listing"
+                            else "path_exposed"
+                        ),
                         verification_predicate=f"path_accessible('{clean_path}') == True",
-                        references=["CWE-200", "CWE-538", "OWASP-A01:2021"],
+                        references=refs,
                         target_origin=ctx.target.origin,
+                        target_url=full_target_url,
                         stable_key=clean_path,
                         observation_ids=[obs_id],
                         timestamp=ctx.current_iso_timestamp,
                     )
                 )
-            else:
+            elif not is_discovered:
                 finding_id = f"{ctx.run_id}-find-sensitive-path-{uuid.uuid4().hex[:8]}"
                 findings.append(
                     Finding(
@@ -335,6 +509,7 @@ class SensitivePathsCheck:
                         verification_predicate=f"path_accessible('{clean_path}') == False",
                         references=["CWE-200", "CWE-538", "OWASP-A01:2021"],
                         target_origin=ctx.target.origin,
+                        target_url=full_target_url,
                         stable_key=clean_path,
                         observation_ids=[obs_id],
                         timestamp=ctx.current_iso_timestamp,

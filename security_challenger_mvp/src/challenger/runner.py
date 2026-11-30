@@ -490,6 +490,7 @@ def run_scan(
             config=config,
             transport=transport,
             soft_404_cache=soft_404_cache,
+            discovered_urls=tuple(targets_to_scan),
             now=get_time,
         )
 
@@ -711,6 +712,7 @@ def run_scan(
                     config=config,
                     transport=transport,
                     soft_404_cache=soft_404_cache,
+                    discovered_urls=tuple(targets_to_scan),
                     now=get_time,
                 )
             else:

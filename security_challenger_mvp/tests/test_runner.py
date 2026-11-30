@@ -952,6 +952,61 @@ def test_crawled_js_bundles_respect_size_cap():
     assert fake_aws_key not in report.model_dump_json()
 
 
+def test_runner_sensitive_paths_flags_crawled_and_js_mined_artifacts():
+    """Item 2.3 integration: runner feeds crawled & JS-mined URLs into sensitive_paths."""
+    from challenger.config import CrawlerConfig, SensitivePathsConfig
+
+    html = b'<html><head><script src="/app.js"></script></head><body><a href="/ftp">FTP</a></body></html>'
+    js_body = b'const dumpUrl = "/backups/dump.tar.gz";'
+    ftp_listing = b"<html><head><title>Index of /ftp</title></head><body><h1>Index of /ftp</h1><a href='readme.txt'>readme.txt</a></body></html>"
+    gz_dump = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03secret_tar_payload"
+
+    transport_mock = MagicMock(spec=PinnedTransport)
+    transport_mock.audit_log = MagicMock(events=[])
+    transport_mock.ssl_context_factory = None
+    transport_mock.resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    def _req(method, target, **kwargs):
+        if target.path == "/app.js":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "application/javascript")], body=js_body, final_url="https://lab.test/app.js")
+        if target.path == "/ftp":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "text/html")], body=ftp_listing, final_url="https://lab.test/ftp")
+        if target.path == "/backups/dump.tar.gz":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "application/gzip")], body=gz_dump, final_url="https://lab.test/backups/dump.tar.gz")
+        if target.path == "/":
+            return NetworkResponse(status_code=200, headers=[("Content-Type", "text/html")], body=html, final_url="https://lab.test/")
+        return NetworkResponse(status_code=404, headers=[("Content-Type", "text/plain")], body=b"not found", final_url=f"https://lab.test{target.path}")
+
+    transport_mock.request.side_effect = _req
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(
+            allowed_hosts=["lab.test"],
+            allowed_schemes=["https"],
+            allowed_ports_by_scheme={"https": [443]},
+        ),
+        crawler=CrawlerConfig(enabled=True, js_mining=True, max_pages=10, max_depth=2),
+        checks=ChecksConfig(
+            headers=HeaderCheckConfig(enabled=False),
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            sensitive_paths=SensitivePathsConfig(enabled=True, paths=["robots.txt"]),
+        ),
+        targets=["https://lab.test/"],
+    )
+    transport_mock.config = cfg
+
+    report = run_scan(cfg, transport=transport_mock)
+    sp_confirmed = {f.stable_key: f for f in report.findings if f.check == "sensitive_paths" and f.status == FindingStatus.confirmed}
+    assert "ftp" in sp_confirmed
+    assert sp_confirmed["ftp"].target_url == "https://lab.test/ftp"
+    assert "backups/dump.tar.gz" in sp_confirmed
+    assert sp_confirmed["backups/dump.tar.gz"].target_url == "https://lab.test/backups/dump.tar.gz"
+    assert "secret_tar_payload" not in report.model_dump_json()
+
+
+
 
 
 
