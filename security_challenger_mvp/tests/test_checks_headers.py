@@ -206,3 +206,33 @@ def test_absent_headers_on_200_still_confirmed():
         assert f.status == FindingStatus.confirmed
     frame_f = [f for f in result.findings if "frame" in f.id][0]
     assert frame_f.severity == Severity.medium
+
+
+@pytest.mark.parametrize(
+    "csp_val",
+    [
+        "default-src *",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'",
+        "default-src 'self'; script-src 'unsafe-eval'",
+        "default-src 'self'; script-src data: https:",
+    ],
+)
+def test_weak_csp_values_are_flagged(csp_val: str):
+    ctx = make_context([("Content-Security-Policy", csp_val)], status_code=200)
+    result = HeadersCheck().run(ctx)
+    csp_f = [f for f in result.findings if "csp" in f.id][0]
+    assert csp_f.status == FindingStatus.confirmed
+    assert csp_f.severity == Severity.low
+    assert csp_f.reason_code == "weak_csp"
+    csp_obs = [o for o in result.observations if o.kind == "content_security_policy"][0]
+    assert csp_obs.evidence.get("weak_directives")
+
+
+def test_strong_csp_is_rejected():
+    ctx = make_context(
+        [("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-r4nd0m'; object-src 'none'")],
+        status_code=200,
+    )
+    result = HeadersCheck().run(ctx)
+    csp_f = [f for f in result.findings if "csp" in f.id][0]
+    assert csp_f.status == FindingStatus.rejected

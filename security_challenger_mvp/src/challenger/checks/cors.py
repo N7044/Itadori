@@ -140,6 +140,22 @@ class CorsCheck(Check):
     ORIGIN_B = "https://attacker.invalid"
     ORIGIN_NULL = "null"
 
+    @staticmethod
+    def _regex_bypass_origins(ctx: CheckContext) -> list[str]:
+        scheme = ctx.target.scheme
+        host = ctx.target.hostname.lower().rstrip(".")
+        candidates = [
+            f"{scheme}://{host}.evil.invalid",
+            f"{scheme}://evil-{host}",
+        ]
+        if "." in host:
+            candidates.append(f"{scheme}://{host.replace('.', 'x', 1)}")
+        seen: list[str] = []
+        for orig in candidates:
+            if orig not in seen:
+                seen.append(orig)
+        return seen
+
     def run(self, ctx: CheckContext) -> CheckResult:
         if ctx.transport is None:
             return CheckResult(
@@ -348,6 +364,86 @@ class CorsCheck(Check):
             )
 
         findings.append(resolved_ab)
+
+        # 1b. Regex-bypass origins when arbitrary origins were rejected
+        if (
+            p_a.response is not None
+            and p_b.response is not None
+            and not p_a.has_malformed
+            and not p_b.has_malformed
+            and not p_a.is_reflected
+            and not p_b.is_reflected
+        ):
+            for bypass_origin in self._regex_bypass_origins(ctx):
+                rp = self._probe(ctx, bypass_origin)
+                if rp.response is None:
+                    continue
+                sanitized_acao = rp.acao_val[:200] if rp.acao_val else None
+                sanitized_acac = rp.acac_raw[:200] if rp.acac_raw else None
+                rp_obs = Observation(
+                    id=f"{ctx.run_id}-obs-cors-{uuid.uuid4().hex[:8]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="cors_response",
+                    evidence={
+                        "origin_sent": bypass_origin,
+                        "status_code": rp.response.status_code,
+                        "acao": sanitized_acao,
+                        "acac": sanitized_acac,
+                        "vary_has_origin": rp.vary_has_origin,
+                        "regex_bypass_probe": True,
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(rp_obs)
+                if rp.is_reflected and not rp.has_malformed:
+                    if rp.acac_bool:
+                        findings.append(
+                            Finding(
+                                id=f"{ctx.run_id}-find-cors-regex-bypass",
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                status=FindingStatus.confirmed,
+                                severity=Severity.high,
+                                confidence=Confidence.high,
+                                rationale=(
+                                    f"Regex-bypass origin '{bypass_origin}' was reflected with "
+                                    "Access-Control-Allow-Credentials: true while arbitrary origins were blocked "
+                                    "(weak Origin validation; tested simple-request response behavior)."
+                                ),
+                                verification_predicate="regex_bypass_origin_reflected == True",
+                                observation_ids=[rp_obs.id],
+                                reason_code="regex_bypass_with_credentials",
+                                timestamp=ctx.current_iso_timestamp,
+                                rule_id="cors_origin_reflection",
+                                target_origin=ctx.target.origin,
+                                stable_key="regex_bypass_reflection",
+                            )
+                        )
+                    else:
+                        findings.append(
+                            Finding(
+                                id=f"{ctx.run_id}-find-cors-regex-bypass",
+                                run_id=ctx.run_id,
+                                check=self.name,
+                                status=FindingStatus.confirmed,
+                                severity=Severity.low,
+                                confidence=Confidence.high,
+                                rationale=(
+                                    f"Regex-bypass origin '{bypass_origin}' was reflected without credentials "
+                                    "while arbitrary origins were blocked (weak Origin validation; "
+                                    "tested simple-request response behavior)."
+                                ),
+                                verification_predicate="regex_bypass_origin_reflected == True",
+                                observation_ids=[rp_obs.id],
+                                reason_code="regex_bypass_no_credentials",
+                                timestamp=ctx.current_iso_timestamp,
+                                rule_id="cors_origin_reflection",
+                                target_origin=ctx.target.origin,
+                                stable_key="regex_bypass_reflection",
+                            )
+                        )
+                    break
 
         # 2. Null-origin evaluation (C) INDEPENDENT
         p_null = probes[self.ORIGIN_NULL]
