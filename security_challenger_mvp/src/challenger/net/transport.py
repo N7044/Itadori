@@ -62,6 +62,10 @@ class TLSInspection:
     verification_error: str | None
     cause: str  # ok, unknown_issuer, self_signed, hostname_mismatch, expired, not_yet_valid, untrusted_chain_cause_unknown, inspection_failed
     trust_source: str
+    protocol_version: str | None = None
+    cipher_name: str | None = None
+    cipher_bits: int | None = None
+    legacy_protocols_supported: tuple[str, ...] = ()
 
 
 def _classify_tls_verification_error(exc: Exception) -> str:
@@ -580,6 +584,10 @@ class PinnedTransport:
                 not_before = cert.not_valid_before_utc.isoformat()
                 not_after = cert.not_valid_after_utc.isoformat()
                 fingerprint = cert.fingerprint(hashes.SHA256()).hex()
+                protocol_version = ssock.version()
+                cipher_info = ssock.cipher()
+                cipher_name = cipher_info[0] if cipher_info else None
+                cipher_bits = cipher_info[2] if cipher_info and len(cipher_info) >= 3 else None
 
                 self.audit_log.record(
                     event_type="tls_inspection_stage1",
@@ -602,6 +610,9 @@ class PinnedTransport:
                     verification_error=None,
                     cause="ok",
                     trust_source=trust_source,
+                    protocol_version=protocol_version,
+                    cipher_name=cipher_name,
+                    cipher_bits=cipher_bits,
                 )
             finally:
                 try:
@@ -630,7 +641,9 @@ class PinnedTransport:
             )
 
             # Stage 2: Handshake-only connection to retrieve leaf certificate metadata
-            not_before, not_after, fingerprint = self._unverified_tls_handshake_inspection(target, pinned_ip)
+            not_before, not_after, fingerprint, protocol_version, cipher_name, cipher_bits = (
+                self._unverified_tls_handshake_inspection(target, pinned_ip)
+            )
 
             self.audit_log.record(
                 event_type="tls_inspection_stage2",
@@ -653,11 +666,14 @@ class PinnedTransport:
                 verification_error=verif_msg,
                 cause=cause,
                 trust_source=trust_source,
+                protocol_version=protocol_version,
+                cipher_name=cipher_name,
+                cipher_bits=cipher_bits,
             )
 
     def _unverified_tls_handshake_inspection(
         self, target: Target, pinned_ip: str
-    ) -> tuple[str, str, str]:
+    ) -> tuple[str, str, str, str | None, str | None, int | None]:
         """STAGE 2 ONLY: Unverified TLS handshake to extract leaf certificate metadata.
 
         CRITICAL SECURITY INVARIANT:
@@ -690,7 +706,11 @@ class PinnedTransport:
                 not_before = cert.not_valid_before_utc.isoformat()
                 not_after = cert.not_valid_after_utc.isoformat()
                 fingerprint = cert.fingerprint(hashes.SHA256()).hex()
-                return not_before, not_after, fingerprint
+                protocol_version = ssock.version()
+                cipher_info = ssock.cipher()
+                cipher_name = cipher_info[0] if cipher_info else None
+                cipher_bits = cipher_info[2] if cipher_info and len(cipher_info) >= 3 else None
+                return not_before, not_after, fingerprint, protocol_version, cipher_name, cipher_bits
             finally:
                 try:
                     ssock.unwrap()

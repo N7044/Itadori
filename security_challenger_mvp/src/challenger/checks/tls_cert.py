@@ -1,9 +1,41 @@
 from datetime import datetime, timezone
+import re
 import uuid
 
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 from challenger.net.transport import TLSInspection
+
+_DEPRECATED_TLS_PROTOCOLS = frozenset(
+    {"sslv2", "sslv3", "tlsv1", "tlsv1.0", "tls 1.0", "tlsv1.1", "tls 1.1"}
+)
+_WEAK_CIPHER_TOKENS = frozenset({"NULL", "EXPORT", "EXP", "RC4", "RC2", "DES", "3DES", "DES40", "MD5", "ADH", "AECDH", "ANON", "IDEA", "SEED"})
+
+
+def _is_deprecated_protocol(protocol: str | None) -> bool:
+    if not protocol:
+        return False
+    return protocol.strip().lower() in _DEPRECATED_TLS_PROTOCOLS
+
+
+def _weak_cipher_reason(cipher_name: str | None, cipher_bits: int | None) -> str | None:
+    if cipher_name:
+        tokens = set(re.split(r"[-_]", cipher_name.strip().upper()))
+        if tokens & {"NULL", "ADH", "AECDH", "ANON"}:
+            return "anonymous_or_null_cipher"
+        if tokens & {"EXPORT", "EXP"}:
+            return "export_cipher"
+        if "RC4" in tokens or "RC2" in tokens:
+            return "rc4_or_rc2_cipher"
+        if tokens & {"DES", "3DES", "DES40"} or "CBC3" in tokens:
+            return "des_or_3des_cipher"
+        if "MD5" in tokens:
+            return "md5_mac_cipher"
+        if tokens & _WEAK_CIPHER_TOKENS:
+            return "obsolete_cipher"
+    if cipher_bits is not None and 0 <= cipher_bits < 128:
+        return "insufficient_key_length"
+    return None
 
 
 class TLSCertCheck(Check):
@@ -100,19 +132,33 @@ class TLSCertCheck(Check):
 
         # Inspection succeeded
         assert inspection is not None
+        evidence = {
+            "cause": inspection.cause,
+            "trust_source": inspection.trust_source,
+            "not_before": inspection.not_before,
+            "not_after": inspection.not_after,
+            "certificate_fingerprint": inspection.certificate_fingerprint,
+            "verification_error_code": inspection.verification_error_code,
+        }
+        proto = getattr(inspection, "protocol_version", None)
+        c_name = getattr(inspection, "cipher_name", None)
+        c_bits = getattr(inspection, "cipher_bits", None)
+        legacy_protos = tuple(getattr(inspection, "legacy_protocols_supported", ()) or ())
+        if proto is not None:
+            evidence["protocol_version"] = proto
+        if c_name is not None:
+            evidence["cipher_name"] = c_name
+        if c_bits is not None:
+            evidence["cipher_bits"] = c_bits
+        if legacy_protos:
+            evidence["legacy_protocols_supported"] = list(legacy_protos)
+
         obs = Observation(
             id=f"{ctx.run_id}-obs-tls-{uuid.uuid4().hex[:8]}",
             run_id=ctx.run_id,
             check=self.name,
             kind="tls_inspection",
-            evidence={
-                "cause": inspection.cause,
-                "trust_source": inspection.trust_source,
-                "not_before": inspection.not_before,
-                "not_after": inspection.not_after,
-                "certificate_fingerprint": inspection.certificate_fingerprint,
-                "verification_error_code": inspection.verification_error_code,
-            },
+            evidence=evidence,
             timestamp=ctx.current_iso_timestamp,
         )
         observations.append(obs)
@@ -241,4 +287,57 @@ class TLSCertCheck(Check):
             )
 
         findings.append(resolved)
+
+        deprecated_protos = [p for p in ([proto] if _is_deprecated_protocol(proto) else [])]
+        for lp in legacy_protos:
+            if _is_deprecated_protocol(lp) and lp not in deprecated_protos:
+                deprecated_protos.append(lp)
+        if deprecated_protos:
+            findings.append(
+                Finding(
+                    id=f"{ctx.run_id}-find-tls-proto-{ctx.target.hostname}-{ctx.target.port}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    status=FindingStatus.confirmed,
+                    severity=Severity.medium,
+                    confidence=Confidence.high,
+                    rationale=(
+                        f"TLS endpoint supports deprecated protocol version(s): "
+                        f"{', '.join(deprecated_protos)}; TLS 1.2 or higher is required (CWE-326)"
+                    ),
+                    verification_predicate="deprecated_tls_protocol_negotiated == True",
+                    observation_ids=[obs.id],
+                    reason_code="deprecated_tls_protocol",
+                    timestamp=ctx.current_iso_timestamp,
+                    rule_id="tls_weak_protocol",
+                    target_origin=ctx.target.origin,
+                    stable_key="tls_protocol",
+                )
+            )
+
+        weak_cipher = _weak_cipher_reason(c_name, c_bits)
+        if weak_cipher is not None:
+            bits_desc = f" ({c_bits}-bit)" if c_bits is not None else ""
+            findings.append(
+                Finding(
+                    id=f"{ctx.run_id}-find-tls-cipher-{ctx.target.hostname}-{ctx.target.port}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    status=FindingStatus.confirmed,
+                    severity=Severity.medium,
+                    confidence=Confidence.high,
+                    rationale=(
+                        f"TLS handshake negotiated weak cipher suite "
+                        f"'{c_name or 'unknown'}'{bits_desc} ({weak_cipher}) (CWE-327)"
+                    ),
+                    verification_predicate="weak_tls_cipher_negotiated == True",
+                    observation_ids=[obs.id],
+                    reason_code="weak_tls_cipher",
+                    timestamp=ctx.current_iso_timestamp,
+                    rule_id="tls_weak_cipher",
+                    target_origin=ctx.target.origin,
+                    stable_key="tls_cipher",
+                )
+            )
+
         return CheckResult(observations=observations, findings=findings)

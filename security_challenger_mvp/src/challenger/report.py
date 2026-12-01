@@ -15,7 +15,7 @@ MANDATORY_LIMITATIONS = [
     "HTTPS only; redirects not followed by default",
     "CORS preflight: evaluates OPTIONS probe with Access-Control-Request-Method: GET and Access-Control-Request-Headers: content-type; non-GET methods or custom headers not tested",
     "open-redirect probes candidate query parameters only; form/POST actions not tested",
-    "no TLS protocol-version or cipher assessment",
+    "TLS protocol-version and cipher evaluation reflects the negotiated handshake; exhaustive cipher-suite enumeration is not performed",
     "own-fixture tests only; real-world accuracy not measured",
     "Error-based detection by default. Boolean-pair and time-based blind injection run only when explicitly enabled (checks.sqli.boolean_pair_enabled / timing_probe_enabled). A rejected result is not evidence of safety.",
 ]

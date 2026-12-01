@@ -141,7 +141,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         short_description="Target allows arbitrary origin, methods, or headers in CORS preflight",
         default_level="error",
     ),
-    # TLS Certificate
+    # TLS Certificate & Transport
     "tls_certificate_validation": RuleDefinition(
         rule_id="tls_certificate_validation",
         name="TLS Certificate Validation Issue",
@@ -151,6 +151,26 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         references=("CWE-295", "OWASP-A07:2021"),
         short_description="Certificate is expired, hostname mismatched, self-signed, or untrusted",
         default_level="error",
+    ),
+    "tls_weak_protocol": RuleDefinition(
+        rule_id="tls_weak_protocol",
+        name="Deprecated TLS Protocol Version",
+        check="tls_certificate",
+        cwe="CWE-326: Inadequate Encryption Strength",
+        owasp="A02:2021 - Cryptographic Failures",
+        references=("CWE-326", "OWASP-A02:2021"),
+        short_description="TLS endpoint negotiated or supports a deprecated protocol below TLS 1.2",
+        default_level="warning",
+    ),
+    "tls_weak_cipher": RuleDefinition(
+        rule_id="tls_weak_cipher",
+        name="Weak TLS Cipher Suite",
+        check="tls_certificate",
+        cwe="CWE-327: Use of a Broken or Risky Cryptographic Algorithm",
+        owasp="A02:2021 - Cryptographic Failures",
+        references=("CWE-327", "OWASP-A02:2021"),
+        short_description="TLS handshake negotiated an obsolete or insufficient-strength cipher suite",
+        default_level="warning",
     ),
     # Open Redirect
     "open_redirect_reflection": RuleDefinition(
