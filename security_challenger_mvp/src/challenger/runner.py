@@ -466,6 +466,7 @@ def run_scan(
                     response=None,
                     config=config,
                     transport=transport,
+                    soft_404_cache=soft_404_cache,
                     now=get_time,
                 )
                 try:
@@ -814,6 +815,7 @@ def run_scan(
             config=config,
             transport=transport,
             resolver=getattr(transport, "resolver", None),
+            soft_404_cache=soft_404_cache,
             now=get_time,
         )
         try:
@@ -1009,6 +1011,7 @@ def run_scan(
                     config=config,
                     transport=None,
                     resolver=getattr(transport, "resolver", None),
+                    soft_404_cache=soft_404_cache,
                     now=get_time,
                 )
                 try:

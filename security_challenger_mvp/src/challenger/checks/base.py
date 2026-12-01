@@ -60,6 +60,17 @@ class CheckContext:
     def current_iso_timestamp(self) -> str:
         return self.now().isoformat()
 
+    def get_soft404_baseline(self) -> Any:
+        """Return the cached per-origin Soft404Baseline (or unavailable offline)."""
+        from challenger.net.soft404 import Soft404Baseline, Soft404Cache
+
+        if self.transport is None:
+            return Soft404Baseline.unavailable(self.target.origin, "")
+        cache = self.soft_404_cache
+        if cache is None:
+            cache = Soft404Cache()
+        return cache.get_or_fetch(self.target, self.transport)
+
 
 @dataclass
 class CheckResult:
