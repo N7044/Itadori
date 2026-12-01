@@ -313,7 +313,16 @@ class JWTAnalysisConfig(StrictModel):
     enabled: bool = False
 
 
-DEFAULT_GRAPHQL_PATHS: list[str] = ["/graphql", "/api/graphql", "/v1/graphql"]
+DEFAULT_GRAPHQL_PATHS: list[str] = [
+    "/graphql",
+    "/api/graphql",
+    "/v1/graphql",
+    "/v2/graphql",
+    "/gql",
+    "/api/gql",
+    "/query",
+    "/graphiql",
+]
 
 
 class GraphQLIntrospectionConfig(StrictModel):

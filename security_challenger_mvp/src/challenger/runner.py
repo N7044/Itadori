@@ -46,6 +46,8 @@ _ORIGIN_SCOPED_CHECKS = frozenset({
     "cloud_config",
     "llm_security",
     "port_scan",
+    "graphql_introspection",
+    "grpc_security",
 })
 
 # Timing-based rules whose "confirmed" verdicts can be load artifacts when

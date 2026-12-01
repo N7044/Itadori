@@ -90,3 +90,48 @@ def test_graphql_endpoint_not_found_rejected(pki):
         assert rejected[0].reason_code == "endpoint_not_found"
     finally:
         server.close()
+
+
+def test_default_graphql_paths_include_common_variants():
+    from challenger.config import DEFAULT_GRAPHQL_PATHS
+
+    for p in ("/graphql", "/api/graphql", "/v1/graphql", "/v2/graphql", "/gql", "/query"):
+        assert p in DEFAULT_GRAPHQL_PATHS
+
+
+def test_graphql_introspection_runs_once_per_origin_in_runner(monkeypatch):
+    from unittest.mock import MagicMock
+    from challenger.audit import AuditLog
+    from challenger.config import ToggleCheckConfig
+    from challenger.net.transport import NetworkResponse
+    from challenger.runner import run_scan
+
+    calls = 0
+
+    def _spy_run(self, ctx):
+        nonlocal calls
+        calls += 1
+        from challenger.checks.base import CheckResult
+        return CheckResult()
+
+    monkeypatch.setattr(GraphQLIntrospectionCheck, "run", _spy_run)
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"], allowed_ports_by_scheme={"https": [443]}),
+        checks=ChecksConfig(
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            graphql_introspection=GraphQLIntrospectionConfig(enabled=True),
+        ),
+        targets=["https://lab.test/one", "https://lab.test/two", "https://lab.test/three"],
+    )
+    transport = MagicMock(spec=PinnedTransport)
+    transport.audit_log = AuditLog()
+    transport.ssl_context_factory = None
+    transport.resolver = FakeResolver({"lab.test": ["93.184.216.34"]})
+    transport.request.return_value = NetworkResponse(status_code=200, headers=[("Content-Type", "text/html")], body=b"<html></html>", final_url="https://lab.test/")
+
+    run_scan(cfg, transport=transport, run_id="run-d8-gql")
+    assert calls == 1
