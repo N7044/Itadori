@@ -135,13 +135,14 @@ def _idor_behavior_vulnerable(method, target):
     return _resp(f"<html>order details for object {obj} total ${int(obj) * 7}</html>".encode())
 
 
-def test_idor_confirmed_when_neighbors_serve_distinct_objects():
+def test_idor_unauthenticated_distinct_neighbors_are_candidate():
     config = _config(checks={"idor": ParamProbeCheckConfig(enabled=True)})
     ctx = _ctx(config, _idor_behavior_vulnerable, baseline=_idor_behavior_vulnerable("GET", Target(scheme="https", hostname="lab.test", port=443, path="/p", query="id=100")))
     result = IDORCheck().run(ctx)
     finding = result.findings[0]
-    assert finding.status == FindingStatus.confirmed
-    assert finding.reason_code == "idor_object_reference_honored"
+    assert finding.status == FindingStatus.candidate
+    assert finding.severity is None
+    assert finding.reason_code == "idor_public_or_unknown_privacy"
     ev = result.observations[0].evidence
     assert ev["baseline_value"] == "100"
     assert {n["value"] for n in ev["neighbors"]} == {99, 101}

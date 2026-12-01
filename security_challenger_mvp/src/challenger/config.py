@@ -186,6 +186,12 @@ class ParamProbeCheckConfig(StrictModel):
     parameters: list[str] = Field(default_factory=list)
 
 
+class IDORConfig(ParamProbeCheckConfig):
+    """Numeric object-reference IDOR check with optional credentialed differential."""
+
+    auth_headers: dict[str, str] = Field(default_factory=dict)
+
+
 class PluginsConfig(StrictModel):
     directory: Path = Path("./plugins")
     enabled_plugins: list[str] = Field(default_factory=list)
@@ -483,7 +489,7 @@ class ChecksConfig(StrictModel):
     cmdi: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
     xpath_injection: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
     csrf: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
-    idor: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
+    idor: IDORConfig = Field(default_factory=IDORConfig)
     multi_account_idor: MultiAccountIDORConfig = Field(default_factory=MultiAccountIDORConfig)
     cloud_config: CloudConfigConfig = Field(default_factory=CloudConfigConfig)
     llm_security: LLMSecurityConfig = Field(default_factory=LLMSecurityConfig)
@@ -499,7 +505,6 @@ class ChecksConfig(StrictModel):
     @field_validator(
         "ssti", "lfi", "crlf_injection", "jwt_security", "nosqli",
         "host_header_injection", "xxe", "cmdi", "xpath_injection", "csrf",
-        "idor",
         mode="before",
     )
     @classmethod
@@ -508,6 +513,17 @@ class ChecksConfig(StrictModel):
             return ParamProbeCheckConfig(enabled=v)
         if isinstance(v, ToggleCheckConfig):
             return ParamProbeCheckConfig(enabled=v.enabled)
+        return v
+
+    @field_validator("idor", mode="before")
+    @classmethod
+    def coerce_idor(cls, v: object) -> object:
+        if isinstance(v, bool):
+            return IDORConfig(enabled=v)
+        if isinstance(v, ToggleCheckConfig):
+            return IDORConfig(enabled=v.enabled)
+        if isinstance(v, ParamProbeCheckConfig) and not isinstance(v, IDORConfig):
+            return IDORConfig(enabled=v.enabled, parameters=list(v.parameters))
         return v
 
     @field_validator("prober", mode="before")
