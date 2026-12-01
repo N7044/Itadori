@@ -491,13 +491,13 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
     ),
     "websocket_unauthenticated": RuleDefinition(
         rule_id="websocket_unauthenticated",
-        name="Unauthenticated WebSocket Endpoint",
+        name="Unauthenticated WebSocket Endpoint (Handshake & Echo Probe)",
         check="websocket_injection",
         cwe="CWE-306: Missing Authentication for Critical Function",
         owasp="A07:2021 - Identification and Authentication Failures",
         references=("CWE-306", "OWASP-A07:2021"),
-        short_description="WebSocket endpoint accepted an unauthenticated upgrade handshake; message reflection proves server-side processing of client frames",
-        default_level="error",
+        short_description="WebSocket endpoint accepted an unauthenticated upgrade handshake and optionally echoed an inert marker frame; handshake/echo probe only, no payload injection tested",
+        default_level="note",
     ),
     "grpc_reflection_enabled": RuleDefinition(
         rule_id="grpc_reflection_enabled",
