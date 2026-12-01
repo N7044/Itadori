@@ -12,7 +12,13 @@ from challenger.config import (
     ScopeConfig,
 )
 from challenger.models import FindingStatus
+from challenger.net.soft404 import Soft404Cache
 from challenger.net.transport import NetworkResponse, Target
+from tests.fixtures.credibility_servers import (
+    CatchAllSPATransport,
+    JsonEchoTransport,
+    PublicResourceTransport,
+)
 
 
 class StubTransport:
@@ -106,3 +112,68 @@ def test_no_endpoints_rejected():
 def test_disabled_by_default():
     result = LLMSecurityCheck().run(_ctx("injectable", enabled=False))
     assert result.findings == [] and result.observations == []
+
+
+def test_catchall_spa_filtered_to_rejected_no_endpoints(
+    catchall_spa_transport: CatchAllSPATransport,
+):
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(llm_security=LLMSecurityConfig(enabled=True)),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-llm-spa",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=catchall_spa_transport,
+        soft_404_cache=Soft404Cache(),
+    )
+    result = LLMSecurityCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in result.findings)
+    assert len(result.findings) == 1
+    assert result.findings[0].status == FindingStatus.rejected
+    assert result.findings[0].reason_code == "no_llm_endpoints_found"
+
+
+def test_json_echo_endpoint_is_inconclusive_never_confirmed(
+    json_echo_transport: JsonEchoTransport,
+):
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(llm_security=LLMSecurityConfig(enabled=True, endpoints=["/api/chat"])),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-llm-echo",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=json_echo_transport,
+        soft_404_cache=Soft404Cache(),
+    )
+    result = LLMSecurityCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in result.findings)
+    assert any(f.status == FindingStatus.inconclusive for f in result.findings)
+
+
+def test_public_resource_never_confirmed(public_resource_transport: PublicResourceTransport):
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(llm_security=LLMSecurityConfig(enabled=True)),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-llm-pub",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=public_resource_transport,
+        soft_404_cache=Soft404Cache(),
+    )
+    result = LLMSecurityCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in result.findings)
