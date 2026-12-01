@@ -12,9 +12,10 @@ class XSSReflectedCheck(Check):
 
     SAFETY & OPERATIONAL GUARANTEES:
     - Disabled by default; requires explicit opt-in (checks.xss.enabled) and authorization.acknowledged.
-    - INERT PAYLOADS ONLY: Probes send unique synthetic XML/HTML markers (e.g. <challenger-xss-{token}>).
+    - INERT PAYLOADS ONLY: Probes send unique synthetic XML/HTML markers (e.g. <challenger-xss-{token}>)
+      or inert non-executable attribute probes (data-ch-xss).
     - NEVER sends executable JavaScript, event handlers (onload, onerror), or exploit payloads.
-    - Detection is purely syntactic: checks whether the inert marker is reflected unescaped in response.
+    - Detection is purely syntactic: checks whether the inert marker is reflected unescaped (reflection, not execution).
     - Context classifier differentiates script context (High severity) from attribute/HTML context (Medium severity).
     - Strictly tests parameters present in target query string or explicitly listed in config.
     - Evidence captures only the marker, parameter name, classified context, and max 200 chars of surrounding snippet.
@@ -23,6 +24,40 @@ class XSSReflectedCheck(Check):
 
     name: str = "xss"
     required: bool = False
+    _DISCLAIMER = (
+        "Script execution is not tested; this finding shows unescaped reflection only. "
+        "Evidence is reflection, not execution."
+    )
+
+    @staticmethod
+    def _build_probe_target(ctx: CheckContext, param: str, value: str) -> Target:
+        existing_qsl = (
+            urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
+            if ctx.target.query
+            else []
+        )
+        has_param = False
+        new_qsl: list[tuple[str, str]] = []
+        for k, v in existing_qsl:
+            if k == param:
+                new_qsl.append((k, value))
+                has_param = True
+            else:
+                new_qsl.append((k, v))
+        if not has_param:
+            new_qsl.append((param, value))
+        return Target(
+            scheme=ctx.target.scheme,
+            hostname=ctx.target.hostname,
+            port=ctx.target.port,
+            path=ctx.target.path,
+            query=urllib.parse.urlencode(new_qsl),
+        )
+
+    @staticmethod
+    def _inside_html_tag(html_text: str, index: int) -> bool:
+        before = html_text[:index]
+        return before.rfind("<") > before.rfind(">") and before.rfind("<") != -1
 
     def run(self, ctx: CheckContext) -> CheckResult:
         if not getattr(ctx.config.checks, "xss", None) or not ctx.config.checks.xss.enabled:
@@ -99,31 +134,7 @@ class XSSReflectedCheck(Check):
             token = uuid.uuid4().hex[:8]
             marker = f"<challenger-xss-{token}>"
 
-            # Build query with marker
-            existing_qsl = (
-                urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
-                if ctx.target.query
-                else []
-            )
-            has_param = False
-            new_qsl: list[tuple[str, str]] = []
-            for k, v in existing_qsl:
-                if k == param:
-                    new_qsl.append((k, marker))
-                    has_param = True
-                else:
-                    new_qsl.append((k, v))
-            if not has_param:
-                new_qsl.append((param, marker))
-
-            probe_query = urllib.parse.urlencode(new_qsl)
-            probe_target = Target(
-                scheme=ctx.target.scheme,
-                hostname=ctx.target.hostname,
-                port=ctx.target.port,
-                path=ctx.target.path,
-                query=probe_query,
-            )
+            probe_target = self._build_probe_target(ctx, param, marker)
 
             try:
                 probe_resp = ctx.transport.request("GET", probe_target)
@@ -203,7 +214,7 @@ class XSSReflectedCheck(Check):
                             rationale=(
                                 f"Inert probe marker for parameter '{param}' was reflected in non-HTML response "
                                 f"({ct_raw or 'missing Content-Type'}); not an executable HTML context. "
-                                "Script execution is not tested; this finding shows unescaped reflection only."
+                                f"{self._DISCLAIMER}"
                             ),
                             verification_predicate="content_type_is_html == False",
                             observation_ids=[obs_id],
@@ -217,7 +228,7 @@ class XSSReflectedCheck(Check):
                 else:
                     # Unescaped reflection detected in HTML context
                     before = body_text[:idx].lower()
-                    disclaimer = "Script execution is not tested; this finding shows unescaped reflection only."
+                    disclaimer = self._DISCLAIMER
 
                     # Context classification
                     last_script_open = before.rfind("<script")
@@ -324,6 +335,97 @@ class XSSReflectedCheck(Check):
                 is_escaped = any(ev in body_text for ev in escaped_variants) or (
                     token in body_text and marker not in body_text
                 )
+
+                # Attribute-context breakout probe when token appears escaped inside an HTML tag
+                attr_confirmed_finding: Finding | None = None
+                if is_escaped and is_html_content_type and token in body_text:
+                    tok_idx = body_text.find(token)
+                    if tok_idx != -1 and self._inside_html_tag(body_text, tok_idx):
+                        for attr_probe in (
+                            f'" data-ch-xss="{token}',
+                            f"' data-ch-xss='{token}",
+                        ):
+                            try:
+                                attr_resp = ctx.transport.request(
+                                    "GET", self._build_probe_target(ctx, param, attr_probe)
+                                )
+                            except Exception:
+                                continue
+                            attr_ct_hdrs = attr_resp.get_all("content-type")
+                            attr_ct = attr_ct_hdrs[0].split(";")[0].strip().lower() if attr_ct_hdrs else ""
+                            if attr_ct not in ("text/html", "application/xhtml+xml"):
+                                continue
+                            attr_body = attr_resp.body.decode("utf-8", errors="replace")
+                            aidx = attr_body.find(attr_probe)
+                            if aidx != -1 and self._inside_html_tag(attr_body, aidx):
+                                snip = attr_body[max(0, aidx - 50) : min(len(attr_body), aidx + len(attr_probe) + 50)][:200]
+                                obs = Observation(
+                                    id=obs_id,
+                                    run_id=ctx.run_id,
+                                    check=self.name,
+                                    kind="xss_reflection_detected",
+                                    evidence={
+                                        "parameter": param,
+                                        "marker": attr_probe,
+                                        "context": "attribute",
+                                        "content_type": attr_ct,
+                                        "surrounding_snippet": snip,
+                                    },
+                                    timestamp=ctx.current_iso_timestamp,
+                                )
+                                observations.append(obs)
+                                final_status = FindingStatus.confirmed
+                                severity = Severity.medium
+                                final_reason = "xss_attribute_context_reflection"
+                                final_rationale = (
+                                    f"Inert attribute-context probe for parameter '{param}' broke out of an "
+                                    f"HTML attribute via unescaped quote reflection (context=attribute). {self._DISCLAIMER}"
+                                )
+                                verification_cfg = getattr(ctx.config, "verification", None)
+                                if verification_cfg is not None and verification_cfg.refute_votes_enabled:
+                                    from challenger.verification import RefuteVerdict, run_refute_votes
+
+                                    outcome = run_refute_votes(
+                                        ctx,
+                                        param=param,
+                                        signal_fn=lambda r, ap=attr_probe: ap in r.body.decode("utf-8", errors="replace"),
+                                        retries=verification_cfg.retries,
+                                        backoff_seconds=verification_cfg.backoff_seconds,
+                                    )
+                                    obs.evidence["refute_votes"] = [
+                                        {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
+                                        for v in outcome.votes
+                                    ]
+                                    if outcome.verdict is RefuteVerdict.REFUTED:
+                                        final_status = FindingStatus.rejected
+                                        severity = None
+                                        final_reason = "xss_refute_vote_reproduced"
+                                    elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
+                                        final_status = FindingStatus.inconclusive
+                                        severity = None
+                                        final_reason = "xss_target_unhealthy"
+                                attr_confirmed_finding = Finding(
+                                    id=finding_id,
+                                    run_id=ctx.run_id,
+                                    check=self.name,
+                                    status=final_status,
+                                    severity=severity,
+                                    confidence=Confidence.high,
+                                    rationale=final_rationale,
+                                    verification_predicate="attribute_breakout_reflected_unescaped == True",
+                                    observation_ids=[obs_id],
+                                    reason_code=final_reason,
+                                    timestamp=ctx.current_iso_timestamp,
+                                    rule_id="xss_reflected",
+                                    target_origin=ctx.target.origin,
+                                    stable_key=stable_key,
+                                )
+                                findings.append(attr_confirmed_finding)
+                                break
+
+                if attr_confirmed_finding is not None:
+                    continue
+
                 reason_code = "xss_marker_escaped" if is_escaped else "xss_marker_not_reflected"
                 rationale = (
                     f"Probe marker for parameter '{param}' was properly sanitized or escaped in response"
@@ -476,7 +578,10 @@ class XSSReflectedCheck(Check):
                                     status=FindingStatus.confirmed,
                                     severity=severity,
                                     confidence=Confidence.high,
-                                    rationale=f"Inert marker submitted to '{form_ep}' was stored and reflected unescaped in {ctx_desc} on readback page '{readback_url}'. Script execution was not tested. (CWE-79)",
+                                    rationale=(
+                                        f"Inert marker submitted to '{form_ep}' was stored and reflected unescaped in "
+                                        f"{ctx_desc} on readback page '{readback_url}'. {self._DISCLAIMER} (CWE-79)"
+                                    ),
                                     verification_predicate="stored_marker_reflected_unescaped == True",
                                     observation_ids=[obs.id],
                                     reason_code="stored_xss_marker_reflected",

@@ -182,7 +182,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         cwe="CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
         owasp="A03:2021 - Injection",
         references=("CWE-79", "OWASP-A03:2021"),
-        short_description="Inert probe marker was reflected unescaped in HTTP response. Script execution is not tested; this finding shows unescaped reflection only.",
+        short_description="Inert probe marker was reflected unescaped in HTTP response. Script execution is not tested; this finding shows unescaped reflection only. Evidence is reflection, not execution.",
         default_level="warning",
         display_name="Reflected HTML injection (marker reflection)",
     ),
@@ -465,7 +465,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         cwe="CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
         owasp="A03:2021 - Injection",
         references=("CWE-79", "OWASP-A03:2021"),
-        short_description="Inert marker submitted via form was reflected unescaped in read-back page response",
+        short_description="Inert marker submitted via form was reflected unescaped in read-back page response (reflection, not execution)",
         default_level="error",
     ),
     # Session security / IDOR (Wave F)

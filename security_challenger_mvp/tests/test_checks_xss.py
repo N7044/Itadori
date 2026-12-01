@@ -337,4 +337,79 @@ def test_xss_wording_and_disclaimer():
     assert rule.name == "Reflected HTML injection (marker reflection)"
     assert rule.display_name == "Reflected HTML injection (marker reflection)"
     assert "Script execution is not tested; this finding shows unescaped reflection only." in rule.short_description
+    assert "reflection, not execution" in rule.short_description.lower()
+
+
+def test_xss_attribute_breakout_confirmed_when_angles_escaped_but_quote_unescaped():
+    import urllib.parse
+    from unittest.mock import MagicMock
+    from challenger.net.transport import NetworkResponse, PinnedTransport
+
+    for quote_char in ('"', "'"):
+        transport = MagicMock(spec=PinnedTransport)
+
+        def _req(method, target, _qc=quote_char, **kw):
+            val = urllib.parse.parse_qs(target.query).get("q", [""])[0]
+            escaped = val.replace("<", "&lt;").replace(">", "&gt;")
+            body = f'<html><body><input type="text" value={_qc}{escaped}{_qc}></body></html>'.encode()
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html")],
+                body=body,
+                final_url="https://lab.test/search",
+            )
+
+        transport.request.side_effect = _req
+        cfg = make_config(443, enabled=True, params=["q"])
+        ctx = CheckContext(
+            run_id="run-d3-attr",
+            target=Target("https", "lab.test", 443, "/search", "q=hello"),
+            response=None,
+            config=cfg,
+            transport=transport,
+        )
+        res = XSSReflectedCheck().run(ctx)
+        f = res.findings[0]
+        assert f.status == FindingStatus.confirmed, f"quote={quote_char} got {f}"
+        assert f.severity == Severity.medium
+        assert f.reason_code == "xss_attribute_context_reflection"
+        assert "reflection, not execution" in f.rationale.lower()
+        assert res.observations[-1].evidence["context"] == "attribute"
+
+
+def test_xss_attribute_probe_rejected_when_outside_tag_or_quotes_escaped():
+    import html
+    import urllib.parse
+    from unittest.mock import MagicMock
+    from challenger.net.transport import NetworkResponse, PinnedTransport
+
+    for mode in ("outside_tag", "quotes_escaped"):
+        transport = MagicMock(spec=PinnedTransport)
+
+        def _req(method, target, _mode=mode, **kw):
+            val = urllib.parse.parse_qs(target.query).get("q", [""])[0]
+            if _mode == "outside_tag":
+                safe = val.replace("<", "&lt;").replace(">", "&gt;")
+                body = f"<html><body><p>You searched: {safe}</p></body></html>".encode()
+            else:
+                safe = html.escape(val, quote=True)
+                body = f'<html><body><input value="{safe}"></body></html>'.encode()
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html")],
+                body=body,
+                final_url="https://lab.test/search",
+            )
+
+        transport.request.side_effect = _req
+        cfg = make_config(443, enabled=True, params=["q"])
+        ctx = CheckContext(
+            run_id=f"run-d3-{mode}",
+            target=Target("https", "lab.test", 443, "/search", "q=hello"),
+            response=None,
+            config=cfg,
+            transport=transport,
+        )
+        res = XSSReflectedCheck().run(ctx)
+        assert res.findings[0].status == FindingStatus.rejected, f"mode={mode} got {res.findings[0]}"
 
