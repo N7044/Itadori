@@ -88,7 +88,7 @@ _CHECK_BLOCKS: list[tuple[str, list[str]]] = [
     ("race_condition", ["path: null", "method: POST", "requests: 5", "expect_single_success: false"]),
     ("cache_deception", []),
     ("reset_poisoning", ["username_value: test@example.com"]),
-    ("dom_xss", ["parameters: []", "probe_hash: true"]),
+    ("dom_xss", ["parameters: [q, search, query, name, next, callback]", "probe_hash: true"]),
     ("multi_account_idor", ["path: null", "account_a_headers: {}", "account_b_headers: {}"]),
     ("llm_security", ["endpoints: []", "canary_probe: true", "leakage_probe: true"]),
 ]
@@ -170,6 +170,33 @@ def is_playwright_chromium_available() -> bool:
         if any(base.glob("chromium-*")) or any(base.glob("chromium_headless_shell-*")):
             return True
     return False
+
+
+def custom_config_warnings(target: str, checks: list[str]) -> list[str]:
+    """Return user-visible warnings when forged check defaults make a check a no-op."""
+    cleaned = (target or "").strip()
+    if cleaned and "://" not in cleaned:
+        cleaned = "https://" + cleaned
+    port = 443
+    try:
+        parsed = urlsplit(cleaned)
+        if parsed.port:
+            port = parsed.port
+    except ValueError:
+        port = 443
+    selected = {_UI_TO_CONFIG_CHECK.get(c, c) for c in (checks or [])}
+    warnings: list[str] = []
+    if "cloud_config" in selected:
+        warnings.append(
+            "cloud_config defaults keep enumerate_buckets=false and probe_metadata=false — "
+            "the check will be a no-op until you enable one of those flags in the generated YAML."
+        )
+    if "port_scan" in selected and port == 443:
+        warnings.append(
+            "port_scan defaults to ports=[443], which matches the target web port only — "
+            "the check will be a no-op until you clear ports: [] for common defaults or add non-web ports."
+        )
+    return warnings
 
 
 def build_custom_config(
@@ -268,9 +295,19 @@ def build_custom_config(
         "",
         "checks:",
     ])
+    warnings = custom_config_warnings(target_url, sorted(selected))
+    for w in warnings:
+        _logger.warning(w)
+    warn_by_check = {
+        "cloud_config": next((w for w in warnings if w.startswith("cloud_config")), None),
+        "port_scan": next((w for w in warnings if w.startswith("port_scan")), None),
+    }
+
     for key, extra in _CHECK_BLOCKS:
         lines.append(f"  {key}:")
         lines.append(f"    enabled: {str(key in selected).lower()}")
+        if key in warn_by_check and warn_by_check[key]:
+            lines.append(f"    # WARNING: {warn_by_check[key]}")
         for opt in extra:
             lines.append(f"    {opt}")
     headless = is_playwright_chromium_available()

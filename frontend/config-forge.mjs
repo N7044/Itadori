@@ -81,7 +81,7 @@ const CHECK_BLOCKS = [
                       'expect_single_success: false']],
   ['cache_deception', []],
   ['reset_poisoning', ['username_value: test@example.com']],
-  ['dom_xss', ['parameters: []', 'probe_hash: true']],
+  ['dom_xss', ['parameters: [q, search, query, name, next, callback]', 'probe_hash: true']],
   ['multi_account_idor', ['path: null', 'account_a_headers: {}',
                           'account_b_headers: {}']],
   ['llm_security', ['endpoints: []', 'canary_probe: true', 'leakage_probe: true']],
@@ -206,8 +206,26 @@ export function buildConfig(target, checks, limits) {
     '',
     'checks:',
   );
+  const warnings = [];
+  if (selected.has('cloud_config')) {
+    const w = 'cloud_config defaults keep enumerate_buckets=false and probe_metadata=false — the check will be a no-op until you enable one of those flags in the generated YAML.';
+    warnings.push(w);
+    console.warn(`[config-forge] WARNING: ${w}`);
+  }
+  if (selected.has('port_scan') && port === 443) {
+    const w = 'port_scan defaults to ports=[443], which matches the target web port only — the check will be a no-op until you clear ports: [] or add non-web ports.';
+    warnings.push(w);
+    console.warn(`[config-forge] WARNING: ${w}`);
+  }
   for (const [key, extra] of CHECK_BLOCKS) {
     lines.push(`  ${key}:`, `    enabled: ${selected.has(key)}`);
+    if (key === 'cloud_config' && selected.has('cloud_config')) {
+      lines.push(`    # WARNING: ${warnings[0]}`);
+    }
+    if (key === 'port_scan' && selected.has('port_scan') && port === 443) {
+      const pw = warnings.find((x) => x.startsWith('port_scan'));
+      if (pw) lines.push(`    # WARNING: ${pw}`);
+    }
     for (const opt of extra) lines.push(`    ${opt}`);
   }
   const headless = isPlaywrightChromiumAvailable();
@@ -265,7 +283,7 @@ export function buildConfig(target, checks, limits) {
     `  - ${targetUrl}`,
     '',
   );
-  return { fname, yaml: lines.join('\n') };
+  return { fname, yaml: lines.join('\n'), warnings };
 }
 
 function sendJson(res, status, obj) {
@@ -604,6 +622,9 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
       let out;
       try { out = JSON.parse(up.body); } catch { out = { raw: up.body.slice(0, 500) }; }
       out.config = forged.fname;
+      if (Array.isArray(forged.warnings) && forged.warnings.length && !Array.isArray(out.warnings)) {
+        out.warnings = forged.warnings;
+      }
       sendJson(res, up.status, out);
     } catch (e) {
       sendJson(res, 502, {

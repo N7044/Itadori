@@ -224,3 +224,63 @@ def test_node_config_forge_sets_headless_and_timing_reverify(tmp_path):
     assert parsed_miss["crawler"]["headless"] is False
     assert parsed_miss["verification"]["timing_reverify_enabled"] is True
     assert "spa coverage" in res_miss.stderr.lower()
+
+
+def test_ui_forge_dom_xss_sensible_defaults_and_noop_warnings(caplog):
+    with caplog.at_level(logging.WARNING):
+        _, yaml_text = build_custom_config(
+            "https://example.com/",
+            ["dom_xss", "cloud_config", "port_scan"],
+            {"concurrency": 4, "rate": 2},
+        )
+    parsed = yaml.safe_load(yaml_text)
+    dom_params = parsed["checks"]["dom_xss"]["parameters"]
+    assert isinstance(dom_params, list) and len(dom_params) >= 4
+    assert "q" in dom_params and "search" in dom_params
+
+    # Visible YAML + logger warnings for cloud_config and port_scan no-ops
+    lower_yaml = yaml_text.lower()
+    assert "# warning:" in lower_yaml
+    assert "cloud_config" in lower_yaml and "no-op" in lower_yaml
+    assert "port_scan" in lower_yaml
+    log_msgs = " ".join(r.message.lower() for r in caplog.records)
+    assert "cloud_config" in log_msgs and "no-op" in log_msgs
+    assert "port_scan" in log_msgs and "no-op" in log_msgs
+
+    from challenger.ui_forge import custom_config_warnings
+
+    warnings = custom_config_warnings("https://example.com/", ["cloud_config", "port_scan"])
+    assert any("cloud_config" in w.lower() for w in warnings)
+    assert any("port_scan" in w.lower() for w in warnings)
+
+
+def test_node_forge_dom_xss_defaults_and_noop_warnings_and_scan_ui():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    repo_root = Path(__file__).resolve().parents[2]
+    forge_path = repo_root / "frontend" / "config-forge.mjs"
+    res = subprocess.run(
+        [
+            node, "--input-type=module", "-e",
+            f"import {{ buildConfig }} from {json.dumps(forge_path.as_uri())}; "
+            "const out = buildConfig('https://example.com/', ['dom_xss', 'cloud_config', 'port_scan'], {concurrency: 4, rate: 2}); "
+            "console.log(JSON.stringify({yaml: out.yaml, warnings: out.warnings || []}));",
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    payload = json.loads(res.stdout)
+    parsed = yaml.safe_load(payload["yaml"])
+    dom_params = parsed["checks"]["dom_xss"]["parameters"]
+    assert isinstance(dom_params, list) and len(dom_params) >= 4
+    assert "q" in dom_params
+
+    warnings = payload["warnings"]
+    assert any("cloud_config" in w.lower() for w in warnings)
+    assert any("port_scan" in w.lower() for w in warnings)
+    assert "cloud_config" in res.stderr.lower()
+    assert "port_scan" in res.stderr.lower()
+
+    scan_jsx = (repo_root / "frontend" / "src" / "pages" / "Scan.jsx").read_text(encoding="utf-8")
+    assert "job.warnings" in scan_jsx
+    assert "cloud_config" in scan_jsx and "port_scan" in scan_jsx

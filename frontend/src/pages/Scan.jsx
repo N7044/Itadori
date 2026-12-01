@@ -92,6 +92,23 @@ export default function Scan() {
       document.getElementById('armedCount').innerHTML = `<b>${selected.size}</b> / ${ALL_CHECKS.length} techniques armed`;
       document.getElementById('armAllToggle').textContent =
         selected.size === ALL_CHECKS.length ? 'disarm all' : `arm all ${ALL_CHECKS.length}`;
+      const warnEl = document.getElementById('forgeWarnBanner');
+      if (warnEl) {
+        const notes = [];
+        if (selected.has('cloud_config')) {
+          notes.push('cloud_config: UI-forge defaults leave enumerate_buckets=false and probe_metadata=false (no-op unless enabled in YAML).');
+        }
+        if (selected.has('port_scan')) {
+          notes.push('port_scan: UI-forge defaults set ports=[443], matching HTTPS port 443 only (no-op unless cleared to [] or set to non-web ports).');
+        }
+        if (notes.length) {
+          warnEl.textContent = '⚠ ' + notes.join(' · ');
+          warnEl.style.display = 'block';
+        } else {
+          warnEl.textContent = '';
+          warnEl.style.display = 'none';
+        }
+      }
       validate();
     }
     on(document.getElementById('armAllToggle'), 'click', () => {
@@ -562,6 +579,7 @@ export default function Scan() {
         log('m-info', '▸', `live mode — forging config for ${target} · ${selected.size} of ${ALL_CHECKS.length} techniques armed · ${lim.rate} req/s · ${lim.concurrency}x concurrency`);
         const job = await API.launchCustom(target, [...selected], lim);
         log('m-ok', '✓', `config ${job.config} forged in the background · job ${job.job_id} accepted — streaming log`);
+        (job.warnings || []).forEach((w) => log('m-warn', '!', w));
 
         let seen = 0;
         const poll = async () => {
@@ -1554,6 +1572,7 @@ export default function Scan() {
           <div className="panel">
             <div className="p-label"><span className="kj">術</span>Techniques to arm<button className="ph-toggle" id="armAllToggle" style={{ marginLeft: 'auto' }}></button></div>
             <div className="phase-grid" id="phaseGrid"></div>
+            <div className="url-err" id="forgeWarnBanner" style={{ display: 'none', color: '#b45309', marginTop: 10 }}></div>
             <div className="deploy-row">
               <button id="deployBtn" disabled><span className="kj">展開</span>Deploy Domain</button>
               <span id="armedCount"><b>0</b> / 46 techniques armed</span>

@@ -50,6 +50,7 @@ from challenger.ui_forge import (
     UiJobManager,
     UploadStore,
     build_custom_config,
+    custom_config_warnings,
 )
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
@@ -2161,6 +2162,10 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 (self.scan_jobs.cwd / fname).write_text(yaml_text, encoding="utf-8")
                 job = self.scan_jobs.start(fname, owner=principal.username)
                 job["config"] = fname
+                job["warnings"] = custom_config_warnings(
+                    str(body.get("target") or ""),
+                    list(body.get("checks") or []),
+                )
                 self._json(job, status=201)
                 return
 
