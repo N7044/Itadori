@@ -363,6 +363,8 @@ function applySideWeaponReport(reportJson, fallbackId) {
   RUN.finishedAt = reportJson.finished_at || null;
   RUN.duration = stats.duration_seconds != null ? formatSeconds(stats.duration_seconds) : '—';
   RUN.checks = stats.files_scanned || stats.sink_rules || stats.blades_planned || reportJson.rules_loaded || reportJson.commits_scanned || mapped.length || 0;
+  RUN.checksWithFindings = null;
+  RUN.checkCoverage = null;
   RUN.toolVersion = reportJson.tool || (reportJson.commits_scanned != null ? 'challenger-git-scan' : null);
   RUN.isSideWeapon = true;
   RUN.limitations = Array.isArray(reportJson.notes) && reportJson.notes.length
@@ -455,6 +457,7 @@ function applyRunData(runObj, findingsList, observationsList) {
   RUN.duration = formatDuration(runObj.started_at, runObj.finished_at);
   RUN.checks = enabledChecks != null ? enabledChecks : (uniqueChecks.size || mapped.length || 0);
   RUN.checksWithFindings = uniqueChecks.size;
+  RUN.checkCoverage = cfg.check_coverage || null;
   RUN.toolVersion = runObj.tool_version || null;
   RUN.limitations = Array.isArray(runObj.limitations) ? runObj.limitations : [];
   RUN.configSummary = cfg;

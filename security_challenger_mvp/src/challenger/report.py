@@ -5,6 +5,7 @@ import jinja2
 from pydantic import Field
 
 from challenger.audit import AuditEvent
+from challenger.check_coverage import CHECK_STATUS_LABELS, CHECK_STATUS_ORDER, coverage_from_report_parts
 from challenger.config import StrictModel
 from challenger.killchain import OUT_OF_SCOPE_PHASES, PHASE_ORDER, phase_for_check
 from challenger.models import Finding, FindingStatus, Observation
@@ -196,6 +197,33 @@ def _report_kill_chain(report: ScanReport) -> dict[str, Any]:
     }
 
 
+def _report_check_coverage(report: ScanReport) -> dict[str, Any]:
+    cov = coverage_from_report_parts(
+        config_summary=report.config_summary,
+        kill_chain=report.kill_chain,
+        findings=report.findings,
+        observations=report.observations,
+    )
+    groups: list[dict[str, Any]] = []
+    entries = cov.get("checks") or []
+    counts = cov.get("counts") or {}
+    for status_key in CHECK_STATUS_ORDER:
+        items = [c for c in entries if c.get("status") == status_key]
+        groups.append(
+            {
+                "key": status_key,
+                "label": CHECK_STATUS_LABELS[status_key],
+                "count": counts.get(status_key, len(items)),
+                "items": items,
+            }
+        )
+    return {
+        "counts": counts,
+        "checks": entries,
+        "groups": groups,
+    }
+
+
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -299,6 +327,29 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         {% if data.get('checks_run') %} — ran: {{ data.get('checks_run', []) | join(', ') }}{% endif %}
         {% if data.get('checks_skipped') %} — gated: {{ data.get('checks_skipped', []) | join(', ') }}{% endif %}
     </div>
+    {% endfor %}
+
+    <h2>Check Coverage</h2>
+    <div class="detail-row">
+        {% for grp in check_coverage.get('groups', []) %}
+        <strong>{{ grp.label }}:</strong> {{ grp.count }}{% if not loop.last %} &middot; {% endif %}
+        {% endfor %}
+    </div>
+    {% for grp in check_coverage.get('groups', []) %}
+    {% if grp['items'] %}
+    <div class="detail-row">
+        <strong>{{ grp.label }} ({{ grp.count }}):</strong>
+        {% if grp['key'] == 'needs_setup' %}
+        <ul>
+            {% for item in grp['items'] %}
+            <li><code>{{ item.check }}</code>{% if item.detail %} &mdash; {{ item.detail }}{% endif %}{% if item.setup_hint %} (<strong>Setup:</strong> {{ item.setup_hint }}){% endif %}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        {{ grp['items'] | map(attribute='check') | join(', ') }}
+        {% endif %}
+    </div>
+    {% endif %}
     {% endfor %}
 
     {% if kill_chain.get('attack_chains') %}
@@ -458,6 +509,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
 
     effective_label = benchmark_label or report.config_summary.get("benchmark_label")
     kill_chain = _report_kill_chain(report)
+    check_coverage = _report_check_coverage(report)
     enrichment = _enrichment_payload(report)
     obs_map = {o.id: o for o in report.observations}
     exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
@@ -469,6 +521,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
         observations_evidence_json=obs_evidence_json,
         benchmark_label=effective_label,
         kill_chain=kill_chain,
+        check_coverage=check_coverage,
         enrichment=enrichment,
         exploitable_by_anyone=exploitable_by_anyone,
         known_vuln_candidates=known_vuln_candidates,
@@ -578,6 +631,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
     error_findings: list[dict[str, Any]] = []
     kill_chain = _report_kill_chain(report)
     attack_chains = kill_chain.get("attack_chains") or []
+    check_coverage = _report_check_coverage(report)
     enrichment = _enrichment_payload(report)
     obs_map = {o.id: o for o in report.observations}
 
@@ -666,6 +720,10 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "inconclusive_findings": inconclusive_findings,
                     "error_findings": error_findings,
                     "attack_chains": attack_chains,
+                    "check_coverage": {
+                        "counts": check_coverage["counts"],
+                        "checks": check_coverage["checks"],
+                    },
                     "intelligence_enrichment": enrichment,
                 },
             }
@@ -928,6 +986,29 @@ def write_pdf(
     story.append(Paragraph(targets_text, body_style))
     story.append(Spacer(1, 10))
 
+    # Check Coverage
+    check_coverage = _report_check_coverage(report)
+    story.append(Paragraph("Check Coverage", h2_style))
+    summary_parts = " | ".join(
+        f"<b>{_safe_text(grp['label'])}:</b> {grp['count']}"
+        for grp in check_coverage.get("groups", [])
+    )
+    story.append(Paragraph(summary_parts, body_style))
+    for grp in check_coverage.get("groups", []):
+        items = grp.get("items") or []
+        if not items:
+            continue
+        if grp["key"] == "needs_setup":
+            story.append(Paragraph(f"<b>{_safe_text(grp['label'])} ({grp['count']}):</b>", body_style))
+            for item in items:
+                hint = f" (Setup: {_safe_text(item['setup_hint'])})" if item.get("setup_hint") else ""
+                detail = f" - {_safe_text(item['detail'])}" if item.get("detail") else ""
+                story.append(Paragraph(f"- <code>{_safe_text(item['check'])}</code>{detail}{hint}", body_style))
+        else:
+            names = ", ".join(_safe_text(item["check"]) for item in items)
+            story.append(Paragraph(f"<b>{_safe_text(grp['label'])} ({grp['count']}):</b> {names}", body_style))
+    story.append(Spacer(1, 10))
+
     # Demonstrated Attack Chains
     kill_chain = _report_kill_chain(report)
     attack_chains = kill_chain.get("attack_chains") or []
@@ -1154,6 +1235,27 @@ def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -
             lines.append(f"| {phase_name} | {checks_run} | {checks_skipped} | {finding_total} |")
         lines.append("")
 
+    check_coverage = _report_check_coverage(report)
+    lines.append("## Check Coverage")
+    cov_summary = " · ".join(f"**{grp['label']}:** {grp['count']}" for grp in check_coverage.get("groups", []))
+    lines.append(cov_summary)
+    lines.append("")
+    for grp in check_coverage.get("groups", []):
+        items = grp.get("items") or []
+        if not items:
+            continue
+        title = "Needs Setup" if grp["key"] == "needs_setup" else grp["label"]
+        if grp["key"] == "needs_setup":
+            lines.append(f"### {title} ({grp['count']})")
+            for item in items:
+                detail = f" — {item['detail']}" if item.get("detail") else ""
+                hint = f" (Setup: {item['setup_hint']})" if item.get("setup_hint") else ""
+                lines.append(f"- `{item['check']}`{detail}{hint}")
+        else:
+            names = ", ".join(f"`{item['check']}`" for item in items)
+            lines.append(f"- **{title} ({grp['count']}):** {names}")
+    lines.append("")
+
     attack_chains = kill_chain.get("attack_chains") or []
     if attack_chains:
         lines.append(f"## Demonstrated Attack Chains ({len(attack_chains)})")
@@ -1335,6 +1437,26 @@ def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str
             finding_total = sum(finding_counts.values()) if isinstance(finding_counts, dict) else 0
             lines.append(f"  {phase_name}: run=[{run_list}] skipped=[{skipped_list}] findings={finding_total}")
         lines.append("-" * 80)
+
+    check_coverage = _report_check_coverage(report)
+    lines.append("CHECK COVERAGE:")
+    cov_summary = " | ".join(f"{grp['label']}: {grp['count']}" for grp in check_coverage.get("groups", []))
+    lines.append(f"  {cov_summary}")
+    for grp in check_coverage.get("groups", []):
+        items = grp.get("items") or []
+        if not items:
+            continue
+        title = "Needs Setup" if grp["key"] == "needs_setup" else grp["label"]
+        if grp["key"] == "needs_setup":
+            lines.append(f"  {title} ({grp['count']}):")
+            for item in items:
+                detail = f" - {item['detail']}" if item.get("detail") else ""
+                hint = f" (Setup: {item['setup_hint']})" if item.get("setup_hint") else ""
+                lines.append(f"    * {item['check']}{detail}{hint}")
+        else:
+            names = ", ".join(item["check"] for item in items)
+            lines.append(f"  {title} ({grp['count']}): {names}")
+    lines.append("-" * 80)
 
     attack_chains = kill_chain.get("attack_chains") or []
     if attack_chains:

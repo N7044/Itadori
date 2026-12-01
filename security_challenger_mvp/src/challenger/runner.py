@@ -1167,6 +1167,23 @@ def run_scan(
 
     # Build safe config summary (NO secrets, NO tokens)
     executed_checks = sorted(execution_order)
+    skipped_checks = sorted(
+        {
+            chk_name
+            for phase_data in kill_chain_phases.values()
+            for chk_name in phase_data.get("checks_skipped", [])
+        }
+    )
+    from challenger.check_coverage import build_check_coverage
+
+    check_coverage = build_check_coverage(
+        config,
+        executed_checks=executed_checks,
+        skipped_checks=skipped_checks,
+        findings=findings,
+        observations=observations,
+        targets_scanned=targets_scanned,
+    )
     config_summary = {
         "storage_directory": str(config.storage.directory),
         "timeout_seconds": config.limits.timeout_seconds,
@@ -1177,6 +1194,7 @@ def run_scan(
         "kill_chain_max_phase": max_phase.value,
         "enabled_checks": executed_checks,
         "checks_enabled": len(executed_checks),
+        "check_coverage": check_coverage,
     }
 
     trust_source = "custom" if transport.ssl_context_factory else "system"

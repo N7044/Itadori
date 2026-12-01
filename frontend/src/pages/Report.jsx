@@ -91,6 +91,23 @@ function isKnownVulnCandidate(f) {
   return Boolean(f && f.status === 'candidate' && f.reasonCode === 'known_vulnerable_version_candidate');
 }
 
+const COVERAGE_BUCKETS = [
+  ['ran_with_findings', 'Ran with findings'],
+  ['ran_clean', 'Ran clean'],
+  ['needs_setup', 'Needs setup'],
+  ['disabled', 'Disabled'],
+  ['skipped', 'Skipped'],
+];
+
+function getCoverageGroups(checkCoverage) {
+  if (!checkCoverage || !Array.isArray(checkCoverage.checks)) return [];
+  const counts = checkCoverage.counts || {};
+  return COVERAGE_BUCKETS.map(([key, label]) => {
+    const items = checkCoverage.checks.filter((c) => c.status === key);
+    return { key, label, count: counts[key] ?? items.length, items };
+  });
+}
+
 function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCount, durationDisplay, counts, p1Count, findings, pullquote }) {
   const exploitableList = (findings || []).filter(isExploitableByAnyone);
   const candidateList = (findings || []).filter(isKnownVulnCandidate);
@@ -248,6 +265,18 @@ function buildBroadsheetHtml({ run, hostDisplay, dateShort, dateTime, checksCoun
         ? `<ol>${candidateList.map((f) => `<li><strong>[CANDIDATE] ${escHtml(f.ruleId || f.check)}</strong> (<code>${escHtml(f.url || f.origin || run.target)}</code>): ${escHtml(f.t)}</li>`).join('')}</ol>`
         : '<p style="font-size:12px;margin:4px 0">None identified.</p>'}
     </section>
+    ${(() => {
+      const covGroups = getCoverageGroups(run.checkCoverage);
+      if (!covGroups.length) return '';
+      return `<section class="limitations" style="margin-bottom:24px">
+        <h4>Check Coverage</h4>
+        <p style="font-size:12px;margin:4px 0 8px">${covGroups.map((g) => `<strong>${escHtml(g.label)}:</strong> ${g.count}`).join(' &middot; ')}</p>
+        ${covGroups.filter((g) => g.items.length).map((g) => g.key === 'needs_setup'
+          ? `<div><strong>${escHtml(g.label)} (${g.count}):</strong><ul>${g.items.map((c) => `<li><code>${escHtml(c.check)}</code>${c.detail ? ' — ' + escHtml(c.detail) : ''}${c.setup_hint ? ' <strong>(Setup:</strong> ' + escHtml(c.setup_hint) + '<strong>)</strong>' : ''}</li>`).join('')}</ul></div>`
+          : `<p style="font-size:12px;margin:4px 0"><strong>${escHtml(g.label)} (${g.count}):</strong> ${g.items.map((c) => escHtml(c.check)).join(', ')}</p>`
+        ).join('')}
+      </section>`;
+    })()}
     ${Array.isArray(run.attackChains) && run.attackChains.length ? `
     <section class="limitations" style="margin-bottom:24px">
       <h4>Demonstrated Attack Chains (${run.attackChains.length})</h4>
@@ -308,6 +337,25 @@ function buildMarkdownReport({ run, hostDisplay, dateTime, checksCount, duration
     });
   }
   lines.push('');
+  const mdCovGroups = getCoverageGroups(run.checkCoverage);
+  if (mdCovGroups.length) {
+    lines.push('## Check Coverage');
+    lines.push(mdCovGroups.map((g) => `**${g.label}:** ${g.count}`).join(' · '));
+    lines.push('');
+    mdCovGroups.filter((g) => g.items.length).forEach((g) => {
+      if (g.key === 'needs_setup') {
+        lines.push(`### ${g.label} (${g.count})`);
+        g.items.forEach((c) => {
+          const det = c.detail ? ` — ${c.detail}` : '';
+          const hint = c.setup_hint ? ` (Setup: ${c.setup_hint})` : '';
+          lines.push(`- \`${c.check}\`${det}${hint}`);
+        });
+      } else {
+        lines.push(`- **${g.label} (${g.count}):** ${g.items.map((c) => `\`${c.check}\``).join(', ')}`);
+      }
+    });
+    lines.push('');
+  }
   if (Array.isArray(run.attackChains) && run.attackChains.length) {
     lines.push(`## Demonstrated Attack Chains (${run.attackChains.length})`);
     run.attackChains.forEach((c) => {
@@ -539,6 +587,7 @@ export default function Report() {
           finished_at: RUN.finishedAt || null,
           duration: durationDisplay,
           checks: checksCount,
+          check_coverage: RUN.checkCoverage || null,
           counts,
           findings: FINDINGS.map((f) => ({
             id: f.id,
@@ -758,6 +807,41 @@ export default function Report() {
             </ul>
           )}
         </section>
+
+        {getCoverageGroups(RUN.checkCoverage).length > 0 && (
+          <section className="pullquote" style={{ marginTop: 0 }}>
+            <div className="pq-tag">Check Coverage</div>
+            <div className="attr" style={{ marginBottom: 8 }}>
+              {getCoverageGroups(RUN.checkCoverage).map((g) => `${g.label}: ${g.count}`).join(' · ')}
+            </div>
+            {getCoverageGroups(RUN.checkCoverage)
+              .filter((g) => g.items.length > 0)
+              .map((g) => (
+                <div key={g.key} style={{ marginBottom: 8, fontSize: 13 }}>
+                  <strong>{g.label} ({g.count}):</strong>{' '}
+                  {g.key === 'needs_setup' ? (
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      {g.items.map((c) => (
+                        <li key={c.check} style={{ marginBottom: 4 }}>
+                          <code>{c.check}</code>
+                          {c.detail ? ` — ${c.detail}` : ''}
+                          {c.setup_hint ? (
+                            <>
+                              {' '}
+                              <strong>(Setup:</strong> {c.setup_hint}
+                              <strong>)</strong>
+                            </>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span>{g.items.map((c) => c.check).join(', ')}</span>
+                  )}
+                </div>
+              ))}
+          </section>
+        )}
 
         {Array.isArray(RUN.attackChains) && RUN.attackChains.length > 0 && (
           <section className="pullquote" style={{ marginTop: 0 }}>

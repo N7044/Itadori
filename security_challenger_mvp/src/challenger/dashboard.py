@@ -384,6 +384,7 @@ _INDEX_HTML = """<!doctype html>
           </div>
           <details class="targets-detail" id="run-targets-detail"><summary></summary><ul></ul></details>
           <div class="chip-row" id="run-chips"></div>
+          <div id="run-coverage" class="limitations" style="margin:8px 0 12px"></div>
           <div class="findings-toolbar">
             <div class="search-wrap slim">
               <svg viewBox="0 0 16 16" class="icon"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -1061,6 +1062,31 @@ function renderRunDetail() {
   $('#run-chips').innerHTML = Object.entries(counts)
     .sort((a, b) => (STATUS_ORDER[a[0]] ?? 9) - (STATUS_ORDER[b[0]] ?? 9))
     .map(([s, n]) => `<span class="chip ${s}">${s} ${n}</span>`).join('');
+
+  const cov = r.config_summary && r.config_summary.check_coverage;
+  const covEl = $('#run-coverage');
+  if (cov && Array.isArray(cov.checks)) {
+    const covLabels = [
+      ['ran_with_findings', 'Ran with findings'],
+      ['ran_clean', 'Ran clean'],
+      ['needs_setup', 'Needs setup'],
+      ['disabled', 'Disabled'],
+      ['skipped', 'Skipped'],
+    ];
+    const cc = cov.counts || {};
+    const summaryLine = covLabels
+      .map(([k, lbl]) => `<span class="mini-chip">${esc(lbl)}: ${cc[k] ?? 0}</span>`)
+      .join(' ');
+    const setupItems = cov.checks.filter(c => c.status === 'needs_setup');
+    const setupHtml = setupItems.length
+      ? '<ul style="margin:6px 0 0;padding-left:18px;font-size:12px">' + setupItems.map(c =>
+          `<li><code>${esc(c.check)}</code>${c.detail ? ' — ' + esc(c.detail) : ''}${c.setup_hint ? ' <b>(Setup:</b> ' + esc(c.setup_hint) + '<b>)</b>' : ''}</li>`
+        ).join('') + '</ul>'
+      : '';
+    covEl.innerHTML = summaryLine + setupHtml;
+  } else {
+    covEl.innerHTML = '';
+  }
 
   // populate filters
   const statuses = [...new Set(state.findings.map(f => f.status))].sort((a, b) => (STATUS_ORDER[a] ?? 9) - (STATUS_ORDER[b] ?? 9));
