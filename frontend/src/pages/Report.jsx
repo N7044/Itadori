@@ -843,6 +843,20 @@ export default function Report() {
           </section>
         )}
 
+        {Array.isArray(RUN.warnings) && RUN.warnings.length > 0 && (
+          <section className="pullquote" style={{ marginTop: 0 }}>
+            <div className="pq-tag">Scan Warnings ({RUN.warnings.length})</div>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+              {RUN.warnings.map((w, idx) => (
+                <li key={`warn-${idx}`} style={{ marginBottom: 4 }}>
+                  <code>{w.error_class || 'Warning'}</code> — <code>{w.url || '-'}</code>
+                  {w.message ? `: ${w.message}` : ''}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {Array.isArray(RUN.attackChains) && RUN.attackChains.length > 0 && (
           <section className="pullquote" style={{ marginTop: 0 }}>
             <div className="pq-tag">Demonstrated Attack Chains ({RUN.attackChains.length})</div>

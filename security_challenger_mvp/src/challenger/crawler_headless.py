@@ -29,6 +29,7 @@ from challenger.crawler import (
     CrawlResult,
     HTMLLinkExtractor,
     is_in_scope_and_same_origin,
+    record_crawler_warning,
 )
 from challenger.discovery.attack import AttackSurface
 from challenger.discovery.forms import FormExtractor
@@ -179,6 +180,7 @@ def crawl_headless(
 
     attack_surface = AttackSurface()
     pages: list[CrawledPage] = []
+    warnings: list[dict[str, str]] = []
     visited: set[str] = set()
     queue: deque[tuple[str, int]] = deque([(clean_seed_url, 0)])
     last_load = 0.0
@@ -266,6 +268,7 @@ def crawl_headless(
                     html_text = ""
                     final_url = current_url
                     error_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    record_crawler_warning(warnings, current_url, exc, "headless_goto")
                 last_load = time.monotonic()
 
                 # Map the browser URL back onto a Target for scope-aware parsing.
@@ -291,8 +294,8 @@ def crawl_headless(
                         form_ex.close()
                         for form in form_ex.forms:
                             attack_surface.add_form(form)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        record_crawler_warning(warnings, final_url, exc, "headless_forms")
 
                 if depth < max_depth:
                     try:
@@ -308,8 +311,8 @@ def crawl_headless(
                             if ok and next_target is not None:
                                 if len(visited) + len(queue) < max_pages * 5:
                                     queue.append((candidate, depth + 1))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        record_crawler_warning(warnings, final_url, exc, "headless_link_extract")
 
             # XHR/fetch endpoints the app called while rendering (SPA surface).
             for endpoint, req_method, req_params in xhr_requests:
@@ -334,4 +337,5 @@ def crawl_headless(
         discovered_urls=[p.url for p in pages],
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
+        warnings=warnings,
     )

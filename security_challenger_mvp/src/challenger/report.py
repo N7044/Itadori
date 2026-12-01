@@ -224,6 +224,13 @@ def _report_check_coverage(report: ScanReport) -> dict[str, Any]:
     }
 
 
+def _report_warnings(report: ScanReport) -> list[dict[str, Any]]:
+    raw = (report.config_summary or {}).get("warnings")
+    if isinstance(raw, list):
+        return [w for w in raw if isinstance(w, dict)]
+    return []
+
+
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -471,6 +478,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </ul>
     {% endif %}
 
+    {% if report_warnings %}
+    <h2>Scan Warnings ({{ report_warnings | length }})</h2>
+    <ul>
+        {% for w in report_warnings %}
+        <li><code>{{ w.get('error_class', 'Warning') }}</code> &mdash; <code>{{ w.get('url', '-') }}</code>{% if w.get('message') %}: {{ w.get('message') }}{% endif %}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
     <h2>Mandatory Limitations</h2>
     <div class="limitations-list">
         <ul>
@@ -510,6 +526,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
     effective_label = benchmark_label or report.config_summary.get("benchmark_label")
     kill_chain = _report_kill_chain(report)
     check_coverage = _report_check_coverage(report)
+    report_warnings = _report_warnings(report)
     enrichment = _enrichment_payload(report)
     obs_map = {o.id: o for o in report.observations}
     exploitable_by_anyone = [f for f in report.findings if is_exploitable_by_anyone(f, obs_by_id=obs_map)]
@@ -522,6 +539,7 @@ def render_html(report: ScanReport, *, benchmark_label: str | None = None) -> st
         benchmark_label=effective_label,
         kill_chain=kill_chain,
         check_coverage=check_coverage,
+        report_warnings=report_warnings,
         enrichment=enrichment,
         exploitable_by_anyone=exploitable_by_anyone,
         known_vuln_candidates=known_vuln_candidates,
@@ -720,6 +738,7 @@ def render_sarif(report: ScanReport) -> dict[str, Any]:
                     "inconclusive_findings": inconclusive_findings,
                     "error_findings": error_findings,
                     "attack_chains": attack_chains,
+                    "warnings": _report_warnings(report),
                     "check_coverage": {
                         "counts": check_coverage["counts"],
                         "checks": check_coverage["checks"],
@@ -1150,6 +1169,21 @@ def write_pdf(
             )
             story.append(Spacer(1, 6))
 
+    # Scan Warnings
+    report_warnings = _report_warnings(report)
+    if report_warnings:
+        story.append(Paragraph(f"Scan Warnings ({len(report_warnings)})", h2_style))
+        for w in report_warnings:
+            story.append(
+                Paragraph(
+                    f"<b>{_safe_text(str(w.get('error_class', 'Warning')))}</b> "
+                    f"(<code>{_safe_text(str(w.get('url', '-')))}</code>): "
+                    f"{_safe_text(str(w.get('message', '')))}",
+                    body_style,
+                )
+            )
+        story.append(Spacer(1, 8))
+
     # Mandatory Limitations
     story.append(Paragraph("Mandatory Limitations", h2_style))
     limitations_items = "".join(f"&bull; {_safe_text(lim)}<br/>" for lim in report.limitations)
@@ -1334,6 +1368,13 @@ def render_markdown(report: ScanReport, *, benchmark_label: str | None = None) -
         lines.append("## Policy Blocks")
         for pb in report.policy_blocks:
             lines.append(f"- **Target:** {pb.target} — **Reason:** `{pb.reason}`: {pb.message}")
+        lines.append("")
+
+    report_warnings = _report_warnings(report)
+    if report_warnings:
+        lines.append(f"## Scan Warnings ({len(report_warnings)})")
+        for w in report_warnings:
+            lines.append(f"- **`{w.get('error_class', 'Warning')}`** (`{w.get('url', '-')}`): {w.get('message', '')}")
         lines.append("")
 
     # Mandatory Limitations
@@ -1527,6 +1568,14 @@ def render_txt(report: ScanReport, *, benchmark_label: str | None = None) -> str
         lines.append("POLICY BLOCKS:")
         for pb in report.policy_blocks:
             lines.append(f"  [{pb.reason}] {pb.target}: {pb.message}")
+        lines.append("")
+
+    report_warnings = _report_warnings(report)
+    if report_warnings:
+        lines.append("-" * 80)
+        lines.append(f"SCAN WARNINGS ({len(report_warnings)}):")
+        for w in report_warnings:
+            lines.append(f"  [{w.get('error_class', 'Warning')}] {w.get('url', '-')}: {w.get('message', '')}")
         lines.append("")
 
     lines.append("-" * 80)

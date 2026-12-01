@@ -1,11 +1,33 @@
 from collections import deque
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+import logging
 import random
 import re
 import time
 from typing import Any
 import urllib.parse
+
+_logger = logging.getLogger(__name__)
+
+
+def record_crawler_warning(
+    warnings: list[dict[str, str]],
+    url: str,
+    exc: Exception,
+    stage: str,
+) -> None:
+    """Log a crawler exception and record structured URL + error class metadata."""
+    err_cls = type(exc).__name__
+    _logger.warning("Crawler %s failed for %s (%s): %s", stage, url, err_cls, exc)
+    warnings.append(
+        {
+            "url": url,
+            "error_class": err_cls,
+            "stage": stage,
+            "message": f"{url} ({err_cls}): {exc}",
+        }
+    )
 
 from challenger.config import AppConfig, CrawlerConfig, normalize_hostname
 from challenger.discovery.attack import AttackSurface
@@ -87,6 +109,7 @@ class CrawlResult:
     # credentials or cookie values.
     auth_evidence: dict | None = None
     js_bundles: list[CrawledJSBundle] = field(default_factory=list)
+    warnings: list[dict[str, str]] = field(default_factory=list)
 
 
 def is_in_scope_and_same_origin(
@@ -312,6 +335,8 @@ def crawl(
             return False
         return True
 
+    warnings: list[dict[str, str]] = []
+
     def fetch_with_backoff(target: Target) -> NetworkResponse:
         for attempt in range(throttle_retries + 1):
             resp = transport.request("GET", target, headers=extra_headers, follow_redirects=True)
@@ -332,7 +357,8 @@ def crawl(
                 continue
             try:
                 resp = transport.request("GET", target, headers=extra_headers)
-            except Exception:
+            except Exception as exc:
+                record_crawler_warning(warnings, known_url, exc, "known_files")
                 continue
             if resp.status_code != 200:
                 continue
@@ -360,7 +386,8 @@ def crawl(
             return
         try:
             resp = transport.request("GET", target, headers=extra_headers)
-        except Exception:
+        except Exception as exc:
+            record_crawler_warning(warnings, sitemap_url, exc, "sitemap")
             return
         if resp.status_code != 200:
             return
@@ -417,6 +444,7 @@ def crawl(
                 resp = fetch_with_backoff(current_target)
             except Exception as exc:
                 error_msg = str(exc)
+                record_crawler_warning(warnings, current_url, exc, "fetch")
 
         html_text = ""
         page_base = current_url
@@ -426,8 +454,9 @@ def crawl(
             if "text/html" in content_type:
                 try:
                     html_text = resp.body.decode("utf-8", errors="replace")
-                except Exception:
+                except Exception as exc:
                     html_text = ""
+                    record_crawler_warning(warnings, current_url, exc, "decode")
                 if html_text:
                     # Parse against the post-redirect URL so relative links
                     # resolve onto the origin that actually served the page.
@@ -458,8 +487,8 @@ def crawl(
                     form_ex.close()
                     for form in form_ex.forms:
                         attack_surface.add_form(form)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    record_crawler_warning(warnings, page_base, exc, "forms")
 
             if depth < max_depth:
                 try:
@@ -497,7 +526,8 @@ def crawl(
                             js_fetches += 1
                             try:
                                 js_resp = transport.request("GET", script_target, headers=extra_headers)
-                            except Exception:
+                            except Exception as exc:
+                                record_crawler_warning(warnings, script_url, exc, "js_fetch")
                                 continue
                             if js_resp.status_code != 200:
                                 continue
@@ -540,8 +570,8 @@ def crawl(
                                 if endpoint not in visited_urls and candidate_allowed(endpoint):
                                     if len(visited_urls) + len(queue) < max_pages * 5:
                                         queue.append((endpoint, ep_target, depth + 1))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    record_crawler_warning(warnings, page_base, exc, "link_extract")
 
     discovered_urls = [p.url for p in pages]
     return CrawlResult(
@@ -551,4 +581,5 @@ def crawl(
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
         js_bundles=js_bundles,
+        warnings=warnings,
     )

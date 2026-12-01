@@ -206,8 +206,9 @@ def run_scan(
     targets_to_scan: list[str] = list(config.targets)
     crawled_js_bundles: list[Any] = []
     seen_crawled_js_urls: set[str] = set()
+    crawl_warnings: list[dict[str, str]] = []
     if getattr(config, "crawler", None) and config.crawler.enabled:
-        from challenger.crawler import crawl
+        from challenger.crawler import crawl, record_crawler_warning
         max_js_bytes = min(524_288, getattr(config.limits, "max_response_bytes", 524_288) or 524_288)
         for seed in config.targets:
             try:
@@ -276,6 +277,8 @@ def run_scan(
                         )
                     ):
                         openapi_docs.append((p_url, p_resp.body.decode("utf-8", errors="replace")))
+                for cw in getattr(crawl_res, "warnings", None) or []:
+                    crawl_warnings.append(cw)
                 surface_summary = crawl_res.attack_surface.summary()
                 if any(surface_summary.values()):
                     observations.append(
@@ -296,8 +299,20 @@ def run_scan(
                             },
                         )
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                record_crawler_warning(crawl_warnings, seed, exc, "crawl")
+
+    if crawl_warnings:
+        observations.append(
+            Observation(
+                id=f"{scan_id}-obs-crawler-warnings-{len(observations)}",
+                run_id=scan_id,
+                check="crawler",
+                kind="crawler_warning",
+                timestamp=get_time().isoformat(),
+                evidence={"warnings": crawl_warnings},
+            )
+        )
 
     # ---- progress emission (opt-in) --------------------------------------
     # Structured observability for the dashboard/UI: event dicts emitted as
@@ -1195,6 +1210,7 @@ def run_scan(
         "enabled_checks": executed_checks,
         "checks_enabled": len(executed_checks),
         "check_coverage": check_coverage,
+        "warnings": crawl_warnings,
     }
 
     trust_source = "custom" if transport.ssl_context_factory else "system"
