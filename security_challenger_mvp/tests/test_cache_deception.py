@@ -10,7 +10,9 @@ from challenger.config import (
     ScopeConfig,
 )
 from challenger.models import FindingStatus
+from challenger.net.soft404 import Soft404Cache
 from challenger.net.transport import NetworkResponse, Target
+from tests.fixtures.credibility_servers import CatchAllSPATransport, PublicResourceTransport
 
 PRIVATE_BODY = "<html><body>Account settings for user@example.com " + "x" * 200 + "</body></html>"
 
@@ -129,3 +131,135 @@ def test_disabled_by_default():
     )
     result = CacheDeceptionCheck().run(ctx)
     assert result.findings == [] and result.observations == []
+
+
+def test_catchall_spa_even_with_cache_hit_produces_zero_findings():
+    spa = CatchAllSPATransport(
+        html_body=(
+            b"<!doctype html><html><body><div id='root'>SPA Shell Content "
+            + b"a" * 200
+            + b"</div></body></html>"
+        ),
+        extra_headers=[("X-Cache", "HIT"), ("Age", "42"), ("Cache-Control", "public, max-age=3600")],
+    )
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(
+            cache_deception=CacheDeceptionConfig(enabled=True, private_paths=["/account", "/profile"])
+        ),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-spa",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=spa,
+        soft_404_cache=Soft404Cache(),
+    )
+    result = CacheDeceptionCheck().run(ctx)
+    assert result.findings == []
+
+
+def test_public_page_without_auth_or_private_signal_never_confirmed():
+    class _PublicConfusedTransport:
+        def request(self, method, target, *, headers=None, body=None, follow_redirects=False):
+            if "/__challenger_soft404_" in (target.path or ""):
+                return NetworkResponse(status_code=404, headers=[], body=b"not found", final_url="")
+            return NetworkResponse(
+                status_code=200,
+                headers=[
+                    ("Content-Type", "application/json"),
+                    ("X-Cache", "HIT"),
+                    ("Age", "30"),
+                    ("Cache-Control", "public, max-age=600"),
+                ],
+                body=(b'{"catalog":"public storefront items","items":["widget","bolt"],"note":"' + b"x" * 120 + b'"}'),
+                final_url="https://localhost/items",
+            )
+
+        def inspect_tls(self, target):
+            return None
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(
+            cache_deception=CacheDeceptionConfig(enabled=True, private_paths=["/items"])
+        ),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-pub",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=_PublicConfusedTransport(),
+        soft_404_cache=Soft404Cache(),
+    )
+    result = CacheDeceptionCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in result.findings)
+
+
+def test_public_resource_fixture_never_confirmed(public_resource_transport: PublicResourceTransport):
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(
+            cache_deception=CacheDeceptionConfig(enabled=True, private_paths=["/items", "/items/1"])
+        ),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-pub-fix",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=public_resource_transport,
+        soft_404_cache=Soft404Cache(),
+    )
+    result = CacheDeceptionCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in result.findings)
+
+
+def test_confirmed_when_auth_headers_supplied_and_cache_hit():
+    class _AuthConfusedTransport:
+        def request(self, method, target, *, headers=None, body=None, follow_redirects=False):
+            if "/__challenger_soft404_" in (target.path or ""):
+                return NetworkResponse(status_code=404, headers=[], body=b"not found", final_url="")
+            hdrs = {str(k).lower(): str(v) for k, v in (headers or {}).items()} if isinstance(headers, dict) else {str(k).lower(): str(v) for k, v in (headers or [])}
+            if hdrs.get("authorization") != "Bearer tok-123":
+                return NetworkResponse(status_code=401, headers=[], body=b"unauthorized", final_url="")
+            return NetworkResponse(
+                status_code=200,
+                headers=[("X-Cache", "HIT"), ("Age", "15"), ("Cache-Control", "public, max-age=300")],
+                body=("<html><body>Generic custom portal view " + "z" * 150 + "</body></html>").encode(),
+                final_url="https://localhost/account",
+            )
+
+        def inspect_tls(self, target):
+            return None
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["localhost"]),
+        checks=ChecksConfig(
+            cache_deception=CacheDeceptionConfig(
+                enabled=True,
+                private_paths=["/account"],
+                auth_headers={"Authorization": "Bearer tok-123"},
+            )
+        ),
+        targets=["https://localhost/"],
+    )
+    ctx = CheckContext(
+        run_id="run-auth-cd",
+        target=Target(scheme="https", hostname="localhost", port=443, path="/"),
+        response=None,
+        config=cfg,
+        transport=_AuthConfusedTransport(),
+        soft_404_cache=Soft404Cache(),
+    )
+    result = CacheDeceptionCheck().run(ctx)
+    assert any(f.status == FindingStatus.confirmed and f.severity == "high" for f in result.findings)

@@ -337,6 +337,7 @@ class CacheDeceptionConfig(StrictModel):
         default_factory=lambda: ["/account", "/profile", "/dashboard", "/settings"]
     )
     static_suffix: str = ".css"
+    auth_headers: dict[str, str] = Field(default_factory=dict)
 
 
 class ResetPoisoningConfig(StrictModel):
