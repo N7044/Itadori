@@ -162,3 +162,79 @@ def test_open_redirect_custom_parameters_config():
     queries = [call.args[1].query for call in ctx.transport.request.call_args_list]
     assert any("dest=" in q for q in queries)
     assert any("goto=" in q for q in queries)
+
+
+def test_open_redirect_bypass_protocol_relative_confirmed():
+    import urllib.parse
+
+    config = AppConfig(
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"]),
+        checks=ChecksConfig(open_redirect=OpenRedirectCheckConfig(enabled=True, parameters=["next"])),
+    )
+    transport = MagicMock(spec=PinnedTransport)
+
+    def _side_effect(method, target, **kw):
+        val = urllib.parse.parse_qs(target.query).get("next", [""])[0]
+        if val.startswith("//redirect-marker.invalid"):
+            return NetworkResponse(status_code=302, headers=[("Location", val)], body=b"", final_url="")
+        return NetworkResponse(status_code=403, headers=[], body=b"Blocked", final_url="")
+
+    transport.request.side_effect = _side_effect
+    ctx = CheckContext(
+        run_id="run-d1-pr",
+        target=Target(scheme="https", hostname="lab.test", port=443, path="/redirect"),
+        response=None,
+        config=config,
+        transport=transport,
+    )
+    res = OpenRedirectCheck().run(ctx)
+    assert res.findings[0].status == FindingStatus.confirmed
+    assert res.findings[0].severity == Severity.medium
+    assert res.findings[0].reason_code == "open_redirect_confirmed"
+
+
+def test_open_redirect_bypass_userinfo_and_allowlist_query_confirmed():
+    import urllib.parse
+
+    config = AppConfig(
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"]),
+        checks=ChecksConfig(open_redirect=OpenRedirectCheckConfig(enabled=True, parameters=["next"])),
+    )
+    for mode in ("userinfo", "allowlist_query"):
+        transport = MagicMock(spec=PinnedTransport)
+
+        def _side_effect(method, target, _mode=mode, **kw):
+            val = urllib.parse.parse_qs(target.query).get("next", [""])[0]
+            if _mode == "userinfo" and "lab.test@redirect-marker.invalid" in val:
+                return NetworkResponse(status_code=302, headers=[("Location", val)], body=b"", final_url="")
+            if _mode == "allowlist_query" and "redirect-marker.invalid" in val and "lab.test" in val and "@" not in val:
+                return NetworkResponse(status_code=302, headers=[("Location", val)], body=b"", final_url="")
+            return NetworkResponse(status_code=302, headers=[("Location", "https://lab.test/safe")], body=b"", final_url="")
+
+        transport.request.side_effect = _side_effect
+        ctx = CheckContext(
+            run_id=f"run-d1-{mode}",
+            target=Target(scheme="https", hostname="lab.test", port=443, path="/redirect"),
+            response=None,
+            config=config,
+            transport=transport,
+        )
+        res = OpenRedirectCheck().run(ctx)
+        assert res.findings[0].status == FindingStatus.confirmed, f"mode={mode} got {res.findings[0]}"
+
+
+def test_open_redirect_strict_host_rejects_userinfo_and_query_decoys():
+    for bad_loc in (
+        "https://redirect-marker.invalid@lab.test/",
+        "https://lab.test/?next=https://redirect-marker.invalid/",
+        "https://redirect-marker.invalid.lab.test/",
+    ):
+        resp = NetworkResponse(
+            status_code=302,
+            headers=[("Location", bad_loc)],
+            body=b"",
+            final_url="https://lab.test/login",
+        )
+        ctx = make_test_context(resp)
+        res = OpenRedirectCheck().run(ctx)
+        assert res.findings[0].status == FindingStatus.rejected, f"bad_loc={bad_loc}"
