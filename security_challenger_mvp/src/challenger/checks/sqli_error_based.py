@@ -1,3 +1,4 @@
+import re
 import urllib.parse
 import uuid
 
@@ -35,7 +36,21 @@ SQLI_SIGNATURES: dict[str, list[str]] = {
         "driver][sql server",
         "syntax error in string in query expression",
     ],
+    "oracle": [
+        "ora-00933",
+        "ora-00936",
+        "ora-01756",
+        "ora-00907",
+        "ora-06512",
+        "quoted string not properly terminated",
+        "sql command not properly ended",
+        "oracle error",
+        "oracle.jdbc",
+        "ociexecute(",
+    ],
 }
+
+_ORA_CODE_RE = re.compile(r"\bora-\d{4,5}\b")
 
 
 def detect_signatures(body_text: str) -> set[str]:
@@ -50,6 +65,8 @@ def detect_signatures(body_text: str) -> set[str]:
         for pat in patterns:
             if pat in body_lower:
                 matched.add(f"{db}:{pat}")
+    for m in _ORA_CODE_RE.finditer(body_lower):
+        matched.add(f"oracle:{m.group(0)}")
     return matched
 
 
@@ -326,8 +343,8 @@ class SQLiErrorBasedCheck(Check):
         # 4. Optional Boolean-Pair SQLi Comparison Mode (Task J2)
         boolean_enabled = getattr(ctx.config.checks.sqli, "boolean_pair_enabled", False)
         if boolean_enabled:
+            soft404 = ctx.get_soft404_baseline()
             for param in candidate_params:
-                # Get current param value
                 existing_qsl = (
                     urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
                     if ctx.target.query
@@ -338,12 +355,8 @@ class SQLiErrorBasedCheck(Check):
                     if k == param:
                         curr_val = v
                         break
+                base_val = curr_val if curr_val else "1"
 
-                # Send exactly 2 probes: true comparison vs false comparison
-                val_true = f"{curr_val} AND 1=1" if curr_val else "1 AND 1=1"
-                val_false = f"{curr_val} AND 1=2" if curr_val else "1 AND 1=2"
-
-                # Build targets
                 def _make_bool_target(payload_val: str) -> Target:
                     qsl: list[tuple[str, str]] = []
                     found_k = False
@@ -363,28 +376,58 @@ class SQLiErrorBasedCheck(Check):
                         query=urllib.parse.urlencode(qsl),
                     )
 
-                try:
-                    resp_true = ctx.transport.request("GET", _make_bool_target(val_true))
-                    resp_false = ctx.transport.request("GET", _make_bool_target(val_false))
-                except Exception:
-                    continue
-
-                status_true, len_true = resp_true.status_code, len(resp_true.body or b"")
-                status_false, len_false = resp_false.status_code, len(resp_false.body or b"")
-                status_base, len_base = baseline_resp.status_code, len(baseline_resp.body or b"")
-
-                # Differential condition: true probe matches baseline, false probe differs significantly
-                true_matches_base = (status_true == status_base) and (abs(len_true - len_base) <= max(50, int(len_base * 0.1)))
-                status_diff = status_false != status_true
-                length_diff = (abs(len_true - len_false) >= 20) and (
-                    len_true == 0 or len_false == 0 or abs(len_true - len_false) / max(len_true, 1) >= 0.1
-                )
+                bool_pairs = [
+                    ("numeric", f"{base_val} AND 1=1", f"{base_val} AND 1=2"),
+                    ("single_quote", f"{base_val}' AND '1'='1", f"{base_val}' AND '1'='2"),
+                    ("double_quote", f'{base_val}" AND "1"="1', f'{base_val}" AND "1"="2'),
+                ]
 
                 bool_obs_id = f"{ctx.run_id}-obs-bool-sqli-{param}-{uuid.uuid4().hex[:6]}"
                 bool_find_id = f"{ctx.run_id}-find-bool-sqli-{param}"
                 bool_stable_key = f"sqli_boolean_{param}"
 
-                if true_matches_base and (status_diff or length_diff):
+                matched_bool = None
+                last_stats = None
+                status_base, len_base = baseline_resp.status_code, len(baseline_resp.body or b"")
+
+                for quote_style, val_true, val_false in bool_pairs:
+                    try:
+                        resp_true = ctx.transport.request("GET", _make_bool_target(val_true))
+                        resp_false = ctx.transport.request("GET", _make_bool_target(val_false))
+                    except Exception:
+                        continue
+
+                    status_true, len_true = resp_true.status_code, len(resp_true.body or b"")
+                    status_false, len_false = resp_false.status_code, len(resp_false.body or b"")
+                    last_stats = (status_true, status_false, len_true, len_false)
+
+                    if soft404 is not None and (
+                        soft404.matches_response(status_true, resp_true.body, probed_path=ctx.target.path)
+                        and soft404.matches_response(status_false, resp_false.body, probed_path=ctx.target.path)
+                    ):
+                        continue
+
+                    true_matches_base = (status_true == status_base) and (
+                        abs(len_true - len_base) <= max(50, int(len_base * 0.1))
+                    )
+                    status_diff = status_false != status_true
+                    length_diff = (abs(len_true - len_false) >= 20) and (
+                        len_true == 0 or len_false == 0 or abs(len_true - len_false) / max(len_true, 1) >= 0.1
+                    )
+                    if true_matches_base and (status_diff or length_diff):
+                        matched_bool = (
+                            quote_style,
+                            val_true,
+                            val_false,
+                            status_true,
+                            status_false,
+                            len_true,
+                            len_false,
+                        )
+                        break
+
+                if matched_bool is not None:
+                    quote_style, val_true, val_false, status_true, status_false, len_true, len_false = matched_bool
                     obs_bool = Observation(
                         id=bool_obs_id,
                         run_id=ctx.run_id,
@@ -392,6 +435,7 @@ class SQLiErrorBasedCheck(Check):
                         kind="sqli_boolean_differential",
                         evidence={
                             "parameter": param,
+                            "quote_style": quote_style,
                             "true_status": status_true,
                             "false_status": status_false,
                             "true_length": len_true,
@@ -403,18 +447,43 @@ class SQLiErrorBasedCheck(Check):
                     )
                     observations.append(obs_bool)
 
+                    b_status = FindingStatus.confirmed
+                    b_severity = Severity.medium
+                    b_reason = "boolean_differential_response"
+                    b_rationale = (
+                        f"Parameter '{param}' exhibited a significant response differential between "
+                        f"boolean-true ('{val_true}') and boolean-false ('{val_false}') {quote_style} comparison probes "
+                        f"(status {status_true} vs {status_false}, length {len_true} vs {len_false}) (CWE-89)"
+                    )
+                    outcome_bool = refute_gate(
+                        ctx,
+                        param=param,
+                        signal_fn=lambda r, fs=status_false: (
+                            (r.status_code >= 400 and r.status_code == fs)
+                            or bool(detect_signatures(r.body.decode("utf-8", errors="replace")))
+                        ),
+                    )
+                    if outcome_bool is not None:
+                        obs_bool.evidence["refute_votes"] = [
+                            {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
+                            for v in outcome_bool.votes
+                        ]
+                        b_status, b_severity, b_reason, b_rationale = apply_outcome(
+                            b_status, b_severity, b_reason, b_rationale, outcome_bool
+                        )
+
                     findings.append(
                         Finding(
                             id=bool_find_id,
                             run_id=ctx.run_id,
                             check=self.name,
-                            status=FindingStatus.confirmed,
-                            severity=Severity.medium,
+                            status=b_status,
+                            severity=b_severity,
                             confidence=Confidence.medium,
-                            rationale=f"Parameter '{param}' exhibited a significant response differential between boolean-true ('{val_true}') and boolean-false ('{val_false}') comparison probes (status {status_true} vs {status_false}, length {len_true} vs {len_false}) (CWE-89)",
+                            rationale=b_rationale,
                             verification_predicate="boolean_comparison_probes_yield_differential == True",
                             observation_ids=[obs_bool.id],
-                            reason_code="boolean_differential_response",
+                            reason_code=b_reason,
                             timestamp=ctx.current_iso_timestamp,
                             rule_id="sqli_boolean_differential",
                             target_origin=ctx.target.origin,
@@ -422,7 +491,8 @@ class SQLiErrorBasedCheck(Check):
                             references=["CWE-89"],
                         )
                     )
-                else:
+                elif last_stats is not None:
+                    status_true, status_false, len_true, len_false = last_stats
                     findings.append(
                         Finding(
                             id=bool_find_id,
@@ -456,6 +526,10 @@ class SQLiErrorBasedCheck(Check):
                 ("mysql", f"' AND SLEEP({delay_s:g})-- -"),
                 ("postgresql", f"'; SELECT pg_sleep({delay_s:g})-- -"),
                 ("mssql", f"'; WAITFOR DELAY '0:0:{delay_s:g}'-- -"),
+                (
+                    "sqlite",
+                    f"' AND 1=LIKE('ABCDEFG',UPPER(HEX(RANDOMBLOB({max(1, int(delay_s)) * 50000000}))))-- -",
+                ),
             ]
 
             def _measure(target: Target) -> float | None:

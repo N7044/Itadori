@@ -118,6 +118,13 @@ def test_sqli_detect_signatures_all_dialects():
     mssql_res = detect_signatures(mssql_txt)
     assert any("mssql:" in s for s in mssql_res)
 
+    # Oracle
+    oracle_txt = "Warning: ociexecute(): ORA-00933: SQL command not properly ended; ORA-01756: quoted string not properly terminated"
+    oracle_res = detect_signatures(oracle_txt)
+    assert any("oracle:" in s for s in oracle_res)
+    oracle_generic = detect_signatures("java.sql.SQLException: ORA-00904: \"FOO\": invalid identifier")
+    assert any("oracle:" in s for s in oracle_generic)
+
 
 def test_sqli_sqlite_syntax_error_confirmed(pki, ssl_context_factory):
     cert, key = pki.cert_files["valid"]
