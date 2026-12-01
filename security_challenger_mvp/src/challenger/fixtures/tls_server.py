@@ -285,6 +285,7 @@ class ThreadedTLSServer:
         self.jwt_mode = jwt_mode
         self.graphql_mode = graphql_mode
         self.cache_poison_mode = cache_poison_mode
+        self._cached_poisoned_xfh: str | None = None
         self.sqli_boolean_mode = sqli_boolean_mode
         self.stored_xss_mode = stored_xss_mode
         self._stored_xss_data = ""
@@ -676,7 +677,9 @@ class ThreadedTLSServer:
                     if self.cache_poison_mode == "vulnerable":
                         resp_status = 200
                         all_headers.append(("Cache-Control", "public, max-age=3600"))
-                        host_disp = xfh_val if xfh_val else "default.test"
+                        if xfh_val:
+                            self._cached_poisoned_xfh = xfh_val
+                        host_disp = self._cached_poisoned_xfh or "default.test"
                         resp_body = f"<html><body>Host: {host_disp}</body></html>".encode("utf-8")
                     elif self.cache_poison_mode == "safe_no_cache":
                         resp_status = 200

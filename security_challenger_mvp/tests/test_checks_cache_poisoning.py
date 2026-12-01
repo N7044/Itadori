@@ -90,3 +90,42 @@ def test_cache_poisoning_safe_no_reflect_rejected(pki):
         assert rejected[0].reason_code == "header_not_reflected"
     finally:
         server.close()
+
+
+def test_cache_poisoning_reflected_cacheable_without_poisoned_followup_is_candidate():
+    from challenger.net.transport import NetworkResponse
+
+    class _ReflectOnlyUncachedCacheTransport:
+        def request(self, method, target, *, headers=None, body=None, follow_redirects=False):
+            hdrs = {str(k).lower(): str(v) for k, v in (headers or [])}
+            xfh = hdrs.get("x-forwarded-host")
+            body_text = f"<html>Host: {xfh}</html>" if xfh else "<html>Host: default.test</html>"
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html"), ("Cache-Control", "public, max-age=3600")],
+                body=body_text.encode("utf-8"),
+                final_url="https://lab.test/",
+            )
+
+        def inspect_tls(self, target):
+            return None
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"]),
+        checks=ChecksConfig(cache_poisoning_headers=CachePoisoningConfig(enabled=True)),
+        targets=["https://lab.test/"],
+    )
+    ctx = CheckContext(
+        run_id="test-cp-cand",
+        target=Target("https", "lab.test", 443),
+        response=None,
+        config=cfg,
+        transport=_ReflectOnlyUncachedCacheTransport(),
+    )
+    res = CachePoisoningHeadersCheck().run(ctx)
+    assert not any(f.status == FindingStatus.confirmed for f in res.findings)
+    cand = [f for f in res.findings if f.status == FindingStatus.candidate]
+    assert len(cand) == 1
+    assert cand[0].severity is None
+    assert cand[0].reason_code == "cacheable_reflection_not_stored"

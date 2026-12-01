@@ -15,7 +15,7 @@ from challenger.net.transport import NetworkResponse, Target
 
 class StubTransport:
     def __init__(self, mode: str = "safe"):
-        # mode: "safe" | "location" | "body"
+        # mode: "safe" | "location" | "body" | "bare_body" | "bare_header"
         self.mode = mode
         self.seen_hosts: list[str] = []
 
@@ -36,6 +36,20 @@ class StubTransport:
                 status_code=200,
                 headers=[("Content-Type", "text/html")],
                 body=f'<html><a href="https://{marker}/login">login</a></html>'.encode(),
+                final_url="https://lab.test/",
+            )
+        if self.mode == "bare_body" and marker:
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/plain")],
+                body=f"Debug: received host header {marker}".encode(),
+                final_url="https://lab.test/",
+            )
+        if self.mode == "bare_header" and marker:
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html"), ("X-Echo-Host", marker)],
+                body=b"<html>ok</html>",
                 final_url="https://lab.test/",
             )
         return NetworkResponse(
@@ -113,3 +127,19 @@ def test_both_variants_probed():
     t = StubTransport("safe")
     HostHeaderInjectionCheck().run(_ctx(_cfg(), t))
     assert len(t.seen_hosts) == 2  # Host + X-Forwarded-Host
+
+
+def test_bare_body_reflection_is_candidate_not_confirmed():
+    res = HostHeaderInjectionCheck().run(_ctx(_cfg(), StubTransport("bare_body")))
+    f = next(f for f in res.findings if f.rule_id == "host_header_injection")
+    assert f.status == FindingStatus.candidate
+    assert f.severity is None
+    assert f.reason_code == "host_header_bare_reflection"
+
+
+def test_bare_non_location_header_reflection_is_candidate_not_confirmed():
+    res = HostHeaderInjectionCheck().run(_ctx(_cfg(), StubTransport("bare_header")))
+    f = next(f for f in res.findings if f.rule_id == "host_header_injection")
+    assert f.status == FindingStatus.candidate
+    assert f.severity is None
+    assert f.reason_code == "host_header_bare_reflection"
