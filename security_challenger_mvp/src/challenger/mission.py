@@ -43,9 +43,16 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
+
 TOOL = "itadori-mission"
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
 _SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
 
 _BINARY_EXTS = {".exe", ".dll", ".so", ".dylib", ".bin", ".elf", ".o", ".a"}
@@ -401,11 +408,7 @@ def probe_endpoints(inventory: list[dict], *, max_endpoints: int = 25,
 def build_report(*, target: str, target_class: str, blade_results: list[dict],
                  fused: dict, duration_s: float, notes: list[str]) -> dict:
     findings = fused["findings"]
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(findings)
     return {
         "tool": TOOL,
         "target": target,
@@ -444,10 +447,7 @@ def render_markdown(report: dict) -> str:
         f"- tool: `{report['tool']}` · class: `{report['target_class']}`",
         "- blades: " + " · ".join(_blade_cell(b) for b in report["blades"]),
         f"- duration: {report['stats']['duration_seconds']}s",
-        "- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                  key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
     ]
     for note in report.get("notes", []):
         lines.append(f"- note: {note}")
@@ -505,21 +505,17 @@ def render_markdown(report: dict) -> str:
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"mission {report['report_id']} — {report['target']} ({report['target_class']})\n"
-        f"blades {report['stats']['blades_ok']}/{report['stats']['blades_planned']} ok · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"mission {report['report_id']} — {report['target']} ({report['target_class']})\n"
+            f"blades {report['stats']['blades_ok']}/{report['stats']['blades_planned']} ok · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

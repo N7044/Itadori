@@ -787,20 +787,25 @@ def _endpoint_lens(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
 
 # ============================================================ report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, fmt: str, bin_info: dict, sha256: str,
                  verdicts: list[dict], stats: dict, duration_s: float,
                  findings: list[dict], recovered: list[dict],
                  blocks: list[dict], endpoints: list[str]) -> dict:
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("rule", ""), f.get("excerpt", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", ""), f.get("excerpt", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -836,25 +841,14 @@ def render_markdown(report: dict) -> str:
         lines.append("- identification: " + "; ".join(
             f"{v['name']} ({v['tier']}: {v['evidence'][:60]})"
             for v in report["identification"]))
-    lines.append(
-        "- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                  key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none")
+    lines.append(_sev_bullet(report["counts_by_severity"]))
     lines += [
         "",
         "> Reverse-engineering findings are static-analysis candidates with "
         "evidence, not confirmed exploits.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | kind | rule | detail |", "|---|---|---|---|"]
-        for f in report["findings"]:
-            detail = (f"{f['description']} — `{f['excerpt']}`"
-                      if f.get("excerpt") else f["description"])
-            lines.append(f"| {f['severity']} | {f['kind']} | {f['rule']} | {detail} |")
-    else:
-        lines.append("No findings.")
+    lines += _render_findings_table(report["findings"], include_kind=True, include_location=False)
     if report.get("recovered_strings"):
         hidden = [r for r in report["recovered_strings"]
                   if r["kind"] in ("stack", "tight", "decoded")]
@@ -869,26 +863,20 @@ def render_markdown(report: dict) -> str:
         for fname, text in report["pseudocode"].items():
             lines += [f"### {fname}", "", "```c",
                       text[:_MAX_PSEUDO_CHARS_PER_FUNC], "```", ""]
-    if report.get("endpoints"):
-        lines += ["", f"## Hardcoded endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"rev scan {report['report_id']} — {report['target']}\n"
-        f"format {report['binary']['format']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"rev scan {report['report_id']} — {report['target']}\n"
+            f"format {report['binary']['format']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
