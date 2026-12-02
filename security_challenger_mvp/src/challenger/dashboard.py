@@ -1315,6 +1315,7 @@ _UI_SECURITY_HEADERS = [
 ]
 
 _SIDE_WEAPONS = {
+    "source-scan",
     "repo-scan",
     "git-scan",
     "apk-scan",
@@ -1329,6 +1330,7 @@ _SIDE_WEAPONS = {
 
 _RUN_TYPE_DEFS = [
     ("dast", "URL Domain Scan (DAST)"),
+    ("source-scan", "Source Scan (Tree + History)"),
     ("repo-scan", "Repo Scan (SAST)"),
     ("git-scan", "Git History Scan"),
     ("apk-scan", "APK Scan"),

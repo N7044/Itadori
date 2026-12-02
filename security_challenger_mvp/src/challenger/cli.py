@@ -524,6 +524,116 @@ def repo_scan(
     raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
 
 
+@app.command(name="source-scan")
+def source_scan(
+    target: str = typer.Argument(
+        ...,
+        help="GitHub repository URL, local directory, or https:// git repository URL",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    history: bool = typer.Option(
+        False,
+        "--history",
+        help="Scan git commit history for removed secrets instead of the working tree",
+    ),
+    ref: str | None = typer.Option(
+        None,
+        "--ref",
+        help="Branch, tag, or commit to fetch (tree mode GitHub URLs only)",
+    ),
+    intel: bool = typer.Option(
+        True,
+        "--intel/--no-intel",
+        help="Query OSV for known vulnerabilities in pinned dependencies (tree mode)",
+    ),
+    max_file_bytes: int = typer.Option(
+        524288,
+        "--max-file-bytes",
+        help="Skip files larger than this in tree mode (default 512 KiB)",
+    ),
+    max_commits: int = typer.Option(
+        200,
+        "--max-commits",
+        help="Maximum commits to walk back from HEAD (--history mode)",
+    ),
+    config_path: Path | None = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Optional YAML config to reuse checks.secrets rule settings (--history mode)",
+    ),
+) -> None:
+    """Unified source scan: working tree (repo-scan) or git commit history (--history)."""
+    from challenger.sourcescan import SourceScanError, run_source_scan, write_reports
+
+    try:
+        report = run_source_scan(
+            target,
+            history=history,
+            ref=ref,
+            intel=intel,
+            max_file_bytes=max_file_bytes,
+            max_commits=max_commits,
+            config_path=config_path,
+        )
+    except SourceScanError as exc:
+        typer.echo(f"Source scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected source scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    out = output_dir or Path("./data")
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    stats = report["stats"]
+    findings = report["findings"]
+    mode = report["mode"]
+    typer.echo("=" * 60)
+    typer.echo(" SOURCE SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Mode:            {mode}")
+    typer.echo(f"Target:          {report['target']}")
+    if mode == "git_history":
+        typer.echo(f"Commits Scanned: {report.get('commits_scanned', 0)}")
+        typer.echo(f"Rules Loaded:    {report.get('rules_loaded', 0)}")
+    else:
+        typer.echo(f"Ref:             {report.get('ref') or 'default'}")
+        typer.echo(f"Files Scanned:   {stats['files_scanned']} (of {stats['files_seen']} seen)")
+        typer.echo(f"Dependencies:    {stats['dependencies']}")
+        typer.echo(f"Sink Rules:      {stats['sink_rules']}")
+    typer.echo(f"Findings:        {len(findings)}")
+    by_kind = report["counts_by_kind"]
+    if by_kind:
+        typer.echo("  " + " · ".join(f"{k}: {v}" for k, v in sorted(by_kind.items())))
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    should_fail = bool(findings) if mode == "git_history" else worst >= sev_rank["high"]
+    raise typer.Exit(code=1 if should_fail else 0)
+
+
 @app.command(name="apk-scan")
 def apk_scan(
     target: str = typer.Argument(

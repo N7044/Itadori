@@ -576,7 +576,55 @@ class UiJobManager:
         args: list[str]
 
         try:
-            if weapon == "repo-scan":
+            if weapon == "source-scan":
+                history = bool(payload.get("history", False))
+                raw_target = str(payload.get("target") or payload.get("repo_path") or "")
+                if history:
+                    def _check_git_url(u: str) -> None:
+                        if not re.match(r"^https?://", u, re.IGNORECASE):
+                            raise ForgeError("source-scan --history URLs must start with http:// or https://")
+                    target, cleanup_dir = self._resolve_path_or_upload(
+                        raw_target,
+                        allow_url=True,
+                        url_check=_check_git_url,
+                        extract_zip_for_dir=True,
+                        require_git=True,
+                        missing_msg="target is required (git URL, uploaded .zip with .git, or local repo)",
+                    )
+                    raw_mc = 200 if payload.get("max_commits") is None else payload.get("max_commits")
+                    try:
+                        max_commits = int(raw_mc)
+                    except (TypeError, ValueError) as exc:
+                        raise ForgeError("max_commits must be an integer between 1 and 10000") from exc
+                    if max_commits < 1 or max_commits > 10000:
+                        raise ForgeError("max_commits must be an integer between 1 and 10000")
+                    args = ["source-scan", target, "--history", "--max-commits", str(max_commits)]
+                else:
+                    def _check_gh(u: str) -> None:
+                        if "github.com" not in u.lower():
+                            raise ForgeError("source-scan tree URLs must be GitHub repository URLs (https://github.com/<owner>/<repo>)")
+                    target, cleanup_dir = self._resolve_path_or_upload(
+                        raw_target,
+                        allow_url=True,
+                        url_check=_check_gh,
+                        extract_zip_for_dir=True,
+                        missing_msg="target is required (GitHub URL, local directory, or uploaded .zip)",
+                    )
+                    args = ["source-scan", target]
+                    if payload.get("ref"):
+                        args.extend(["--ref", str(payload["ref"])])
+                    if payload.get("intel") is False:
+                        args.append("--no-intel")
+                    if payload.get("max_file_bytes") is not None:
+                        try:
+                            mfb = int(payload["max_file_bytes"])
+                        except (TypeError, ValueError) as exc:
+                            raise ForgeError("max_file_bytes must be an integer >= 1024") from exc
+                        if mfb < 1024:
+                            raise ForgeError("max_file_bytes must be an integer >= 1024")
+                        args.extend(["--max-file-bytes", str(mfb)])
+
+            elif weapon == "repo-scan":
                 def _check_gh(u: str) -> None:
                     if "github.com" not in u.lower():
                         raise ForgeError("repo-scan URLs must be GitHub repository URLs (https://github.com/<owner>/<repo>)")
