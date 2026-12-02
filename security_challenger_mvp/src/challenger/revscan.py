@@ -459,9 +459,14 @@ def recovery_findings(recovered: list[dict], stats: dict) -> list[dict]:
 
 # ============================================================ lens: decompile
 
-def decompile_interesting(path: Path, *, max_functions: int = 12,
-                          sink_names: list[str] | None = None
-                          ) -> tuple[list[dict], dict]:
+def decompile_interesting(
+    path: Path,
+    *,
+    max_functions: int = 12,
+    sink_names: list[str] | None = None,
+    proj: Any = None,
+    cfg: Any = None,
+) -> tuple[list[dict], dict]:
     """angr-decompile sink-adjacent functions. Returns (blocks, stats).
 
     blocks: [{'function','address','pseudocode'}] capped per module limits.
@@ -475,8 +480,9 @@ def decompile_interesting(path: Path, *, max_functions: int = 12,
     from challenger.deepscan import match_sink_rules, _symbol_names
 
     t0 = time.time()
-    proj = angr.Project(str(path), auto_load_libs=False)
-    cfg = proj.analyses.CFGFast()
+    if proj is None or cfg is None:
+        proj = angr.Project(str(path), auto_load_libs=False)
+        cfg = proj.analyses.CFGFast()
     functions = cfg.kb.functions
 
     # choose interesting functions: callers of dangerous-import stubs
@@ -589,7 +595,8 @@ from challenger.shared.strings import quick_ascii_blob as _quick_strings_blob
 
 def run_rev_scan(target: str, *, no_floss: bool = False,
                  no_decompile: bool = False, max_functions: int = 12,
-                 min_length: int = 6) -> dict:
+                 min_length: int = 6, proj: Any = None,
+                 cfg: Any = None) -> dict:
     """Reverse-engineer a local PE/ELF/Mach-O binary. Returns the report."""
     t0 = time.time()
     p = Path(target)
@@ -672,7 +679,9 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
         lens_status["decompile"] = "skipped (--no-decompile)"
     else:
         try:
-            blocks, dec_stats = decompile_interesting(p, max_functions=max_functions)
+            blocks, dec_stats = decompile_interesting(
+                p, max_functions=max_functions, proj=proj, cfg=cfg
+            )
             stats.update({f"decompile_{k}": v for k, v in dec_stats.items()})
             corpus = pseudocode_corpus(blocks)
             findings.extend(scan_secrets(corpus, rules))

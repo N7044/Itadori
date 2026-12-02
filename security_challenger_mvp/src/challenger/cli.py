@@ -768,6 +768,91 @@ def apk_scan(
     raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
 
 
+@app.command(name="binary-scan")
+def binary_scan(
+    target: str = typer.Argument(
+        ...,
+        help="Path to a local PE (.exe/.dll), ELF, Mach-O binary, .asar, or Electron dir",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    stage: list[str] | None = typer.Option(
+        None,
+        "--stage",
+        help="Pipeline stage(s): triage, static_analysis, or all (default: all)",
+    ),
+    no_floss: bool = typer.Option(
+        False,
+        "--no-floss",
+        help="Skip FLOSS obfuscated string recovery during static_analysis",
+    ),
+    no_decompile: bool = typer.Option(
+        False,
+        "--no-decompile",
+        help="Skip angr function decompilation during static_analysis",
+    ),
+    max_functions: int = typer.Option(
+        12,
+        "--functions",
+        help="Max sink-adjacent functions to decompile (default 12)",
+    ),
+) -> None:
+    """Unified binary scan: triage (desktop/rev surface) + static_analysis (shared angr CFG)."""
+    from challenger.binaryscan import BinaryScanError, run_binary_scan, write_reports
+
+    try:
+        report = run_binary_scan(
+            target,
+            stages=stage,
+            no_floss=no_floss,
+            no_decompile=no_decompile,
+            max_functions=max_functions,
+        )
+    except BinaryScanError as exc:
+        typer.echo(f"Binary scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected binary scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    out = output_dir or Path("./data")
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    stats = report["stats"]
+    findings = report["findings"]
+    typer.echo("=" * 60)
+    typer.echo(" BINARY SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Target:          {report['target']}")
+    typer.echo(f"Stages Executed: {', '.join(report['stages_executed']) or 'none'}")
+    typer.echo(f"CFG Builds:      {stats.get('cfg_builds', 0)}")
+    typer.echo(f"Findings:        {len(findings)}")
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
+
+
 @app.command(name="desktop-scan")
 def desktop_scan(
     target: str = typer.Argument(

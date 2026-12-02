@@ -698,6 +698,20 @@ class UiJobManager:
                 )
                 args = ["apk-scan", apk_target]
 
+            elif weapon == "binary-scan":
+                bin_target, cleanup_dir = self._resolve_path_or_upload(
+                    str(payload.get("path") or payload.get("target") or ""),
+                    extract_zip_for_dir=True,
+                    missing_msg="path is required (uploaded .exe/.dll/.asar/.zip or local binary)",
+                )
+                args = ["binary-scan", bin_target]
+                if payload.get("stage"):
+                    args.extend(["--stage", str(payload["stage"])])
+                if payload.get("nofloss") is True:
+                    args.append("--no-floss")
+                if payload.get("nodecompile") is True:
+                    args.append("--no-decompile")
+
             elif weapon == "desktop-scan":
                 desk_target, cleanup_dir = self._resolve_path_or_upload(
                     str(payload.get("path") or ""),

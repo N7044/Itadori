@@ -178,8 +178,8 @@ def _symbol_names(proj: Any) -> dict[str, Any]:
     return out
 
 
-def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict], dict]:
-    """Run angr CFG recovery + sink reachability. Returns (findings, stats)."""
+def build_angr_cfg(path: Path) -> tuple[Any, Any, float]:
+    """Load *path* into an angr Project and compute CFGFast once."""
     _require_angr()
     import logging
 
@@ -189,8 +189,6 @@ def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict]
     logging.getLogger("angr.state_plugins.unicorn_engine").setLevel(logging.CRITICAL)
     import angr
 
-    raw = path.read_bytes()
-    sha256 = hashlib.sha256(raw).hexdigest()
     try:
         proj = angr.Project(str(path), auto_load_libs=False)
     except Exception as exc:
@@ -201,7 +199,26 @@ def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict]
         cfg = proj.analyses.CFGFast()
     except Exception as exc:
         raise DeepScanError(f"control-flow recovery failed: {exc}") from exc
-    cfg_time = time.time() - t_cfg
+    return proj, cfg, time.time() - t_cfg
+
+
+def analyze_binary(
+    path: Path,
+    *,
+    cfg_max_time_s: int = 180,
+    proj: Any = None,
+    cfg: Any = None,
+    cfg_time: float | None = None,
+) -> tuple[list[dict], dict]:
+    """Run angr CFG recovery + sink reachability. Returns (findings, stats)."""
+    _require_angr()
+    raw = path.read_bytes()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    if proj is None or cfg is None:
+        proj, cfg, computed_time = build_angr_cfg(path)
+        cfg_time = computed_time if cfg_time is None else cfg_time
+    elif cfg_time is None:
+        cfg_time = 0.0
 
     kb = cfg.kb
     functions = kb.functions
