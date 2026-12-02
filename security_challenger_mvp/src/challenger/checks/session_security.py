@@ -29,14 +29,7 @@ _MIN_ENTROPY_PER_CHAR = 3.5  # bits; secure random ids sit at 4.5+
 _MIN_LENGTH = 16
 
 
-def shannon_entropy_per_char(value: str) -> float:
-    if not value:
-        return 0.0
-    freq: dict[str, int] = {}
-    for ch in value:
-        freq[ch] = freq.get(ch, 0) + 1
-    n = len(value)
-    return -sum((c / n) * math.log2(c / n) for c in freq.values())
+from challenger.secrets.entropy import shannon_entropy as shannon_entropy_per_char
 
 
 def _hash(value: str) -> str:

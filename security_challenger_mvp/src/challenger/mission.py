@@ -55,9 +55,9 @@ TOOL = "itadori-mission"
 
 _SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
 
+from challenger.shared.binary import BINARY_MAGICS as _BINARY_MAGICS
+
 _BINARY_EXTS = {".exe", ".dll", ".so", ".dylib", ".bin", ".elf", ".o", ".a"}
-_BINARY_MAGICS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
-                  b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
 
 
 class MissionError(Exception):

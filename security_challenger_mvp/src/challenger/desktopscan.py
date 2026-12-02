@@ -47,48 +47,20 @@ class DesktopScanError(Exception):
     """User-facing failure: bad input, corrupt/unparseable artifact."""
 
 
+from challenger.shared.binary import (
+    PeFacts,
+    SectionFacts,
+    is_likely_packed as _is_likely_packed,
+    parse_pe_bytes as _parse_pe_bytes,
+    require_pefile as _shared_require_pefile,
+)
+
+
 def _require_pefile():
-    try:
-        import pefile  # noqa: F401
-    except ImportError as exc:
-        raise DesktopScanError(
-            "PE analysis requires the optional 'desktop' extra: "
-            "uv sync --extra desktop  (or: pip install pefile)"
-        ) from exc
+    return _shared_require_pefile(DesktopScanError, "PE analysis")
 
 
 # ---------------------------------------------------------------- facts
-
-_MACHINE_NAMES = {
-    0x014C: "x86", 0x8664: "x64", 0x01C0: "arm", 0x01C4: "armv7",
-    0xAA64: "arm64",
-}
-
-_SUBSYSTEM_NAMES = {2: "windows-gui", 3: "windows-console", 7: "posix", 9: "windows-ce"}
-
-
-@dataclass
-class SectionFacts:
-    name: str
-    entropy: float
-    raw_size: int
-    executable: bool
-    writable: bool
-
-
-@dataclass
-class PeFacts:
-    path: str = ""
-    sha256: str = ""
-    size_bytes: int = 0
-    machine: str = "?"
-    bits: int = 0
-    subsystem: str = "?"
-    is_dotnet: bool = False
-    dll_characteristics: int = 0
-    import_count: int = 0
-    imports: list[str] = field(default_factory=list)      # "dll!func", lowercase dll
-    sections: list[SectionFacts] = field(default_factory=list)
 
 
 @dataclass
@@ -120,56 +92,15 @@ _MAX_ASAR_ENTRY_BYTES = 8 * 1024 * 1024  # per extracted text file
 
 
 def parse_pe(path: Path) -> tuple[PeFacts, bytes]:
-    _require_pefile()
-    import pefile
-
     raw = path.read_bytes()
     if len(raw) > _MAX_FILE_BYTES:
         raise DesktopScanError(f"file too large ({len(raw)} bytes): {path}")
-    try:
-        pe = pefile.PE(data=raw, fast_load=False)
-    except Exception as exc:
-        raise DesktopScanError(f"failed to parse PE: {exc}") from exc
-
-    opt = pe.OPTIONAL_HEADER
-    facts = PeFacts(
+    facts = _parse_pe_bytes(
+        raw,
         path=str(path),
-        sha256=hashlib.sha256(raw).hexdigest(),
-        size_bytes=len(raw),
-        machine=_MACHINE_NAMES.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
-        bits=64 if opt.Magic == 0x20B else 32,
-        subsystem=_SUBSYSTEM_NAMES.get(getattr(opt, "Subsystem", 0), "?"),
-        dll_characteristics=getattr(opt, "DllCharacteristics", 0),
+        error_cls=DesktopScanError,
+        max_imports=_MAX_IMPORTS_KEPT,
     )
-
-    # .NET? COM descriptor data directory (index 14) with a nonzero VA.
-    try:
-        clr_dir = opt.DATA_DIRECTORY[14]
-        facts.is_dotnet = bool(clr_dir.VirtualAddress and clr_dir.Size)
-    except (IndexError, AttributeError):
-        facts.is_dotnet = False
-
-    for s in pe.sections:
-        name = s.Name.rstrip(b"\x00").decode("ascii", "replace")
-        try:
-            entropy = float(s.get_entropy())
-        except Exception:
-            entropy = 0.0
-        facts.sections.append(SectionFacts(
-            name=name, entropy=round(entropy, 3), raw_size=int(s.SizeOfRawData),
-            executable=bool(s.Characteristics & 0x20000000),
-            writable=bool(s.Characteristics & 0x80000000),
-        ))
-
-    if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
-        for entry in pe.DIRECTORY_ENTRY_IMPORT:
-            dll = entry.dll.decode("ascii", "replace").lower()
-            for imp in entry.imports:
-                if imp.name:
-                    facts.imports.append(f"{dll}!{imp.name.decode('ascii', 'replace')}")
-            if len(facts.imports) >= _MAX_IMPORTS_KEPT:
-                break
-    facts.import_count = len(facts.imports)
     return facts, raw
 
 
@@ -439,8 +370,9 @@ def audit_hardening(facts: PeFacts) -> list[dict]:
             })
 
     # packing heuristic: very-high-entropy non-empty section + tiny import table
-    hot = [s for s in facts.sections if s.raw_size > 0 and s.entropy >= 7.2]
-    if hot and facts.import_count < 10:
+    non_empty = [s for s in facts.sections if s.raw_size > 0]
+    if _is_likely_packed([s.entropy for s in non_empty], facts.import_count):
+        hot = [s for s in non_empty if s.entropy >= 7.2]
         names = ", ".join(f"{s.name}({s.entropy})" for s in hot[:4])
         findings.append({
             "kind": "hardening", "rule": "desktop.pe.packed-sections",

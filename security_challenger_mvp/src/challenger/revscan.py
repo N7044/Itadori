@@ -49,14 +49,16 @@ class RevScanError(Exception):
     """User-facing failure: bad input, unparseable/unsupported binary."""
 
 
+from challenger.shared.binary import (
+    detect_binary_format as detect_format,
+    is_likely_packed as _is_likely_packed,
+    parse_pe_bytes as _parse_pe_bytes,
+    require_pefile as _shared_require_pefile,
+)
+
+
 def _require_pefile():
-    try:
-        import pefile  # noqa: F401
-    except ImportError as exc:
-        raise RevScanError(
-            "PE parsing requires the optional 'desktop' extra: "
-            "uv sync --extra desktop  (or: pip install pefile)"
-        ) from exc
+    return _shared_require_pefile(RevScanError, "PE parsing")
 
 
 def _require_floss():
@@ -87,19 +89,7 @@ _MAX_ANTIDEBUG_HITS_PER_RULE = 8
 
 
 # ============================================================ lens: identify
-
-def detect_format(raw: bytes) -> str:
-    """Magic-byte format detection: PE / ELF / Mach-O / unknown."""
-    if raw[:2] == b"MZ":
-        return "PE"
-    if raw[:4] == b"\x7fELF":
-        return "ELF"
-    if raw[:4] in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
-                   b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"):
-        return "Mach-O"
-    if raw[:4] == b"\xca\xfe\xba\xbe":
-        return "Mach-O-fat"
-    return "unknown"
+# detect_format is imported from challenger.shared.binary
 
 
 # section-name signatures -> (packer id, display name)
@@ -214,8 +204,8 @@ def identify_signatures(*, raw: bytes, fmt: str, section_names: list[str],
 
     # --- packing heuristics (only when no signature verdict) ---
     if not any(v["id"].startswith("packed-") for v in verdicts):
-        hot = [e for e in section_entropies if e >= 7.2]
-        if hot and len(imports) < 10:
+        hot = _is_likely_packed(section_entropies, len(imports))
+        if hot:
             add("packed-heuristic", "likely packed/crypted", "heuristic",
                 f"{len(hot)} section(s) entropy >= 7.2, only {len(imports)} imports",
                 sev="medium",
@@ -594,31 +584,15 @@ def pseudocode_corpus(blocks: list[dict]) -> list[SourceFile]:
 # ============================================================ orchestrate
 
 def _pe_details(path: Path) -> tuple[list[str], list[float], list[str], dict]:
-    """(section_names, section_entropies, imports, info) via pefile."""
-    _require_pefile()
-    import pefile
-    pe = pefile.PE(str(path), fast_load=False)
-    names, entropies = [], []
-    for s in pe.sections:
-        names.append(s.Name.rstrip(b"\x00").decode("ascii", "replace"))
-        try:
-            entropies.append(round(float(s.get_entropy()), 3))
-        except Exception:
-            entropies.append(0.0)
-    imports: list[str] = []
-    if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
-        for entry in pe.DIRECTORY_ENTRY_IMPORT:
-            dll = entry.dll.decode("ascii", "replace").lower()
-            for imp in entry.imports:
-                if imp.name:
-                    imports.append(f"{dll}!{imp.name.decode('ascii', 'replace')}")
-            if len(imports) >= 5000:
-                break
+    """(section_names, section_entropies, imports, info) via shared pefile parser."""
+    facts = _parse_pe_bytes(path.read_bytes(), path=str(path), error_cls=RevScanError)
+    names = [s.name for s in facts.sections]
+    entropies = [s.entropy for s in facts.sections]
     info = {
-        "machine": hex(pe.FILE_HEADER.Machine),
-        "bits": 64 if pe.OPTIONAL_HEADER.Magic == 0x20B else 32,
+        "machine": hex(facts.machine_raw),
+        "bits": facts.bits,
     }
-    return names, entropies, imports, info
+    return names, entropies, facts.imports, info
 
 
 from challenger.shared.strings import quick_ascii_blob as _quick_strings_blob
