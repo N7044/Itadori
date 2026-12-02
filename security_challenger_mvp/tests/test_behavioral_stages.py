@@ -31,7 +31,9 @@ def _req(url: str, *, method: str = "GET", data: bytes | None = None, headers: d
 
 
 def test_behavioral_engines_not_merged_into_binary_scan():
-    assert binaryscan.VALID_STAGES == ("triage", "static_analysis")
+    assert binaryscan.VALID_STAGES == ("triage", "recover", "static_analysis")
+    assert "emu" not in binaryscan.VALID_STAGES
+    assert "runtime" not in binaryscan.VALID_STAGES
     for forbidden in ("emu", "emu-scan", "runtime", "runtime-scan"):
         with pytest.raises(binaryscan.BinaryScanError):
             binaryscan.normalize_stages([forbidden])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from challenger.recovery.asar import beautify_js, recover_asar
+from challenger.recovery.dotnet_backend import probe_ilspy, recover_dotnet
 from challenger.recovery.jadx_backend import probe_jadx, recover_jadx
 from challenger.recovery.base import (
     BackendStatus,
@@ -27,8 +28,10 @@ from challenger.recovery.base import (
 
 __all__ = [
     "beautify_js",
+    "probe_ilspy",
     "probe_jadx",
     "recover_asar",
+    "recover_dotnet",
     "recover_jadx",
     "BackendStatus",
     "EXPORT_AUTH_NOTICE",

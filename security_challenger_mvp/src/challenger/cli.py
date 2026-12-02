@@ -795,7 +795,12 @@ def binary_scan(
     stage: list[str] | None = typer.Option(
         None,
         "--stage",
-        help="Pipeline stage(s): triage, static_analysis, or all (default: all)",
+        help="Pipeline stage(s): triage, recover, static_analysis, or all",
+    ),
+    recover: bool = typer.Option(
+        False,
+        "--recover",
+        help="Recover source/pseudocode and run repo-scan engines on recovered tree",
     ),
     no_floss: bool = typer.Option(
         False,
@@ -813,13 +818,17 @@ def binary_scan(
         help="Max sink-adjacent functions to decompile (default 12)",
     ),
 ) -> None:
-    """Unified binary scan: triage (desktop/rev surface) + static_analysis (shared angr CFG)."""
+    """Unified binary scan: triage (desktop/rev surface) + optional recover + static_analysis."""
     from challenger.binaryscan import BinaryScanError, run_binary_scan, write_reports
 
+    out = output_dir or Path("./data")
+    rec_dir = (out / "recovered") if (recover or (stage and any("recover" in s for s in stage))) else None
     try:
         report = run_binary_scan(
             target,
             stages=stage,
+            recover=recover,
+            recovered_dir=rec_dir,
             no_floss=no_floss,
             no_decompile=no_decompile,
             max_functions=max_functions,
@@ -831,7 +840,7 @@ def binary_scan(
         typer.echo(f"Unexpected binary scan error: {exc}", err=True)
         raise typer.Exit(code=EXIT_INTERNAL_ERROR)
 
-    out = output_dir or Path("./data")
+    out = out
     try:
         paths = write_reports(report, out)
     except OSError as exc:
@@ -847,6 +856,12 @@ def binary_scan(
     typer.echo(f"Target:          {report['target']}")
     typer.echo(f"Stages Executed: {', '.join(report['stages_executed']) or 'none'}")
     typer.echo(f"CFG Builds:      {stats.get('cfg_builds', 0)}")
+    cov = report.get("recovery_coverage")
+    if cov:
+        typer.echo(
+            f"Recovery:        {cov['recovered_pct']}% recovered / {cov['partial_pct']}% partial / "
+            f"{cov['failed_pct']}% failed ({cov['backend']})"
+        )
     typer.echo(f"Findings:        {len(findings)}")
     by_sev = report["counts_by_severity"]
     sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}

@@ -358,11 +358,40 @@ SINK_RULES: list[SinkRule] = [
     SinkRule("sink.ruby.constantize", "high", "medium",
              "constantize on user input — arbitrary class instantiation (CWE-470)",
              r"params\[[^\]]*\]\.constantize", r"\.rb$", "CWE-470"),
+    # C# (.NET recovered source / repos)
+    SinkRule("sink.cs.process-start", "high", "medium",
+             "Process.Start() / ProcessStartInfo — command execution risk (CWE-78)",
+             r"Process\.Start\s*\(|new\s+ProcessStartInfo\b", r"\.cs$", "CWE-78"),
+    SinkRule("sink.cs.sql-concat", "high", "medium",
+             "SQL command built by string concatenation/interpolation — SQL injection (CWE-89)",
+             r"(?:SqlCommand|OleDbCommand|OdbcCommand|MySqlCommand|NpgsqlCommand|"
+             r"CommandText|ExecuteReader|ExecuteNonQuery|ExecuteScalar)\s*[=(][^;\n]*"
+             r"(?:\+|\$\"|\bstring\.Format\b)",
+             r"\.cs$", "CWE-89"),
+    SinkRule("sink.cs.insecure-deserialization", "high", "high",
+             "BinaryFormatter / TypeNameHandling insecure deserialization — RCE risk (CWE-502)",
+             r"new\s+(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|"
+             r"LosFormatter|ObjectStateFormatter)\s*\(|TypeNameHandling\s*=\s*"
+             r"TypeNameHandling\.(?:All|Objects|Auto)",
+             r"\.cs$", "CWE-502"),
+    SinkRule("sink.cs.tls-validation-disabled", "high", "high",
+             "Custom TLS certificate callback returns true / disables validation (CWE-295)",
+             r"(?:ServerCertificateValidationCallback|"
+             r"ServerCertificateCustomValidationCallback)\s*[+=]=[^;\n]*"
+             r"(?:=>\s*true|DangerousAcceptAnyServerCertificate)",
+             r"\.cs$", "CWE-295"),
+    SinkRule("sink.cs.weak-crypto", "medium", "high",
+             "Weak cryptography (DES/3DES/RC2/MD5/SHA1/ECB) in C# code (CWE-327)",
+             r"\b(?:DESCryptoServiceProvider|TripleDESCryptoServiceProvider|"
+             r"RC2CryptoServiceProvider|MD5CryptoServiceProvider|"
+             r"SHA1CryptoServiceProvider)\b|\b(?:MD5|SHA1|DES|RC2)\.Create\s*\(|"
+             r"CipherMode\.ECB",
+             r"\.cs$", "CWE-327"),
     # Any file
     SinkRule("sink.generic.hardcoded-password", "low", "low",
              "Possible hardcoded password in source (CWE-798)",
              r"(?i)(password|passwd|pwd)\s*[:=]\s*[\"'][^\"'\s]{8,}[\"']",
-             r"\.(py|jsx?|tsx?|go|java|php|rb|env|ya?ml|json|toml|ini|cfg)$", "CWE-798"),
+             r"\.(py|jsx?|tsx?|go|java|php|rb|cs|env|ya?ml|json|toml|ini|cfg)$", "CWE-798"),
 ]
 
 _MAX_SINK_MATCHES_PER_RULE_PER_FILE = 10
