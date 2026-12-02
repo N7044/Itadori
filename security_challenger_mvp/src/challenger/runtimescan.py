@@ -163,126 +163,38 @@ Java.perform(function () {
 });
 """
 
-# ---------------------------------------------------------------- events
+# ---------------------------------------------------------------- events & lenses
 
-@dataclass
-class Event:
-    kind: str                # net.connect | net.host | net.url | crypto.alg
-    data: dict
-    ts: float = field(default_factory=time.time)
-
-
-# ---------------------------------------------------------------- pure lenses
-
-_URL_SCHEME_RE = None  # lazy-free simple checks below
-
-_WEAK_CRYPTO: dict[str, tuple[str, str]] = {
-    # normalized alg name -> (severity, why)
-    "DES": ("high", "DES cipher observed in use — 56-bit key, broken (CWE-327)"),
-    "3DES": ("medium", "Triple-DES observed in use — deprecated, 64-bit block "
-             "Sweet32 exposure (CWE-327)"),
-    "DESEDE": ("medium", "Triple-DES observed in use — deprecated (CWE-327)"),
-    "RC4": ("high", "RC4 stream cipher observed in use — biased keystream, "
-            "broken (CWE-327)"),
-    "RC2": ("medium", "RC2 observed in use — legacy weak cipher (CWE-327)"),
-    "MD2": ("medium", "MD2 hash observed in use (CWE-327)"),
-    "MD4": ("medium", "MD4 hash observed in use — collision-broken (CWE-327)"),
-    "MD5": ("medium", "MD5 hash observed in use — collision-broken (CWE-327)"),
-    "SHA1": ("low", "SHA-1 observed in use — collision attacks exist; "
-             "deprecated for signatures (CWE-327)"),
-}
-
-
-def _norm_alg(alg: str) -> str:
-    a = alg.upper().replace("-", "").replace("_", "")
-    if "DESEDE" in a:
-        return "DESEDE"
-    if a.startswith("DES"):
-        return "DES"
-    for k in ("RC4", "RC2", "MD2", "MD4", "MD5", "SHA1"):
-        if a.startswith(k):
-            return k
-    return a
-
-
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
-
-def _url_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+from challenger.shared.behavior import (
+    BehaviorEvent as Event,
+    LOOPBACK_HOSTS as _LOOPBACK_HOSTS,
+    WEAK_CRYPTO as _WEAK_CRYPTO,
+    lens_crypto as _shared_lens_crypto,
+    lens_network as _shared_lens_network,
+    norm_alg as _norm_alg,
+    url_host as _url_host,
+)
 
 
 def lens_network(events: list[Event]) -> tuple[list[dict], list[str]]:
     """Observed network activity -> findings + endpoint inventory."""
-    findings: list[dict] = []
-    endpoints: set[str] = set()
-    seen_http_hosts: set[str] = set()
-    for ev in events:
-        if ev.kind == "net.url":
-            url = str(ev.data.get("url", ""))[:200]
-            if not url:
-                continue
-            endpoints.add(url)
-            host = _url_host(url)
-            if (url.lower().startswith("http://")
-                    and host not in _LOOPBACK_HOSTS  # loopback never crosses a wire
-                    and host not in seen_http_hosts):
-                seen_http_hosts.add(host)
-                findings.append({
-                    "kind": "runtime_network",
-                    "rule": "runtime.net.cleartext-http-observed",
-                    "severity": "high", "confidence": "high",
-                    "description": "Cleartext HTTP traffic OBSERVED at runtime — "
-                                   "credentials/content interceptable on the wire (CWE-319)",
-                    "file": "runtime", "line": 0,
-                    "excerpt": f"{url} (via {ev.data.get('api', '?')})",
-                })
-        elif ev.kind == "net.connect":
-            ip, port = ev.data.get("ip"), ev.data.get("port")
-            if ip:
-                endpoints.add(f"{ip}:{port}")
-        elif ev.kind == "net.host":
-            host, port = ev.data.get("host"), ev.data.get("port")
-            if host:
-                endpoints.add(f"{host}:{port}")
-    return findings, sorted(endpoints)
+    return _shared_lens_network(
+        events,
+        kind="runtime_network",
+        rule_prefix="runtime",
+        file_label="runtime",
+        context_phrase="at runtime",
+        include_downloads=False,
+    )
 
 
 def lens_crypto(events: list[Event]) -> list[dict]:
-    findings: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-    for ev in events:
-        if ev.kind != "crypto.alg":
-            continue
-        raw = str(ev.data.get("alg", ""))
-        api = str(ev.data.get("api", "?"))
-        norm = _norm_alg(raw)
-        hit = _WEAK_CRYPTO.get(norm)
-        if "/ECB/" in raw.upper():
-            key = ("ECB", api)
-            if key not in seen:
-                seen.add(key)
-                findings.append({
-                    "kind": "runtime_crypto", "rule": "runtime.crypto.ecb-mode-observed",
-                    "severity": "medium", "confidence": "high",
-                    "description": f"ECB mode OBSERVED in use ({raw}) — identical blocks "
-                                   "encrypt to identical ciphertext (CWE-327)",
-                    "file": "runtime", "line": 0, "excerpt": f"{raw} (via {api})",
-                })
-        if hit and (norm, api) not in seen:
-            seen.add((norm, api))
-            sev, why = hit
-            findings.append({
-                "kind": "runtime_crypto", "rule": "runtime.crypto.weak-alg-observed",
-                "severity": sev, "confidence": "high",
-                "description": why, "file": "runtime", "line": 0,
-                "excerpt": f"{raw} (via {api})",
-            })
-    return findings
+    return _shared_lens_crypto(
+        events,
+        kind="runtime_crypto",
+        rule_prefix="runtime",
+        file_label="runtime",
+    )
 
 
 # ---------------------------------------------------------------- session
