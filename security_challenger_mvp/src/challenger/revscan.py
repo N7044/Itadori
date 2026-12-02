@@ -136,17 +136,6 @@ _TOOLCHAIN_IMPORT_HINTS: list[tuple[str, str, str]] = [
 ]
 
 
-def _entropy(data: bytes) -> float:
-    import math
-    if not data:
-        return 0.0
-    counts = [0] * 256
-    for b in data:
-        counts[b] += 1
-    n = len(data)
-    return -sum((c / n) * math.log2(c / n) for c in counts if c)
-
-
 def identify_signatures(*, raw: bytes, fmt: str, section_names: list[str],
                         section_entropies: list[float], imports: list[str],
                         strings_blob: bytes) -> tuple[list[dict], list[dict]]:
