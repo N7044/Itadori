@@ -1189,7 +1189,7 @@ export default function Scan() {
               <button className="weapon-card" data-weapon="runtime">
                 <span className="kj">目</span>
                 <span className="w-name">Runtime Scan</span>
-                <span className="w-desc">Run a program under instrumentation and watch what it actually does — live network calls and crypto usage as confirmed evidence, not candidates.</span>
+                <span className="w-desc">Opt-in behavioral instrumentation (executes the sample) — run a program live under Frida and watch real network calls and crypto usage as confirmed evidence.</span>
               </button>
               <button className="weapon-card" data-weapon="emu">
                 <span className="kj">幻</span>

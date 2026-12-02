@@ -1341,7 +1341,7 @@ _RUN_TYPE_DEFS = [
     ("desktop-scan", "Desktop Scan"),
     ("deep-scan", "Deep Scan"),
     ("rev-scan", "Reverse Engineering"),
-    ("runtime-scan", "Runtime Scan"),
+    ("runtime-scan", "Runtime Scan (executes the sample)"),
     ("emu-scan", "Emulation Scan"),
     ("ipa-scan", "IPA Scan"),
     ("mission", "Full Mission"),
@@ -1610,6 +1610,8 @@ def _collect_admin_overview(
             "auth_required": require_auth,
             "allow_local_paths": not hosted,
             "runtime_scan_enabled": not hosted,
+            "runtime_scan_executes_sample": True,
+            "runtime_scan_warning": "executes the sample",
             "tools": {
                 "git": shutil.which("git") is not None,
                 "frida": importlib.util.find_spec("frida") is not None,
@@ -1880,6 +1882,8 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                     "hosted": self.hosted,
                     "allow_local_paths": not self.hosted,
                     "runtime_scan_enabled": not self.hosted,
+                    "runtime_scan_executes_sample": True,
+                    "runtime_scan_warning": "executes the sample",
                     "max_upload_bytes": self.uploads.max_bytes if self.uploads else DEFAULT_MAX_UPLOAD_BYTES,
                     "auth_required": self.require_auth,
                     "user": {

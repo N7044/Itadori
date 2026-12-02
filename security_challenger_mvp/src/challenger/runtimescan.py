@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 TOOL = "challenger-runtime-scan"
+EXECUTES_SAMPLE = True
+EXECUTION_WARNING = "executes the sample"
 
 
 class RuntimeScanError(Exception):
@@ -345,6 +347,8 @@ def build_report(*, target: str, session: dict, events: list[Event],
     return {
         "tool": TOOL,
         "target": target,
+        "executes_sample": EXECUTES_SAMPLE,
+        "execution_warning": EXECUTION_WARNING,
         "session": session,
         "stats": {
             "events": len(events),
@@ -366,6 +370,7 @@ def render_markdown(report: dict) -> str:
         f"# Runtime Scan — {report['target']}",
         "",
         f"- tool: `{report['tool']}`",
+        f"- warning: **opt-in behavioral instrumentation — {EXECUTION_WARNING}**",
         f"- session: {json.dumps(report['session'])}",
         f"- events captured: {report['stats']['events']} · "
         f"duration: {report['stats']['duration_seconds']}s",

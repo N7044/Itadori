@@ -1007,7 +1007,7 @@ def runtime_scan(
     output_dir: Path | None = typer.Option(
         None, "--output-dir", "-o", help="Directory to write reports (default: ./data)"),
 ) -> None:
-    """Instrument a live process/app: observe real network and crypto behavior."""
+    """[OPT-IN — executes the sample] Instrument a live process/app: observe real network and crypto behavior."""
     from challenger.runtimescan import (
         RuntimeScanError,
         run_runtime_scan,
