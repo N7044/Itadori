@@ -1,0 +1,45 @@
+"""Code & pseudocode recovery backends feeding Challenger's repo-scan engine."""
+
+from __future__ import annotations
+
+from challenger.recovery.base import (
+    BackendStatus,
+    EXPORT_AUTH_NOTICE,
+    ExportAuthorizationError,
+    RecoveryError,
+    RecoveryLimits,
+    RecoveryManifest,
+    RecoverySandboxError,
+    RecoveredUnit,
+    SCOPE_DISCLOSURES,
+    build_coverage_summary,
+    detect,
+    export_recovered_tree,
+    feed_recovered_tree,
+    probe_tool,
+    run_sandboxed_subprocess,
+    safe_extract_zip,
+    sha256_file,
+    validate_relpath,
+)
+
+__all__ = [
+    "BackendStatus",
+    "EXPORT_AUTH_NOTICE",
+    "ExportAuthorizationError",
+    "RecoveryError",
+    "RecoveryLimits",
+    "RecoveryManifest",
+    "RecoverySandboxError",
+    "RecoveredUnit",
+    "SCOPE_DISCLOSURES",
+    "build_coverage_summary",
+    "detect",
+    "export_recovered_tree",
+    "feed_recovered_tree",
+    "probe_tool",
+    "run_sandboxed_subprocess",
+    "safe_extract_zip",
+    "sha256_file",
+    "validate_relpath",
+]
