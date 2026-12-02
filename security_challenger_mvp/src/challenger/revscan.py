@@ -621,22 +621,7 @@ def _pe_details(path: Path) -> tuple[list[str], list[float], list[str], dict]:
     return names, entropies, imports, info
 
 
-def _quick_strings_blob(raw: bytes, cap: int = 2 * 1024 * 1024) -> bytes:
-    """Printable-ASCII runs >= 6 chars, joined — cheap signature corpus."""
-    out = bytearray()
-    cur = bytearray()
-    for b in raw:
-        if 0x20 <= b < 0x7F:
-            cur.append(b)
-        else:
-            if len(cur) >= 6:
-                out += cur + b"\x00"
-                if len(out) >= cap:
-                    break
-            cur = bytearray()
-    if len(cur) >= 6 and len(out) < cap:
-        out += cur
-    return bytes(out[:cap])
+from challenger.shared.strings import quick_ascii_blob as _quick_strings_blob
 
 
 def run_rev_scan(target: str, *, no_floss: bool = False,

@@ -194,34 +194,12 @@ def extract_facts(ipa_path: Path) -> tuple[IpaFacts, list[SourceFile], dict]:
 
 _MIN_STRING_LEN = 6
 
+from challenger.shared.strings import extract_printable_strings as _extract_printable_strings
+
 
 def _sweep_strings(blob: bytes) -> str:
     """ASCII + UTF-16LE printable strings from a binary, capped."""
-    out: list[str] = []
-    total = 0
-    cur = bytearray()
-    for b in blob:
-        if 0x20 <= b < 0x7F or b == 0x09:
-            cur.append(b)
-        else:
-            if len(cur) >= _MIN_STRING_LEN:
-                s = cur.decode("ascii")
-                out.append(s)
-                total += len(s) + 1
-                if total >= _MAX_CORPUS_CHARS:
-                    break
-            cur = bytearray()
-    if total < _MAX_CORPUS_CHARS and len(cur) >= _MIN_STRING_LEN:
-        out.append(cur.decode("ascii"))
-        total += len(cur) + 1
-    if total < _MAX_CORPUS_CHARS:
-        for m in re.finditer(rb"(?:[\x20-\x7e]\x00){%d,}" % _MIN_STRING_LEN, blob):
-            s = m.group(0).decode("utf-16-le")
-            out.append(s)
-            total += len(s) + 1
-            if total >= _MAX_CORPUS_CHARS:
-                break
-    return "\n".join(out)
+    return _extract_printable_strings(blob, min_len=_MIN_STRING_LEN, max_chars=_MAX_CORPUS_CHARS)
 
 
 # ---------------------------------------------------------------- lens 1: plist

@@ -281,38 +281,12 @@ def dotnet_corpus(pe_module: Any) -> list[SourceFile]:
 
 _MIN_STRING_LEN = 6
 
+from challenger.shared.strings import strings_corpus as _shared_strings_corpus
+
 
 def _strings_corpus(raw: bytes, relpath: str) -> SourceFile:
     """ASCII + UTF-16LE printable strings, capped, as one pseudo-file."""
-    out: list[str] = []
-    total = 0
-    cur = bytearray()
-    for b in raw:
-        if 0x20 <= b < 0x7F or b in (0x09,):
-            cur.append(b)
-        else:
-            if len(cur) >= _MIN_STRING_LEN:
-                s = cur.decode("ascii")
-                out.append(s)
-                total += len(s) + 1
-                if total >= _MAX_STRING_CHARS:
-                    break
-            cur = bytearray()
-    if total < _MAX_STRING_CHARS and len(cur) >= _MIN_STRING_LEN:
-        out.append(cur.decode("ascii"))
-        total += len(cur) + 1
-
-    if total < _MAX_STRING_CHARS:
-        wide: list[str] = []
-        wtotal = 0
-        for m in re.finditer(rb"(?:[\x20-\x7e]\x00){%d,}" % _MIN_STRING_LEN, raw):
-            s = m.group(0).decode("utf-16-le")
-            wide.append(s)
-            wtotal += len(s) + 1
-            if wtotal >= _MAX_STRING_CHARS - total:
-                break
-        out.extend(wide)
-    return SourceFile(relpath, Path(relpath), "\n".join(out))
+    return _shared_strings_corpus(raw, relpath, min_len=_MIN_STRING_LEN, max_chars=_MAX_STRING_CHARS)
 
 
 # ---------------------------------------------------------------- asar parsing
