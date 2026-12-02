@@ -233,6 +233,7 @@ def run_binary_scan(
             feed_recovered_tree,
         )
         from challenger.recovery.dotnet_backend import recover_dotnet
+        from challenger.recovery.pyinstaller_backend import recover_pyinstaller
 
         rec_fmt = detect_recovery_format(p) if p.is_file() else None
         rec_out = Path(recovered_dir) if recovered_dir else (Path("./data/recovered") / report_id)
@@ -242,6 +243,8 @@ def run_binary_scan(
             manifest = recover_asar(p, rec_out, recovery_limits)
         elif rec_fmt == "dotnet":
             manifest = recover_dotnet(p, rec_out, recovery_limits)
+        elif rec_fmt == "pyinstaller":
+            manifest = recover_pyinstaller(p, rec_out, recovery_limits)
 
         if manifest is not None:
             recovery_manifest_dict = manifest.to_dict()
