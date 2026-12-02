@@ -387,6 +387,31 @@ SINK_RULES: list[SinkRule] = [
              r"SHA1CryptoServiceProvider)\b|\b(?:MD5|SHA1|DES|RC2)\.Create\s*\(|"
              r"CipherMode\.ECB",
              r"\.cs$", "CWE-327"),
+    # Native C pseudocode (Ghidra / angr fallback)
+    SinkRule("sink.c.unchecked-buffer-copy", "high", "medium",
+             "Unchecked C buffer copy/format call (strcpy/sprintf/gets) (CWE-787)",
+             r"\b(?:strcpy|strcat|wcscpy|wcscat|gets|_gets_s|sprintf|vsprintf|swprintf)\s*\(",
+             r"\.(c|h|pseudo\.c)$", "CWE-787"),
+    SinkRule("sink.c.unbounded-scanf", "medium", "medium",
+             "Unbounded %s format specifier in scanf/fscanf/sscanf (CWE-120)",
+             r"\b(?:s?scanf|fscanf)\s*\([^;\n]*%s",
+             r"\.(c|h|pseudo\.c)$", "CWE-120"),
+    SinkRule("sink.c.format-string-nonliteral", "high", "medium",
+             "Format-string call with non-literal format argument (CWE-134)",
+             r"\b(?:printf|dprintf|syslog)\s*\(\s*(?!\")"
+             r"(?:\([^)]*\)\s*)?[A-Za-z_]\w*(?:\[[^\]]*\]|->\w+|\.\w+)*\s*[,)]"
+             r"|\bfprintf\s*\([^,;\n]+,\s*(?!\")[A-Za-z_]\w*",
+             r"\.(c|h|pseudo\.c)$", "CWE-134"),
+    SinkRule("sink.c.hardcoded-key-literal", "medium", "low",
+             "Possible hardcoded cryptographic key/IV literal in C output (CWE-798)",
+             r"(?i)\b\w*(?:key|secret|aes_key|hmac|iv|token)\w*\b\s*"
+             r"(?:\[[^\]]*\])?\s*=\s*(?:\{\s*0x[0-9a-f]{2}|\"[A-Za-z0-9+/=_-]{12,}\")",
+             r"\.(c|h|pseudo\.c)$", "CWE-798"),
+    SinkRule("sink.c.weak-crypto-call", "medium", "medium",
+             "Weak/legacy crypto primitive in native C output (CWE-327)",
+             r"\b(?:MD5_Init|MD5_Update|MD5_Final|DES_set_key|DES_ecb_encrypt|"
+             r"RC4|RC4_set_key|EVP_md5|EVP_des_ecb|CryptEncrypt)\s*\(",
+             r"\.(c|h|pseudo\.c)$", "CWE-327"),
     # Any file
     SinkRule("sink.generic.hardcoded-password", "low", "low",
              "Possible hardcoded password in source (CWE-798)",

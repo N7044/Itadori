@@ -202,6 +202,26 @@ def build_angr_cfg(path: Path) -> tuple[Any, Any, float]:
     return proj, cfg, time.time() - t_cfg
 
 
+def function_reachability_map(proj: Any, cfg: Any) -> dict[int, bool]:
+    """Return ``{func_addr: reachable_from_entry}`` from a precomputed angr CFG."""
+    import networkx as nx
+
+    kb = cfg.kb
+    functions = kb.functions
+    callgraph = functions.callgraph
+    entry = proj.entry
+    out: dict[int, bool] = {}
+    for addr in functions:
+        try:
+            out[int(addr)] = bool(
+                addr == entry
+                or (entry in callgraph and addr in callgraph and nx.has_path(callgraph, entry, addr))
+            )
+        except Exception:
+            out[int(addr)] = False
+    return out
+
+
 def analyze_binary(
     path: Path,
     *,

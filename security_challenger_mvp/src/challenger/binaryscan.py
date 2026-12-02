@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
-from challenger.deepscan import DeepScanError, analyze_binary, build_angr_cfg
+from challenger.deepscan import DeepScanError, analyze_binary, build_angr_cfg, function_reachability_map
 from challenger.desktopscan import DesktopScanError, run_desktop_scan
 from challenger.revscan import RevScanError, detect_format, run_rev_scan
 from challenger.shared.findings import dedupe_findings
@@ -233,6 +233,7 @@ def run_binary_scan(
             feed_recovered_tree,
         )
         from challenger.recovery.dotnet_backend import recover_dotnet
+        from challenger.recovery.native_backend import apply_reachability, recover_native
         from challenger.recovery.pyinstaller_backend import recover_pyinstaller
 
         rec_fmt = detect_recovery_format(p) if p.is_file() else None
@@ -245,6 +246,19 @@ def run_binary_scan(
             manifest = recover_dotnet(p, rec_out, recovery_limits)
         elif rec_fmt == "pyinstaller":
             manifest = recover_pyinstaller(p, rec_out, recovery_limits)
+        elif rec_fmt == "native":
+            fidelity = "pseudocode"
+            if shared_proj is None or shared_cfg is None:
+                shared_proj, shared_cfg, shared_cfg_s = build_angr_cfg(p)
+                stats["cfg_builds"] = 1
+            manifest = recover_native(
+                p,
+                rec_out,
+                recovery_limits,
+                proj=shared_proj,
+                cfg=shared_cfg,
+                max_functions=max_functions,
+            )
 
         if manifest is not None:
             recovery_manifest_dict = manifest.to_dict()
@@ -258,6 +272,11 @@ def run_binary_scan(
                     limits=recovery_limits,
                     intel=False,
                 )
+                if fidelity == "pseudocode" and shared_proj is not None and shared_cfg is not None:
+                    apply_reachability(
+                        rec_findings,
+                        function_reachability_map(shared_proj, shared_cfg),
+                    )
                 findings.extend(rec_findings)
                 stats["recovered_files_scanned"] = rec_stats["files_scanned"]
             if not recovery_coverage["complete_enough_for_clean_verdict"]:
