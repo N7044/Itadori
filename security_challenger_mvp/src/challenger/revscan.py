@@ -774,12 +774,15 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
 
 
 def _endpoint_lens(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
-    """Reuse desktop-scan's endpoint extraction, relabeled for rev-scan."""
-    from challenger.desktopscan import extract_endpoints
-    findings, inventory = extract_endpoints(corpus)
-    for f in findings:
-        f["rule"] = f["rule"].replace("desktop.", "rev.")
-    return findings, inventory
+    """Reuse shared endpoint extraction, labeled for rev-scan."""
+    from challenger.shared.endpoints import DESKTOP_BENIGN_HOSTS, extract_endpoints
+    return extract_endpoints(
+        corpus,
+        rule_prefix="rev",
+        file_label="strings",
+        ip_description="Hardcoded IP address in strings — possible pinned backend/C2 (CWE-798)",
+        benign_hosts=DESKTOP_BENIGN_HOSTS,
+    )
 
 
 # ============================================================ report
