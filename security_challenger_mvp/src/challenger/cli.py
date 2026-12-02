@@ -634,6 +634,76 @@ def source_scan(
     raise typer.Exit(code=1 if should_fail else 0)
 
 
+@app.command(name="mobile-scan")
+def mobile_scan(
+    target: str = typer.Argument(
+        ...,
+        help="Path to a local .apk/.ipa file or an http(s) URL to an .apk",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    platform: str | None = typer.Option(
+        None,
+        "--platform",
+        help="Optional override: android or ios (auto-detected by default)",
+    ),
+) -> None:
+    """Unified mobile scan: Android APK (apk-scan) + iOS IPA (ipa-scan)."""
+    from challenger.mobilescan import MobileScanError, run_mobile_scan, write_reports
+
+    try:
+        report = run_mobile_scan(target, platform=platform)
+    except MobileScanError as exc:
+        typer.echo(f"Mobile scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected mobile scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    out = output_dir or Path("./data")
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    app_info = report["app"]
+    findings = report["findings"]
+    typer.echo("=" * 60)
+    typer.echo(" MOBILE SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Platform:        {report['platform']}")
+    typer.echo(f"Target:          {report['target']}")
+    if report["platform"] == "android":
+        typer.echo(f"App:             {app_info['package']} v{app_info['version_name']} ({app_info['version_code']})")
+    else:
+        typer.echo(f"App:             {app_info['bundle_id']} v{app_info['version']} ({app_info['build']})")
+    typer.echo(f"Findings:        {len(findings)}")
+    by_kind = report["counts_by_kind"]
+    if by_kind:
+        typer.echo("  " + " · ".join(f"{k}: {v}" for k, v in sorted(by_kind.items())))
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
+
+
 @app.command(name="apk-scan")
 def apk_scan(
     target: str = typer.Argument(

@@ -670,6 +670,21 @@ class UiJobManager:
                     raise ForgeError("max_commits must be an integer between 1 and 10000")
                 args = ["git-scan", repo_target, "--max-commits", str(max_commits)]
 
+            elif weapon == "mobile-scan":
+                def _check_mobile_http(u: str) -> None:
+                    if not re.match(r"^https?://", u, re.IGNORECASE):
+                        raise ForgeError("mobile-scan URLs must be http(s):// URLs to an .apk file")
+                raw_m = str(payload.get("target") or payload.get("apk_path") or payload.get("ipa_path") or "")
+                suffix_hint = ".ipa" if raw_m.lower().endswith(".ipa") else ".apk"
+                m_target, cleanup_dir = self._resolve_path_or_upload(
+                    raw_m,
+                    allow_url=True,
+                    url_check=_check_mobile_http,
+                    suffix=suffix_hint,
+                    missing_msg="target is required (uploaded .apk/.ipa or http(s) URL)",
+                )
+                args = ["mobile-scan", m_target]
+
             elif weapon == "apk-scan":
                 def _check_http(u: str) -> None:
                     if not re.match(r"^https?://", u, re.IGNORECASE):
