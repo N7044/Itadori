@@ -117,16 +117,22 @@ class SourceFile:
     text: str
 
 
-def iter_source_files(root: Path, max_file_bytes: int) -> tuple[list[SourceFile], int]:
+def iter_source_files(
+    root: Path,
+    max_file_bytes: int,
+    *,
+    skip_dirs: set[str] | None = None,
+) -> tuple[list[SourceFile], int]:
     """Walk the tree once: decodeable text files under the size cap.
     Returns (files, total_files_seen). Binary sniffed via NUL byte."""
+    ignored_dirs = _SKIP_DIRS if skip_dirs is None else skip_dirs
     files: list[SourceFile] = []
     seen = 0
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(root)
-        if any(part in _SKIP_DIRS for part in rel.parts):
+        if any(part in ignored_dirs for part in rel.parts):
             continue
         seen += 1
         try:

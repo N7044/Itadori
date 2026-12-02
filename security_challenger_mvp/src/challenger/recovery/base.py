@@ -512,7 +512,13 @@ def feed_recovered_tree(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run existing repo-scan lenses over *out_dir* and attach unit provenance."""
     lim = limits or RecoveryLimits()
-    files, seen = iter_source_files(out_dir, lim.max_file_bytes)
+    # Inside recovered build/bundle trees (e.g. Electron dist/, .NET bin/obj/),
+    # avoid skipping build directory names since the recovered code lives there.
+    files, seen = iter_source_files(
+        out_dir,
+        lim.max_file_bytes,
+        skip_dirs={".git", ".hg", ".svn", "__pycache__"},
+    )
     by_rel = {f.relpath: f for f in files}
     unit_by_rel = {
         u.relpath.replace("\\", "/"): u
