@@ -92,7 +92,7 @@ def _extract_android(
     work_dir: Path,
     *,
     http_get: Callable[..., Any] | None = None,
-) -> tuple[str, dict[str, Any], Any, list[SourceFile], dict[str, Any]]:
+) -> tuple[str, Path, dict[str, Any], Any, list[SourceFile], dict[str, Any]]:
     try:
         from loguru import logger as _loguru
 
@@ -114,7 +114,7 @@ def _extract_android(
         "target_sdk": facts.target_sdk,
         "permissions": facts.permissions,
     }
-    return source, app, facts, corpus, stats
+    return source, apk_path, app, facts, corpus, stats
 
 
 def _extract_ios(
@@ -122,7 +122,7 @@ def _extract_ios(
     work_dir: Path,  # noqa: ARG001 - kept uniform with extractor interface
     *,
     http_get: Callable[..., Any] | None = None,  # noqa: ARG001
-) -> tuple[str, dict[str, Any], Any, list[SourceFile], dict[str, Any]]:
+) -> tuple[str, Path, dict[str, Any], Any, list[SourceFile], dict[str, Any]]:
     p = Path(target)
     if not p.is_file():
         raise MobileScanError(f"not an IPA file: {target!r}")
@@ -139,7 +139,7 @@ def _extract_ios(
         "executable": facts.executable,
         "url_schemes": facts.url_schemes,
     }
-    return str(p), app, facts, corpus, stats
+    return str(p), p, app, facts, corpus, stats
 
 
 _PLATFORMS: dict[str, PlatformPipeline] = {
@@ -164,6 +164,9 @@ def run_mobile_scan(
     target: str,
     *,
     platform: str | None = None,
+    recover: bool = False,
+    recovered_dir: Path | None = None,
+    recovery_limits: Any = None,
     http_get: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Scan an Android ``.apk`` or iOS ``.ipa`` through the unified mobile pipeline."""
@@ -173,16 +176,17 @@ def run_mobile_scan(
         raise MobileScanError(f"unsupported mobile platform: {resolved_platform!r}")
     pipeline = _PLATFORMS[resolved_platform]
 
+    report_id = f"mobile-scan-{uuid.uuid4().hex[:12]}"
     tmp: Path | None = None
     try:
         work = Path(tempfile.mkdtemp(prefix="challenger-mobile-"))
         tmp = work
         if resolved_platform == "android":
-            source, app, facts, corpus, stats = _extract_android(
+            source, local_pkg, app, facts, corpus, stats = _extract_android(
                 target, work, http_get=http_get
             )
         else:
-            source, app, facts, corpus, stats = _extract_ios(
+            source, local_pkg, app, facts, corpus, stats = _extract_ios(
                 target, work, http_get=http_get
             )
 
@@ -192,6 +196,48 @@ def run_mobile_scan(
         sink_findings = pipeline.scan_api_sinks(corpus)
 
         findings = meta_findings + secret_findings + endpoint_findings + sink_findings
+        recovery_coverage: dict[str, Any] | None = None
+        recovery_manifest_dict: dict[str, Any] | None = None
+
+        if recover and resolved_platform == "android":
+            from challenger.recovery.base import build_coverage_summary, feed_recovered_tree
+            from challenger.recovery.jadx_backend import recover_jadx
+
+            rec_out = Path(recovered_dir) if recovered_dir else (Path("./data/recovered") / report_id)
+            manifest = recover_jadx(local_pkg, rec_out, recovery_limits)
+            recovery_manifest_dict = manifest.to_dict()
+            recovery_coverage = build_coverage_summary(manifest)
+            if manifest.units:
+                rec_findings, rec_stats = feed_recovered_tree(
+                    rec_out,
+                    manifest,
+                    target_label=source,
+                    source_fidelity="source",
+                    limits=recovery_limits,
+                    intel=False,
+                )
+                findings.extend(rec_findings)
+                stats["recovered_files_scanned"] = rec_stats["files_scanned"]
+            if not recovery_coverage["complete_enough_for_clean_verdict"]:
+                findings.append(
+                    {
+                        "kind": "coverage",
+                        "rule": "recovery.incomplete-coverage",
+                        "severity": "informational",
+                        "confidence": "high",
+                        "status": "candidate",
+                        "description": "Code recovery incomplete: "
+                        + "; ".join(recovery_coverage["coverage_warnings"] or ["incomplete"]),
+                        "file": source,
+                        "line": 0,
+                        "excerpt": (
+                            f"recovered {recovery_coverage['recovered_pct']}% · "
+                            f"partial {recovery_coverage['partial_pct']}% · "
+                            f"failed {recovery_coverage['failed_pct']}%"
+                        ),
+                    }
+                )
+
         by_sev, by_kind = _tally_findings(
             findings,
             sort_key=lambda f: (
@@ -200,10 +246,10 @@ def run_mobile_scan(
                 f.get("rule", ""),
             ),
         )
-        return {
+        out_report: dict[str, Any] = {
             "tool": TOOL,
             "platform": resolved_platform,
-            "report_id": f"mobile-scan-{uuid.uuid4().hex[:12]}",
+            "report_id": report_id,
             "target": source,
             "app": app,
             "stats": {
@@ -216,6 +262,10 @@ def run_mobile_scan(
             "endpoints": endpoints,
             "findings": findings,
         }
+        if recovery_coverage is not None:
+            out_report["recovery_coverage"] = recovery_coverage
+            out_report["recovery_manifest"] = recovery_manifest_dict
+        return out_report
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -260,6 +310,21 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
     ]
     lines += _render_findings_table(report["findings"], include_kind=True, include_location=True)
+    cov = report.get("recovery_coverage")
+    if cov:
+        lines += [
+            "",
+            "## Recovery Coverage",
+            "",
+            f"- backend: `{cov['backend']}` · recovered: {cov['recovered_pct']}% · "
+            f"partial: {cov['partial_pct']}% · failed: {cov['failed_pct']}% "
+            f"({cov['units_recovered']}/{cov['units_total']} units)",
+        ]
+        if not cov.get("complete_enough_for_clean_verdict", True):
+            lines.append(
+                "- **INCOMPLETE COVERAGE — DO NOT TREAT AS CLEAN**: "
+                + "; ".join(cov.get("coverage_warnings") or [])
+            )
     lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)

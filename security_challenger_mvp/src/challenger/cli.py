@@ -651,12 +651,19 @@ def mobile_scan(
         "--platform",
         help="Optional override: android or ios (auto-detected by default)",
     ),
+    recover: bool = typer.Option(
+        False,
+        "--recover",
+        help="Recover source with jadx and run repo-scan engines on the recovered tree",
+    ),
 ) -> None:
     """Unified mobile scan: Android APK (apk-scan) + iOS IPA (ipa-scan)."""
     from challenger.mobilescan import MobileScanError, run_mobile_scan, write_reports
 
+    out = output_dir or Path("./data")
+    rec_dir = (out / "recovered") if recover else None
     try:
-        report = run_mobile_scan(target, platform=platform)
+        report = run_mobile_scan(target, platform=platform, recover=recover, recovered_dir=rec_dir)
     except MobileScanError as exc:
         typer.echo(f"Mobile scan error: {exc}", err=True)
         raise typer.Exit(code=EXIT_INVALID_CONFIG)
@@ -664,7 +671,6 @@ def mobile_scan(
         typer.echo(f"Unexpected mobile scan error: {exc}", err=True)
         raise typer.Exit(code=EXIT_INTERNAL_ERROR)
 
-    out = output_dir or Path("./data")
     try:
         paths = write_reports(report, out)
     except OSError as exc:
@@ -683,6 +689,12 @@ def mobile_scan(
         typer.echo(f"App:             {app_info['package']} v{app_info['version_name']} ({app_info['version_code']})")
     else:
         typer.echo(f"App:             {app_info['bundle_id']} v{app_info['version']} ({app_info['build']})")
+    cov = report.get("recovery_coverage")
+    if cov:
+        typer.echo(
+            f"Recovery:        {cov['recovered_pct']}% recovered / {cov['partial_pct']}% partial / "
+            f"{cov['failed_pct']}% failed ({cov['backend']})"
+        )
     typer.echo(f"Findings:        {len(findings)}")
     by_kind = report["counts_by_kind"]
     if by_kind:
