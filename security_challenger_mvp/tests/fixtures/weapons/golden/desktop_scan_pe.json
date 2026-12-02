@@ -1,0 +1,61 @@
+{
+  "counts_by_kind": {
+    "endpoint": 1,
+    "hardening": 3,
+    "secret": 1
+  },
+  "counts_by_severity": {
+    "high": 1,
+    "low": 2,
+    "medium": 2
+  },
+  "finding_count": 5,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "sample_win.exe:raw-strings",
+      "kind": "secret",
+      "line": 5,
+      "rule": "aws-access-key-id",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "strings",
+      "kind": "endpoint",
+      "line": 0,
+      "rule": "desktop.endpoint.cleartext-http",
+      "severity": "low",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "sample_win.exe",
+      "kind": "hardening",
+      "line": 0,
+      "rule": "desktop.pe.no-aslr",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "sample_win.exe",
+      "kind": "hardening",
+      "line": 0,
+      "rule": "desktop.pe.no-cfg",
+      "severity": "low",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "sample_win.exe",
+      "kind": "hardening",
+      "line": 0,
+      "rule": "desktop.pe.no-nx",
+      "severity": "medium",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-desktop-scan"
+}

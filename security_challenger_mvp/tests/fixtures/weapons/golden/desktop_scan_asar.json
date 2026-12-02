@@ -1,0 +1,51 @@
+{
+  "counts_by_kind": {
+    "electron_config": 2,
+    "endpoint": 1,
+    "secret": 1
+  },
+  "counts_by_severity": {
+    "high": 3,
+    "low": 1
+  },
+  "finding_count": 4,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "sample_app.asar!main.js",
+      "kind": "secret",
+      "line": 1,
+      "rule": "aws-access-key-id",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "file": "sample_app.asar!main.js",
+      "kind": "electron_config",
+      "line": 1,
+      "rule": "desktop.electron.no-context-isolation",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "file": "sample_app.asar!main.js",
+      "kind": "electron_config",
+      "line": 1,
+      "rule": "desktop.electron.node-integration",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "strings",
+      "kind": "endpoint",
+      "line": 0,
+      "rule": "desktop.endpoint.cleartext-http",
+      "severity": "low",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-desktop-scan"
+}

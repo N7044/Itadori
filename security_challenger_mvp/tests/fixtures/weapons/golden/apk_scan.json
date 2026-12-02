@@ -1,0 +1,110 @@
+{
+  "counts_by_kind": {
+    "api_sink": 2,
+    "endpoint": 1,
+    "manifest": 6,
+    "secret": 1
+  },
+  "counts_by_severity": {
+    "high": 3,
+    "informational": 1,
+    "low": 1,
+    "medium": 5
+  },
+  "finding_count": 10,
+  "findings": [
+    {
+      "confidence": "medium",
+      "cwe": "CWE-295",
+      "file": "dex-strings/classes.dex",
+      "kind": "api_sink",
+      "line": 0,
+      "rule": "apk.api.trust-all-hostname-verifier",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "cwe": "CWE-327",
+      "file": "dex-strings/classes.dex",
+      "kind": "api_sink",
+      "line": 0,
+      "rule": "apk.api.weak-crypto-des",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "dex-strings",
+      "kind": "endpoint",
+      "line": 0,
+      "rule": "apk.endpoint.cleartext-http",
+      "severity": "low",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.allow-backup",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.cleartext-traffic",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.dangerous-permission",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.debuggable",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.exported-no-permission",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "AndroidManifest.xml",
+      "kind": "manifest",
+      "line": 0,
+      "rule": "apk.manifest.no-network-security-config",
+      "severity": "informational",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "dex-strings/classes.dex",
+      "kind": "secret",
+      "line": 1,
+      "rule": "aws-access-key-id",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-apk-scan"
+}

@@ -1,0 +1,33 @@
+{
+  "counts_by_kind": {
+    "deep_sink": 2
+  },
+  "counts_by_severity": {
+    "high": 1,
+    "medium": 1
+  },
+  "finding_count": 2,
+  "findings": [
+    {
+      "confidence": "high",
+      "cwe": "CWE-787",
+      "file": "sample_win.exe",
+      "kind": "deep_sink",
+      "line": 0,
+      "rule": "deep.sink.buffer-unsafe",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "cwe": "CWE-78",
+      "file": "sample_win.exe",
+      "kind": "deep_sink",
+      "line": 0,
+      "rule": "deep.sink.shell-exec",
+      "severity": "medium",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-deep-scan"
+}

@@ -1,0 +1,19 @@
+{
+  "commits_scanned": 2,
+  "counts_by_severity": {
+    "high": 1
+  },
+  "finding_count": 1,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "config.py",
+      "kind": "",
+      "line": 0,
+      "rule": "aws-access-key-id",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-git-scan"
+}
