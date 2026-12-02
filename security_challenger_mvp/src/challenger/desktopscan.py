@@ -684,14 +684,9 @@ def run_desktop_scan(target: str) -> dict:
         elif a.asar is not None:
             findings.extend(audit_electron_prefs(a.corpus))
 
-    # dedupe identical (rule, file, excerpt) rows from overlapping corpora
-    seen: set[tuple[str, str, str]] = set()
-    deduped: list[dict] = []
-    for f in findings:
-        key = (f["rule"], f.get("file", ""), f.get("excerpt", ""))
-        if key not in seen:
-            seen.add(key)
-            deduped.append(f)
+    from challenger.shared.findings import dedupe_findings
+
+    deduped = dedupe_findings(findings)
 
     stats = {
         "artifacts": len(artifacts),

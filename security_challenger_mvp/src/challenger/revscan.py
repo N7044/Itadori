@@ -705,14 +705,9 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
         except Exception as exc:
             lens_status["decompile"] = f"error: {exc}"
 
-    # dedupe identical (rule, file, excerpt) rows from overlapping corpora
-    seen: set[tuple[str, str, str]] = set()
-    deduped: list[dict] = []
-    for f in findings:
-        key = (f["rule"], f.get("file", ""), f.get("excerpt", ""))
-        if key not in seen:
-            seen.add(key)
-            deduped.append(f)
+    from challenger.shared.findings import dedupe_findings
+
+    deduped = dedupe_findings(findings)
 
     stats.update({
         "binary_bytes": len(raw),
