@@ -7,6 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from challenger.shared.findings import compute_group_id
+
 SEV_ORDER: dict[str, int] = {
     "critical": 0,
     "high": 1,
@@ -27,6 +29,8 @@ def tally_findings(
     by_sev: dict[str, int] = {}
     by_kind: dict[str, int] = {}
     for f in findings:
+        if "group_id" not in f or not f["group_id"]:
+            f["group_id"] = compute_group_id(f)
         by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
         by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
     return by_sev, by_kind

@@ -80,6 +80,7 @@ class Finding(StrictModel):
     target_url: str | None = None
     stable_key: str | None = None
     fingerprint: str | None = None
+    group_id: str | None = None
     references: list[str] = Field(default_factory=list)
     kill_chain_phase: KillChainPhase | None = None
     auth_context: AuthContext | None = None
@@ -101,6 +102,19 @@ class Finding(StrictModel):
                 target_origin=self.target_origin,
                 reason_code=self.reason_code,
                 stable_key=self.stable_key,
+            )
+
+        if self.group_id is None:
+            from challenger.shared.findings import compute_group_id
+
+            self.group_id = compute_group_id(
+                {
+                    "kind": self.check,
+                    "rule": self.rule_id or self.reason_code or self.check,
+                    "target_origin": self.target_origin or "",
+                    "target_url": self.target_url or "",
+                    "excerpt": self.stable_key or "",
+                }
             )
 
         # Auto-populate references from taxonomy if not set

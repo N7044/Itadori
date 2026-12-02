@@ -257,9 +257,14 @@ _BLADE_RUNNERS: dict[str, Callable[..., dict]] = {
 
 # ---------------------------------------------------------------- fusion
 
+from challenger.shared.findings import compute_group_id
+
+
 def _norm_finding(blade: str, f: dict) -> dict:
+    group_id = f.get("group_id") or compute_group_id(f)
     return {
         "blade": blade,
+        "group_id": group_id,
         "kind": f.get("kind", "unknown"),
         "rule": f.get("rule", ""),
         "severity": f.get("severity", "informational"),
@@ -273,15 +278,13 @@ def _norm_finding(blade: str, f: dict) -> dict:
     }
 
 
-def _dedupe_key(f: dict) -> tuple:
-    if f["kind"] == "secret" and f.get("sha256"):
-        return ("secret", f["rule"], f["sha256"])
-    return (f["kind"], f["rule"], f["location"], f.get("excerpt", "")[:80])
+def _dedupe_key(f: dict) -> str:
+    return f["group_id"]
 
 
 def fuse(blade_reports: dict[str, dict]) -> dict:
     """Merge per-blade reports into fused findings + corroboration views."""
-    fused: dict[tuple, dict] = {}
+    fused: dict[str, dict] = {}
     for blade, report in blade_reports.items():
         for raw in report.get("findings", []):
             f = _norm_finding(blade, raw)
@@ -293,6 +296,8 @@ def fuse(blade_reports: dict[str, dict]) -> dict:
                 # Keep the worst severity seen across blades.
                 if _SEV_ORDER.get(f["severity"], 9) < _SEV_ORDER.get(existing["severity"], 9):
                     existing["severity"] = f["severity"]
+                if f.get("status") == "confirmed":
+                    existing["status"] = "confirmed"
                 if f["location"] and f["location"] not in existing["locations"]:
                     existing["locations"].append(f["location"])
             else:
