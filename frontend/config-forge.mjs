@@ -469,7 +469,7 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
       return sendJson(res, 200, describeUiJob(job, configDir));
     }
 
-    if (reqPath === '/api/repo-scan' || reqPath === '/api/git-scan' || reqPath === '/api/apk-scan' || reqPath === '/api/desktop-scan' || reqPath === '/api/deep-scan' || reqPath === '/api/runtime-scan' || reqPath === '/api/ipa-scan' || reqPath === '/api/emu-scan' || reqPath === '/api/rev-scan' || reqPath === '/api/mission') {
+    if (reqPath === '/api/source-scan' || reqPath === '/api/mobile-scan' || reqPath === '/api/binary-scan' || reqPath === '/api/repo-scan' || reqPath === '/api/git-scan' || reqPath === '/api/apk-scan' || reqPath === '/api/desktop-scan' || reqPath === '/api/deep-scan' || reqPath === '/api/runtime-scan' || reqPath === '/api/ipa-scan' || reqPath === '/api/emu-scan' || reqPath === '/api/rev-scan' || reqPath === '/api/mission') {
       let payload;
       try { payload = await readJson(req); }
       catch (e) { return sendJson(res, 400, { error: e.message }); }
@@ -478,7 +478,56 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
       }
       try {
         let args, weapon;
-        if (reqPath === '/api/repo-scan') {
+        if (reqPath === '/api/source-scan') {
+          const history = payload.history === true;
+          const target = String(payload.target || payload.repo_path || '').trim();
+          if (!target) throw new ForgeError('target is required (GitHub URL, git URL, or local directory path)');
+          if (history) {
+            if (!target.includes('://')) {
+              if (!fs.existsSync(target)) throw new ForgeError(`path not found: ${target}`);
+              if (!fs.existsSync(path.join(target, '.git'))) throw new ForgeError(`not a git repository (no .git): ${target}`);
+            } else if (!/^https?:\/\//i.test(target)) {
+              throw new ForgeError('source-scan --history URLs must start with http:// or https://');
+            }
+            const maxCommits = payload.max_commits == null ? 200 : Number(payload.max_commits);
+            if (!Number.isInteger(maxCommits) || maxCommits < 1 || maxCommits > 10000) {
+              throw new ForgeError('max_commits must be an integer between 1 and 10000');
+            }
+            args = ['source-scan', target, '--history', '--max-commits', String(maxCommits)];
+          } else {
+            if (target.includes('://') && !/github\.com/i.test(target)) {
+              throw new ForgeError('source-scan tree URLs must be GitHub repository URLs (https://github.com/<owner>/<repo>)');
+            }
+            if (!target.includes('://') && !fs.existsSync(target)) {
+              throw new ForgeError(`local path not found: ${target}`);
+            }
+            args = ['source-scan', target];
+            if (payload.ref) args.push('--ref', String(payload.ref));
+            if (payload.intel === false) args.push('--no-intel');
+          }
+          weapon = 'source-scan';
+        } else if (reqPath === '/api/mobile-scan') {
+          const mPath = String(payload.target || payload.apk_path || payload.ipa_path || '').trim();
+          if (!mPath) throw new ForgeError('target is required (local .apk/.ipa path or http(s) URL to an .apk)');
+          if (mPath.includes('://')) {
+            if (!/^https?:\/\//i.test(mPath)) throw new ForgeError('mobile-scan URLs must be http(s):// URLs to an .apk file');
+          } else if (!fs.existsSync(mPath)) {
+            throw new ForgeError(`path not found: ${mPath}`);
+          }
+          args = ['mobile-scan', mPath];
+          if (payload.recover === true) args.push('--recover');
+          weapon = 'mobile-scan';
+        } else if (reqPath === '/api/binary-scan') {
+          const bPath = String(payload.path || payload.target || '').trim();
+          if (!bPath) throw new ForgeError('path is required (.exe/.dll/.asar, ELF/Mach-O binary, or directory)');
+          if (!fs.existsSync(bPath)) throw new ForgeError(`path not found: ${bPath}`);
+          args = ['binary-scan', bPath];
+          if (payload.stage) args.push('--stage', String(payload.stage));
+          if (payload.recover === true) args.push('--recover');
+          if (payload.nofloss === true) args.push('--no-floss');
+          if (payload.nodecompile === true) args.push('--no-decompile');
+          weapon = 'binary-scan';
+        } else if (reqPath === '/api/repo-scan') {
           const target = String(payload.target || '').trim();
           if (!target) throw new ForgeError('target is required (GitHub URL or local directory path)');
           if (target.includes('://') && !/github\.com/i.test(target)) {

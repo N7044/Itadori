@@ -684,6 +684,8 @@ class UiJobManager:
                     missing_msg="target is required (uploaded .apk/.ipa or http(s) URL)",
                 )
                 args = ["mobile-scan", m_target]
+                if payload.get("recover") is True:
+                    args.append("--recover")
 
             elif weapon == "apk-scan":
                 def _check_http(u: str) -> None:
@@ -707,6 +709,8 @@ class UiJobManager:
                 args = ["binary-scan", bin_target]
                 if payload.get("stage"):
                     args.extend(["--stage", str(payload["stage"])])
+                if payload.get("recover") is True:
+                    args.append("--recover")
                 if payload.get("nofloss") is True:
                     args.append("--no-floss")
                 if payload.get("nodecompile") is True:

@@ -271,7 +271,7 @@ function jobForRun(runId) {
   return map[runId] || null;
 }
 
-const SIDE_WEAPON_RE = /^(repo-scan|git-scan|apk-scan|desktop-scan|deep-scan|runtime-scan|ipa-scan|emu-scan|rev-scan|mission)-/i;
+const SIDE_WEAPON_RE = /^(source-scan|mobile-scan|binary-scan|repo-scan|git-scan|apk-scan|desktop-scan|deep-scan|runtime-scan|ipa-scan|emu-scan|rev-scan|mission)-/i;
 
 function formatSeconds(sec) {
   const n = Number(sec);
@@ -294,9 +294,18 @@ function fmtSideEvidence(f) {
   if (f.commit) lines.push(`commit: ${f.commit}`);
   if (Array.isArray(f.commits) && f.commits.length) lines.push(`commits (${f.commits.length}): ${f.commits.slice(0, 10).join(', ')}`);
   if (f.cwe) lines.push(`cwe: ${f.cwe}`);
+  if (f.group_id) lines.push(`group_id: ${f.group_id}`);
+  if (f.reachability) lines.push(`reachability: ${f.reachability}`);
+  if (f.origin && typeof f.origin === 'object') {
+    const o = f.origin;
+    const origParts = [o.unit, o.address, o.source_fidelity].filter(Boolean);
+    if (origParts.length) lines.push(`recovered unit: ${origParts.join(' · ')}`);
+    if (o.original_source_hint) lines.push(`original hint: ${o.original_source_hint}`);
+  }
   if (f.sha256) lines.push(`sha256: ${f.sha256}`);
   if (f.entropy != null) lines.push(`entropy: ${f.entropy}`);
-  if (f.excerpt) lines.push(`excerpt:\n${f.excerpt}`);
+  if (f.context_excerpt) lines.push(`excerpt:\n${f.context_excerpt}`);
+  else if (f.excerpt) lines.push(`excerpt:\n${f.excerpt}`);
   if (!lines.length) {
     lines.push(JSON.stringify(f, null, 2));
   }
@@ -338,6 +347,9 @@ function applySideWeaponReport(reportJson, fallbackId) {
       confidence: f.confidence || 'medium',
       timestamp: f.timestamp || reportJson.started_at || null,
       fingerprint: f.sha256 || null,
+      groupId: f.group_id || null,
+      reachability: f.reachability || null,
+      recoveryOrigin: (f.origin && typeof f.origin === 'object') ? f.origin : null,
       references: refs,
       observationIds: [],
       ev: fmtSideEvidence(f),
@@ -365,7 +377,17 @@ function applySideWeaponReport(reportJson, fallbackId) {
   RUN.checks = stats.files_scanned || stats.sink_rules || stats.blades_planned || reportJson.rules_loaded || reportJson.commits_scanned || mapped.length || 0;
   RUN.checksWithFindings = null;
   RUN.checkCoverage = null;
+  RUN.recoveryCoverage = reportJson.recovery_coverage || null;
+  RUN.executesSample = Boolean(reportJson.executes_sample);
+  RUN.executionWarning = reportJson.execution_warning || null;
   RUN.warnings = [];
+  if (RUN.recoveryCoverage && !RUN.recoveryCoverage.complete_enough_for_clean_verdict) {
+    RUN.warnings.push({
+      error_class: 'IncompleteRecovery',
+      url: reportTarget || reportId,
+      message: (RUN.recoveryCoverage.coverage_warnings || []).join('; ') || 'INCOMPLETE COVERAGE — DO NOT TREAT AS CLEAN',
+    });
+  }
   RUN.toolVersion = reportJson.tool || (reportJson.commits_scanned != null ? 'challenger-git-scan' : null);
   RUN.isSideWeapon = true;
   RUN.limitations = Array.isArray(reportJson.notes) && reportJson.notes.length
@@ -558,6 +580,9 @@ const API = {
   launchCustom: (target, checks, limits) =>
     post('/api/scan-custom', { target, checks, limits }),
   // the other weapons, run as UI-side jobs by the vite middleware
+  launchSourceScan: (payload) => post('/api/source-scan', payload),
+  launchMobileScan: (payload) => post('/api/mobile-scan', payload),
+  launchBinaryScan: (payload) => post('/api/binary-scan', payload),
   launchRepoScan: (payload) => post('/api/repo-scan', payload),
   launchGitScan: (payload) => post('/api/git-scan', payload),
   launchApkScan: (payload) => post('/api/apk-scan', payload),

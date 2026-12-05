@@ -143,6 +143,12 @@ export default function Scan() {
     const urlInput = document.getElementById('urlInput');
     const urlErr = document.getElementById('urlErr');
     const deployBtn = document.getElementById('deployBtn');
+    const sourceInput = document.getElementById('sourceInput');
+    const sourceDeployBtn = document.getElementById('sourceDeployBtn');
+    const mobileInput = document.getElementById('mobileInput');
+    const mobileDeployBtn = document.getElementById('mobileDeployBtn');
+    const binaryInput = document.getElementById('binaryInput');
+    const binaryDeployBtn = document.getElementById('binaryDeployBtn');
     const repoInput = document.getElementById('repoInput');
     const repoDeployBtn = document.getElementById('repoDeployBtn');
     const gitInput = document.getElementById('gitInput');
@@ -263,6 +269,21 @@ export default function Scan() {
       }
     }
 
+    function validateSource() {
+      const ok = stagedFiles.has('source') || !!sourceInput.value.trim();
+      sourceDeployBtn.disabled = !ok;
+      return ok;
+    }
+    function validateMobile() {
+      const ok = stagedFiles.has('mobile') || !!mobileInput.value.trim();
+      mobileDeployBtn.disabled = !ok;
+      return ok;
+    }
+    function validateBinary() {
+      const ok = stagedFiles.has('binary') || !!binaryInput.value.trim();
+      binaryDeployBtn.disabled = !ok;
+      return ok;
+    }
     function validateRepo() {
       const ok = stagedFiles.has('repo') || !!repoInput.value.trim();
       repoDeployBtn.disabled = !ok;
@@ -314,6 +335,9 @@ export default function Scan() {
       missionDeployBtn.disabled = !ok;
       return ok;
     }
+    bindUpload('source', 'sourceFileInput', 'sourceFileBadge', sourceInput, validateSource);
+    bindUpload('mobile', 'mobileFileInput', 'mobileFileBadge', mobileInput, validateMobile);
+    bindUpload('binary', 'binaryFileInput', 'binaryFileBadge', binaryInput, validateBinary);
     bindUpload('repo', 'repoFileInput', 'repoFileBadge', repoInput, validateRepo);
     bindUpload('git', 'gitFileInput', 'gitFileBadge', gitInput, validateGit);
     bindUpload('apk', 'apkFileInput', 'apkFileBadge', apkInput, validateApk);
@@ -332,6 +356,9 @@ export default function Scan() {
       document.querySelectorAll('.weapon-card').forEach(c => c.classList.toggle('on', c === card));
       document.getElementById('urlPanel').style.display = weapon === 'url' ? '' : 'none';
       document.getElementById('techPanel').style.display = weapon === 'url' ? '' : 'none';
+      document.getElementById('sourcePanel').style.display = weapon === 'source' ? '' : 'none';
+      document.getElementById('mobilePanel').style.display = weapon === 'mobile' ? '' : 'none';
+      document.getElementById('binaryPanel').style.display = weapon === 'binary' ? '' : 'none';
       document.getElementById('repoPanel').style.display = weapon === 'repo' ? '' : 'none';
       document.getElementById('gitPanel').style.display = weapon === 'git' ? '' : 'none';
       document.getElementById('apkPanel').style.display = weapon === 'apk' ? '' : 'none';
@@ -343,6 +370,9 @@ export default function Scan() {
       document.getElementById('revPanel').style.display = weapon === 'rev' ? '' : 'none';
       document.getElementById('missionPanel').style.display = weapon === 'mission' ? '' : 'none';
       if (weapon === 'url') validate();
+      if (weapon === 'source') validateSource();
+      if (weapon === 'mobile') validateMobile();
+      if (weapon === 'binary') validateBinary();
       if (weapon === 'repo') validateRepo();
       if (weapon === 'git') validateGit();
       if (weapon === 'apk') validateApk();
@@ -784,6 +814,9 @@ export default function Scan() {
 
     async function deploySide(kind) {
       if (running) return;
+      const isSource = kind === 'source';
+      const isMobile = kind === 'mobile';
+      const isBinary = kind === 'binary';
       const isRepo = kind === 'repo';
       const isApk = kind === 'apk';
       const isDesktop = kind === 'desktop';
@@ -794,7 +827,7 @@ export default function Scan() {
       const isRev = kind === 'rev';
       const isMission = kind === 'mission';
       const stagedFile = stagedFiles.get(kind);
-      const rawText = (isRepo ? repoInput.value : isApk ? apkInput.value : isDesktop ? desktopInput.value : isDeep ? deepInput.value : isRuntime ? runtimeInput.value : isIpa ? ipaInput.value : isEmu ? emuInput.value : isRev ? revInput.value : isMission ? missionInput.value : gitInput.value).trim();
+      const rawText = (isSource ? sourceInput.value : isMobile ? mobileInput.value : isBinary ? binaryInput.value : isRepo ? repoInput.value : isApk ? apkInput.value : isDesktop ? desktopInput.value : isDeep ? deepInput.value : isRuntime ? runtimeInput.value : isIpa ? ipaInput.value : isEmu ? emuInput.value : isRev ? revInput.value : isMission ? missionInput.value : gitInput.value).trim();
       const displayTarget = stagedFile ? stagedFile.name : rawText;
       if (!displayTarget) return;
       running = true;
@@ -817,7 +850,13 @@ export default function Scan() {
         document.getElementById('conElapsed').textContent = fmtTime(Date.now() - startTime);
       }, 1000);
 
-      stageCards(isRepo
+      stageCards(isSource
+        ? [['源', 'tree / history'], ['秘', 'secrets engine'], ['▦', 'deps + sinks']]
+        : isMobile
+        ? [['機', 'APK / IPA detect'], ['解', 'source recovery'], ['秘', 'secrets + endpoints'], ['⚠', 'API & SAST sinks']]
+        : isBinary
+        ? [['証', 'triage surface'], ['復', 'recover + rules'], ['流', 'shared angr CFG'], ['署', 'reachability']]
+        : isRepo
         ? [['秘', 'secrets lens'], ['▦', 'dependency CVEs'], ['⚠', 'dangerous sinks']]
         : isApk
         ? [['証', 'manifest audit'], ['秘', 'secret rules'], ['網', 'endpoint harvest'], ['⚠', 'dangerous APIs']]
@@ -836,7 +875,7 @@ export default function Scan() {
         : isMission
         ? [['的', 'route target'], ['刃', 'run blades'], ['融', 'fuse + corroborate'], ['署', 'report']]
         : [['歴', 'history walk'], ['秘', 'secret rules'], ['署', 'report']]);
-      log('m-info', '▸', `${isRepo ? 'repo-scan' : isApk ? 'apk-scan' : isDesktop ? 'desktop-scan' : isDeep ? 'deep-scan' : isRuntime ? 'runtime-scan' : isIpa ? 'ipa-scan' : isEmu ? 'emu-scan' : isRev ? 'rev-scan' : isMission ? 'mission' : 'git-scan'} deploying — ${displayTarget}`);
+      log('m-info', '▸', `${isSource ? 'source-scan' : isMobile ? 'mobile-scan' : isBinary ? 'binary-scan' : isRepo ? 'repo-scan' : isApk ? 'apk-scan' : isDesktop ? 'desktop-scan' : isDeep ? 'deep-scan' : isRuntime ? 'runtime-scan' : isIpa ? 'ipa-scan' : isEmu ? 'emu-scan' : isRev ? 'rev-scan' : isMission ? 'mission' : 'git-scan'} deploying — ${displayTarget}`);
 
       try {
         let input = rawText;
@@ -846,7 +885,27 @@ export default function Scan() {
           input = uploaded.token;
           log('m-ok', '✓', `artifact staged (${fmtBytes(uploaded.size_bytes)})`);
         }
-        const payload = isRepo
+        const payload = isSource
+          ? {
+              target: input,
+              history: document.getElementById('sourceHistoryToggle').checked,
+              ref: document.getElementById('sourceRefInput').value.trim() || undefined,
+              intel: document.getElementById('sourceIntelToggle').checked,
+              max_commits: parseInt(document.getElementById('sourceDepthSelect').value, 10) || 200,
+            }
+          : isMobile
+          ? {
+              target: input,
+              recover: document.getElementById('mobileRecoverToggle').checked,
+            }
+          : isBinary
+          ? {
+              path: input,
+              stage: document.getElementById('binaryStageSelect').value || undefined,
+              recover: document.getElementById('binaryRecoverToggle').checked,
+              nofloss: document.getElementById('binaryNoFlossToggle').checked,
+            }
+          : isRepo
           ? {
               target: input,
               ref: document.getElementById('repoRefInput').value.trim() || undefined,
@@ -881,7 +940,10 @@ export default function Scan() {
               repo_path: input,
               max_commits: parseInt(document.getElementById('gitDepthSelect').value, 10) || 200,
             };
-        const job = isRepo ? await API.launchRepoScan(payload)
+        const job = isSource ? await API.launchSourceScan(payload)
+                  : isMobile ? await API.launchMobileScan(payload)
+                  : isBinary ? await API.launchBinaryScan(payload)
+                  : isRepo ? await API.launchRepoScan(payload)
                   : isApk ? await API.launchApkScan(payload)
                   : isDesktop ? await API.launchDesktopScan(payload)
                   : isDeep ? await API.launchDeepScan(payload)
@@ -993,6 +1055,9 @@ export default function Scan() {
     }
 
     on(deployBtn, 'click', deploy);
+    on(sourceDeployBtn, 'click', () => deploySide('source'));
+    on(mobileDeployBtn, 'click', () => deploySide('mobile'));
+    on(binaryDeployBtn, 'click', () => deploySide('binary'));
     on(repoDeployBtn, 'click', () => deploySide('repo'));
     on(gitDeployBtn, 'click', () => deploySide('git'));
     on(apkDeployBtn, 'click', () => deploySide('apk'));
@@ -1075,6 +1140,9 @@ export default function Scan() {
       }
 
       if (caps.allow_local_paths === false) {
+        sourceInput.placeholder = 'https://github.com/owner/repo  (or upload a .zip archive below)';
+        mobileInput.placeholder = 'https://example.com/app.apk  (or upload .apk / .ipa below)';
+        binaryInput.placeholder = 'Upload .exe, .dll, .asar, ELF, Mach-O, or .zip below';
         repoInput.placeholder = 'https://github.com/owner/repo  (or upload a .zip archive below)';
         gitInput.placeholder = 'https://github.com/owner/repo.git  (or upload a .zip with .git below)';
         apkInput.placeholder = 'https://example.com/app.apk  (or upload an .apk file below)';
@@ -1160,6 +1228,21 @@ export default function Scan() {
                 <span className="kj">領</span>
                 <span className="w-name">URL Domain Scan</span>
                 <span className="w-desc">Live DAST against a running target — 46 cursed techniques, crawler, proof-driven verdicts.</span>
+              </button>
+              <button className="weapon-card" data-weapon="source">
+                <span className="kj">源</span>
+                <span className="w-name">Source Scan</span>
+                <span className="w-desc">Unified repo SAST + git commit history (--history) — secrets, dependency CVEs, dangerous sinks.</span>
+              </button>
+              <button className="weapon-card" data-weapon="mobile">
+                <span className="kj">機</span>
+                <span className="w-name">Mobile Scan</span>
+                <span className="w-desc">Unified Android APK &amp; iOS IPA pipeline with optional jadx source recovery into repo-scan.</span>
+              </button>
+              <button className="weapon-card" data-weapon="binary">
+                <span className="kj">復</span>
+                <span className="w-name">Binary Scan</span>
+                <span className="w-desc">Staged triage + shared angr CFG reachability + code/pseudocode recovery (.NET, PyInstaller, ASAR, Ghidra/angr).</span>
               </button>
               <button className="weapon-card" data-weapon="repo">
                 <span className="kj">碁</span>
@@ -1253,6 +1336,126 @@ export default function Scan() {
               <span className="vchip" id="concChip">縛 8x concurrent</span>
               <span className="vchip">縛 audit-logged</span>
               <span className="vchip">縛 capped at exploitation_confirmation</span>
+            </div>
+          </div>
+
+          <div className="panel" id="sourcePanel" style={{ display: 'none' }}>
+            <div className="p-label"><span className="kj">源</span>Unified source target (working tree or git history)</div>
+            <div className="url-row">
+              <div className="url-wrap wide">
+                <input id="sourceInput" className="plain-input" placeholder="https://github.com/owner/repo  or  D:\path\to\repo" autoComplete="off" spellCheck="false" />
+              </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="sourceFileInput" accept=".zip" />
+                <span>⬆ Upload source / git .zip</span>
+              </label>
+              <span className="upload-file-badge" id="sourceFileBadge"></span>
+            </div>
+            <div className="url-err" id="sourceErr"></div>
+            <div className="limit-row">
+              <label className="limit-field check-field">
+                <input type="checkbox" id="sourceHistoryToggle" />
+                <span>git history mode (--history)</span>
+              </label>
+              <label className="limit-field">
+                <span>ref (tree)</span>
+                <input id="sourceRefInput" className="mini-input" placeholder="branch / tag / commit" autoComplete="off" spellCheck="false" />
+              </label>
+              <label className="limit-field check-field">
+                <input type="checkbox" id="sourceIntelToggle" defaultChecked />
+                <span>OSV dependency intel</span>
+              </label>
+              <label className="limit-field">
+                <span>commit depth</span>
+                <select id="sourceDepthSelect" defaultValue="200">
+                  <option value="50">50 commits</option>
+                  <option value="200">200 commits</option>
+                  <option value="1000">1000 commits</option>
+                </select>
+              </label>
+            </div>
+            <div className="vow-chips">
+              <span className="vchip">縛 merges repo-scan + git-scan over one secrets engine</span>
+              <span className="vchip">縛 candidates, not confirmations</span>
+            </div>
+            <div className="deploy-row">
+              <button id="sourceDeployBtn" disabled><span className="kj">展開</span>Run Source Scan</button>
+            </div>
+          </div>
+
+          <div className="panel" id="mobilePanel" style={{ display: 'none' }}>
+            <div className="p-label"><span className="kj">機</span>Mobile package target (.apk or .ipa)</div>
+            <div className="url-row">
+              <div className="url-wrap wide">
+                <input id="mobileInput" className="plain-input" placeholder="D:\path\to\app.apk  ·  app.ipa  ·  https://.../app.apk" autoComplete="off" spellCheck="false" />
+              </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="mobileFileInput" accept=".apk,.ipa" />
+                <span>⬆ Upload .apk or .ipa</span>
+              </label>
+              <span className="upload-file-badge" id="mobileFileBadge"></span>
+            </div>
+            <div className="url-err" id="mobileErr"></div>
+            <div className="limit-row">
+              <label className="limit-field check-field">
+                <input type="checkbox" id="mobileRecoverToggle" defaultChecked />
+                <span>source recovery (--recover via jadx into repo-scan)</span>
+              </label>
+            </div>
+            <div className="vow-chips">
+              <span className="vchip">縛 100% offline — app is never executed</span>
+              <span className="vchip">縛 APK yields near-complete Java via jadx (Apache-2.0); missing tools warn cleanly</span>
+            </div>
+            <div className="deploy-row">
+              <button id="mobileDeployBtn" disabled><span className="kj">展開</span>Run Mobile Scan</button>
+            </div>
+          </div>
+
+          <div className="panel" id="binaryPanel" style={{ display: 'none' }}>
+            <div className="p-label"><span className="kj">復</span>Binary analysis target (.exe, .dll, .asar, ELF, Mach-O)</div>
+            <div className="url-row">
+              <div className="url-wrap wide">
+                <input id="binaryInput" className="plain-input" placeholder="D:\path\to\app.exe  ·  service.dll  ·  app.asar  ·  ELF" autoComplete="off" spellCheck="false" />
+              </div>
+            </div>
+            <div className="upload-row">
+              <label className="upload-btn">
+                <input type="file" id="binaryFileInput" />
+                <span>⬆ Upload binary / .asar / .zip</span>
+              </label>
+              <span className="upload-file-badge" id="binaryFileBadge"></span>
+            </div>
+            <div className="url-err" id="binaryErr"></div>
+            <div className="limit-row">
+              <label className="limit-field">
+                <span>stages</span>
+                <select id="binaryStageSelect" defaultValue="all">
+                  <option value="all">triage + recover + static_analysis</option>
+                  <option value="triage">triage only (fast)</option>
+                  <option value="triage,recover">triage + recover</option>
+                  <option value="triage,static_analysis">triage + static_analysis (shared CFG)</option>
+                </select>
+              </label>
+              <label className="limit-field check-field">
+                <input type="checkbox" id="binaryRecoverToggle" defaultChecked />
+                <span>code recovery (.NET / PyInstaller / ASAR / Ghidra-or-angr)</span>
+              </label>
+              <label className="limit-field check-field">
+                <input type="checkbox" id="binaryNoFlossToggle" />
+                <span>skip FLOSS strings</span>
+              </label>
+            </div>
+            <div className="vow-chips">
+              <span className="vchip">縛 shares 1 angr CFG across reachability &amp; pseudocode</span>
+              <span className="vchip">縛 native PE/ELF produces C-LIKE PSEUDOCODE ONLY, never original source</span>
+              <span className="vchip">縛 binary is never executed (use emu-scan / opt-in runtime-scan separately)</span>
+            </div>
+            <div className="deploy-row">
+              <button id="binaryDeployBtn" disabled><span className="kj">展開</span>Run Binary Scan</button>
             </div>
           </div>
 

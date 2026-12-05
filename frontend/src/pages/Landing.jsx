@@ -5,16 +5,12 @@ import '../styles/auth.css';
 
 const WEAPONS = [
   { kj: '領', slug: 'dast', name: 'URL Domain Scan', desc: '46 proof-driven DAST techniques across web, auth, API, GraphQL, and gRPC targets.' },
-  { kj: '碁', slug: 'repo-scan', name: 'Repo Scan (SAST)', desc: 'AST sink tracing, secrets detection, and OSV dependency CVEs over local or GitHub trees.' },
-  { kj: '歴', slug: 'git-scan', name: 'Git History Scan', desc: 'Walk commit history for secrets deleted from HEAD but never rotated.' },
-  { kj: '解', slug: 'apk-scan', name: 'APK Scan', desc: 'Static Android teardown: manifest audit, exported components, endpoints, buried keys.' },
-  { kj: '機', slug: 'desktop-scan', name: 'Desktop Scan', desc: 'PE hardening flags, .NET metadata, Electron .asar config, and embedded endpoints.' },
-  { kj: '深', slug: 'deep-scan', name: 'Deep Scan', desc: 'Control-flow call-graph recovery proving which dangerous calls are reachable from entry.' },
-  { kj: '動', slug: 'runtime-scan', name: 'Runtime Scan', desc: 'Frida-backed live instrumentation for native/Android network and crypto behavior.' },
-  { kj: '模', slug: 'emu-scan', name: 'Emulation Scan', desc: 'Sandboxed Unicorn + Capstone CPU emulation safely executing binaries without native runs.' },
-  { kj: '果', slug: 'ipa-scan', name: 'IPA Scan', desc: 'Static iOS archive inspection: Info.plist permissions, ATS, entitlements, endpoints.' },
-  { kj: '逆', slug: 'rev-scan', name: 'Reverse Engineering', desc: 'Function-level disassembly and decompilation summaries for compiled binaries.' },
-  { kj: '全', slug: 'mission', name: 'Full Mission', desc: 'Orchestrated multi-blade pipeline combining applicable scanners against one target.' },
+  { kj: '源', slug: 'source-scan', name: 'Source Scan', desc: 'Merged working-tree SAST + git commit history (--history) over one secrets engine, deps & sinks.' },
+  { kj: '機', slug: 'mobile-scan', name: 'Mobile Scan', desc: 'Merged APK + IPA pipeline with optional jadx Java recovery fed into repo-scan.' },
+  { kj: '復', slug: 'binary-scan', name: 'Binary Scan', desc: 'Staged desktop/deep/rev pipeline sharing one angr CFG + .NET, PyInstaller, ASAR & Ghidra/angr recovery.' },
+  { kj: '動', slug: 'runtime-scan', name: 'Runtime Scan', desc: 'Opt-in Frida instrumentation (executes the sample) — disabled in hosted mode; use emu-scan instead.' },
+  { kj: '模', slug: 'emu-scan', name: 'Emulation Scan', desc: 'Sandboxed Unicorn + Capstone CPU emulation safely observing behavior without native execution.' },
+  { kj: '全', slug: 'mission', name: 'Full Mission', desc: 'Orchestrated multi-blade pipeline fusing every finding type via derived group_id.' },
 ];
 
 export default function Landing() {

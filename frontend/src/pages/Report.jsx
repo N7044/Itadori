@@ -808,6 +808,37 @@ export default function Report() {
           )}
         </section>
 
+        {RUN.executesSample && (
+          <section className="pullquote" style={{ marginTop: 0, borderColor: 'rgba(255,49,49,0.55)' }}>
+            <div className="pq-tag" style={{ color: 'var(--red, #ff3131)' }}>⚠ Behavioral Execution Warning</div>
+            <div style={{ fontSize: 13 }}>
+              This run used <strong>runtime-scan</strong> (<code>{RUN.executionWarning || 'executes the sample'}</code>). Findings represent observed live process behavior.
+            </div>
+          </section>
+        )}
+
+        {RUN.recoveryCoverage && (
+          <section className="pullquote" style={{ marginTop: 0 }}>
+            <div className="pq-tag">Code Recovery Coverage</div>
+            <div className="attr" style={{ marginBottom: 8 }}>
+              Backend: <code>{RUN.recoveryCoverage.backend}</code> · Recovered: <strong>{RUN.recoveryCoverage.recovered_pct}%</strong> · Partial: {RUN.recoveryCoverage.partial_pct}% · Failed: {RUN.recoveryCoverage.failed_pct}% ({RUN.recoveryCoverage.units_recovered}/{RUN.recoveryCoverage.units_total} units)
+            </div>
+            {RUN.recoveryCoverage.scope_disclosure && (
+              <div style={{ fontSize: 12, opacity: 0.88, marginBottom: 6 }}>
+                {RUN.recoveryCoverage.scope_disclosure}
+              </div>
+            )}
+            {RUN.recoveryCoverage.complete_enough_for_clean_verdict === false && (
+              <div style={{ fontSize: 12, color: '#fbbf24', fontWeight: 600 }}>
+                ⚠ INCOMPLETE COVERAGE — DO NOT TREAT AS CLEAN
+                {Array.isArray(RUN.recoveryCoverage.coverage_warnings) && RUN.recoveryCoverage.coverage_warnings.length > 0
+                  ? `: ${RUN.recoveryCoverage.coverage_warnings.join('; ')}`
+                  : ''}
+              </div>
+            )}
+          </section>
+        )}
+
         {getCoverageGroups(RUN.checkCoverage).length > 0 && (
           <section className="pullquote" style={{ marginTop: 0 }}>
             <div className="pq-tag">Check Coverage</div>
@@ -986,6 +1017,14 @@ export default function Report() {
                         {f.reasonCode && <div><span>Reason Code</span><strong>{f.reasonCode}</strong></div>}
                         {refsStr && <div><span>Taxonomy</span><strong>{refsStr}</strong></div>}
                         {f.fingerprint && <div><span>Fingerprint</span><strong>{f.fingerprint}</strong></div>}
+                        {f.groupId && <div><span>Group ID</span><strong>{f.groupId}</strong></div>}
+                        {f.reachability && <div><span>Reachability</span><strong>{f.reachability}</strong></div>}
+                        {f.recoveryOrigin && (
+                          <div>
+                            <span>Recovered Unit</span>
+                            <strong>{[f.recoveryOrigin.unit, f.recoveryOrigin.address, f.recoveryOrigin.source_fidelity].filter(Boolean).join(' · ')}</strong>
+                          </div>
+                        )}
                       </div>
                       <h4>Verification predicate</h4>
                       <div className="pred">{f.pred}</div>
