@@ -46,13 +46,13 @@ export default function Landing() {
       <header className="landing-hero">
         <div className="landing-kanji" aria-hidden="true">虎</div>
         <div className="landing-kicker">
-          <span className="kj">黒閃</span>11 weapons · 46 techniques · proof-driven security engine
+          <span className="kj">黒閃</span>7 unified weapons · 46 techniques · proof-driven security engine
         </div>
         <h1 className="landing-h1">
           Proof, <span className="stroke">not</span> <span className="grad">guesses.</span>
         </h1>
         <p className="landing-sub">
-          <b>Itadori</b> is an evidence-first offensive &amp; binary security platform. Every web probe, source audit, git secret hunt, and binary teardown carries receipts, verification predicates, and an audit log — capped strictly under the Binding Vow.
+          <b>Itadori</b> is an evidence-first offensive &amp; binary security platform. Every web probe, source/history audit, mobile package teardown, and binary recovery pass carries receipts, verification predicates, and an audit log — capped strictly under the Binding Vow.
         </p>
 
         <div className="landing-ctas">
@@ -65,15 +65,15 @@ export default function Landing() {
           ) : (
             <>
               <Link className="landing-btn-primary" to="/login">Sign In to Console 展開 →</Link>
-              <a className="landing-btn-ghost" href="#weapons">Explore 11 Weapons ↓</a>
+              <a className="landing-btn-ghost" href="#weapons">Explore 7 Weapons ↓</a>
             </>
           )}
         </div>
 
         <div className="landing-metrics">
           <div className="landing-metric">
-            <div className="n violet">11</div>
-            <div className="l">integrated scan weapons</div>
+            <div className="n violet">7</div>
+            <div className="l">unified scan weapons</div>
           </div>
           <div className="landing-metric">
             <div className="n red">46</div>
@@ -92,7 +92,7 @@ export default function Landing() {
 
       <section id="weapons" className="landing-sec">
         <div className="landing-sec-tag"><span className="kj">武</span>The Arsenal</div>
-        <h2>Eleven blades in one console.</h2>
+        <h2>Seven unified blades in one console.</h2>
         <p className="landing-sec-sub">
           Inspect live HTTP APIs, source repositories, git history, mobile packages, and compiled executables from a single unified report format.
         </p>
