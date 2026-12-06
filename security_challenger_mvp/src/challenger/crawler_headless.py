@@ -231,13 +231,19 @@ def crawl_headless(
 
             page = context.new_page()
             page.route("**/*", _route_handler)
-            xhr_requests: list[tuple[str, str, list[str]]] = []
+            xhr_requests: list[tuple[str, str, list[str], str | None, dict[str, Any]]] = []
 
             def _record_xhr(req: Any) -> None:
                 if req.resource_type not in ("xhr", "fetch"):
                     return
                 param_names: list[str] = []
+                body_defaults: dict[str, Any] = {}
+                content_type: str | None = None
                 try:
+                    raw_ct = ""
+                    if hasattr(req, "headers") and isinstance(req.headers, dict):
+                        raw_ct = str(req.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                    content_type = raw_ct or None
                     post_data = req.post_data
                     if post_data:
                         stripped = post_data.strip()
@@ -246,11 +252,25 @@ def crawl_headless(
                             parsed_json = _json.loads(stripped)
                             if isinstance(parsed_json, dict):
                                 param_names = [str(k) for k in parsed_json.keys()]
+                                for k, v in parsed_json.items():
+                                    if isinstance(v, (str, int, float, bool)) and v != "":
+                                        body_defaults[str(k)] = v
+                                if not content_type:
+                                    content_type = "application/json"
                         elif "=" in stripped:
-                            param_names = [k for k, _ in urllib.parse.parse_qsl(stripped, keep_blank_values=True) if k]
+                            pairs = urllib.parse.parse_qsl(stripped, keep_blank_values=True)
+                            param_names = [k for k, _ in pairs if k]
+                            for k, v in pairs:
+                                if k and v and k not in body_defaults:
+                                    body_defaults[k] = v
+                            if not content_type:
+                                content_type = "application/x-www-form-urlencoded"
                 except Exception:
                     param_names = []
-                xhr_requests.append((req.url, (req.method or "GET").upper(), param_names))
+                    body_defaults = {}
+                xhr_requests.append(
+                    (req.url, (req.method or "GET").upper(), param_names, content_type, body_defaults)
+                )
 
             page.on("request", _record_xhr)
 
@@ -371,7 +391,7 @@ def crawl_headless(
                         record_crawler_warning(warnings, final_url, exc, "headless_link_extract")
 
             # XHR/fetch endpoints the app called while rendering (SPA surface).
-            for endpoint, req_method, req_params in xhr_requests:
+            for endpoint, req_method, req_params, req_ct, req_defaults in xhr_requests:
                 ok, _ = is_in_scope_and_same_origin(
                     endpoint, seed_target, config, same_host_only=same_host_only
                 )
@@ -379,8 +399,15 @@ def crawl_headless(
                     if endpoint not in attack_surface.js_endpoints:
                         attack_surface.js_endpoints.append(endpoint)
                     attack_surface.add_url(endpoint)
+                    is_body = req_method in ("POST", "PUT", "PATCH", "DELETE")
                     attack_surface.add_endpoint(
-                        endpoint, method=req_method, params=req_params, source="headless"
+                        endpoint,
+                        method=req_method,
+                        content_type=req_ct,
+                        body_params=req_params if is_body else None,
+                        query_params=None if is_body else req_params,
+                        body_defaults=req_defaults if is_body else None,
+                        source="headless",
                     )
         finally:
             if context is not None:

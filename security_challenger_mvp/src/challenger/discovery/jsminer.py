@@ -153,7 +153,12 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
     records: list[dict[str, Any]] = []
     index: dict[tuple[str, str | None], dict[str, Any]] = {}
 
-    def _add(resolved: str | None, method: str | None, extra_params: list[str]) -> None:
+    def _add(
+        resolved: str | None,
+        method: str | None,
+        extra_params: list[str],
+        content_type: str | None = None,
+    ) -> None:
         if not resolved:
             return
         q_params = extract_query_params(resolved)
@@ -162,9 +167,24 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
         key = (base_ep, norm_method)
         rec = index.get(key)
         if rec is None:
-            rec = {"url": base_ep, "method": norm_method, "params": []}
+            rec = {
+                "url": base_ep,
+                "method": norm_method,
+                "params": [],
+                "query_params": [],
+                "body_params": [],
+                "content_type": content_type,
+            }
             index[key] = rec
             records.append(rec)
+        elif content_type and not rec.get("content_type"):
+            rec["content_type"] = content_type
+        for p in q_params:
+            if p and p not in rec["query_params"]:
+                rec["query_params"].append(p)
+        for p in extra_params:
+            if p and p not in rec["body_params"]:
+                rec["body_params"].append(p)
         for p in [*q_params, *extra_params]:
             if p and p not in rec["params"]:
                 rec["params"].append(p)
@@ -179,16 +199,21 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
             if mm:
                 method = mm.group(2).upper()
         body_params: list[str] = []
+        body_ct: str | None = None
         if opts:
             bm = _FETCH_BODY_RE.search(opts)
             if bm:
                 obj_txt = bm.group(1) or bm.group(2) or bm.group(3)
                 str_txt = bm.group(5)
+                if bm.group(1) or bm.group(3):
+                    body_ct = "application/json"
+                elif bm.group(2) or str_txt:
+                    body_ct = "application/x-www-form-urlencoded"
                 if obj_txt:
                     body_params.extend(_extract_object_keys(obj_txt))
                 elif str_txt:
                     body_params.extend(_extract_kv_keys(str_txt))
-        _add(resolved, method, body_params)
+        _add(resolved, method, body_params, content_type=body_ct)
 
     # 2. axios.<method>(url, data) and axios({ method, url, data/params })
     for m in _AXIOS_METHOD_RE.finditer(js_text):
@@ -196,11 +221,15 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
         resolved = _resolve_candidate(m.group(3), base_url)
         arg2 = m.group(4) or ""
         body_params = []
+        body_ct = None
         if arg2.startswith("{"):
             body_params.extend(_extract_object_keys(arg2))
+            if method in ("POST", "PUT", "PATCH", "DELETE"):
+                body_ct = "application/json"
         elif arg2 and len(arg2) >= 2 and arg2[0] in ("'", '"', "`"):
             body_params.extend(_extract_kv_keys(arg2[1:-1]))
-        _add(resolved, method, body_params)
+            body_ct = "application/x-www-form-urlencoded"
+        _add(resolved, method, body_params, content_type=body_ct)
 
     for m in _AXIOS_CONFIG_RE.finditer(js_text):
         cfg_txt = m.group(1)
@@ -211,9 +240,12 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
         mm = _FETCH_METHOD_RE.search(cfg_txt)
         method = mm.group(2).upper() if mm else "GET"
         body_params = []
+        body_ct = None
         for dm in _AXIOS_DATA_OR_PARAMS_RE.finditer(cfg_txt):
             body_params.extend(_extract_object_keys(dm.group(1)))
-        _add(resolved, method, body_params)
+            if "data" in dm.group(0).lower() and method in ("POST", "PUT", "PATCH", "DELETE"):
+                body_ct = "application/json"
+        _add(resolved, method, body_params, content_type=body_ct)
 
     # 3. xhr.open("METHOD", url) + nearby .send(...)
     for m in _XHR_OPEN_RE.finditer(js_text):
@@ -224,15 +256,18 @@ def extract_js_endpoint_details(js_text: str, base_url: str) -> list[dict[str, A
         if next_open != -1:
             lookahead = lookahead[:next_open]
         body_params = []
+        body_ct = None
         sm = _XHR_SEND_RE.search(lookahead)
         if sm:
             obj_txt = sm.group(1) or sm.group(2)
             str_txt = sm.group(4)
             if obj_txt:
                 body_params.extend(_extract_object_keys(obj_txt))
+                body_ct = "application/json"
             elif str_txt:
                 body_params.extend(_extract_kv_keys(str_txt))
-        _add(resolved, method, body_params)
+                body_ct = "application/x-www-form-urlencoded"
+        _add(resolved, method, body_params, content_type=body_ct)
 
     # 4. Generic quoted string endpoints not yet paired with a method
     known_urls = {r["url"] for r in records}

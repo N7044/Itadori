@@ -460,6 +460,7 @@ class RaceConditionConfig(StrictModel):
 
 
 class ChecksConfig(StrictModel):
+    allow_state_changing_probes: bool = False
     headers: HeaderCheckConfig = Field(default_factory=HeaderCheckConfig)
     cookies: ToggleCheckConfig = Field(default_factory=ToggleCheckConfig)
     cors: ToggleCheckConfig = Field(default_factory=ToggleCheckConfig)

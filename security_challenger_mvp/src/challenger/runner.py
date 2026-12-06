@@ -128,6 +128,34 @@ def _stamp_origin_attribution(
             finding.target_url = linked or fallback_url
 
 
+def _origin_key(url: str) -> tuple[str, str, int]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = (parsed.scheme or "https").lower()
+    raw_host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, raw_host, port
+
+
+def _endpoints_for_origin(surface: Any, origin_url: str) -> tuple[Any, ...]:
+    target_key = _origin_key(origin_url)
+    return tuple(
+        ep for ep in (getattr(surface, "endpoints", None) or [])
+        if _origin_key(ep.url) == target_key
+    )
+
+
+def _ingest_openapi_docs(
+    openapi_docs: list[tuple[str, str]],
+    surface: Any,
+    seen_urls: set[str],
+) -> None:
+    for doc_url, doc_text in openapi_docs:
+        if doc_url in seen_urls:
+            continue
+        seen_urls.add(doc_url)
+        surface.add_openapi_spec(doc_text, doc_url)
+
+
 def _resolve_auth_context(config: AppConfig, finding: Finding) -> str:
     """Determine auth_context for a finding centrally without overwriting check values."""
     if finding.auth_context is not None:
@@ -265,11 +293,25 @@ def run_scan(
                         crawled_js_bundles.append(js_bundle)
                 for ep in getattr(crawl_res.attack_surface, "endpoints", []) or []:
                     scan_attack_surface.add_endpoint(
-                        ep.url, method=ep.method, params=ep.params, source=ep.source
+                        ep.url,
+                        method=ep.method,
+                        content_type=getattr(ep, "content_type", None),
+                        query_params=getattr(ep, "query_params", None),
+                        body_params=getattr(ep, "body_params", None),
+                        path_params=getattr(ep, "path_params", None),
+                        body_defaults=getattr(ep, "body_defaults", None),
+                        query_defaults=getattr(ep, "query_defaults", None),
+                        source=ep.source,
+                        auth_required=getattr(ep, "auth_required", None),
                     )
                 for crawled_page in getattr(crawl_res, "pages", []) or []:
                     p_url = getattr(crawled_page, "url", "") or ""
                     p_resp = getattr(crawled_page, "response", None)
+                    if p_resp is not None and p_resp.status_code in (401, 403) and p_url:
+                        base_p = p_url.split("?", 1)[0].split("#", 1)[0]
+                        for existing_ep in scan_attack_surface.endpoints:
+                            if existing_ep.url == base_p:
+                                existing_ep.auth_required = True
                     if (
                         p_resp is not None
                         and p_resp.status_code == 200
@@ -315,6 +357,11 @@ def run_scan(
                 evidence={"warnings": crawl_warnings},
             )
         )
+
+    # Parse OpenAPI specs discovered during crawl BEFORE checks execute so
+    # EndpointSpecs are immediately visible in CheckContext.endpoints (0 probes).
+    seen_openapi_urls: set[str] = set()
+    _ingest_openapi_docs(openapi_docs, scan_attack_surface, seen_openapi_urls)
 
     # ---- progress emission (opt-in) --------------------------------------
     # Structured observability for the dashboard/UI: event dicts emitted as
@@ -533,6 +580,7 @@ def run_scan(
             soft_404_cache=soft_404_cache,
             discovered_urls=tuple(targets_to_scan),
             openapi_docs=openapi_docs,
+            endpoints=_endpoints_for_origin(scan_attack_surface, target.origin),
             now=get_time,
         )
 
@@ -1228,14 +1276,9 @@ def run_scan(
     except Exception:
         kill_chain_summary.setdefault("attack_chains", [])
 
-    # Parse any already-fetched OpenAPI/Swagger documents into the read-only
-    # endpoint inventory without making any extra requests.
-    seen_openapi_urls: set[str] = set()
-    for doc_url, doc_text in openapi_docs:
-        if doc_url in seen_openapi_urls:
-            continue
-        seen_openapi_urls.add(doc_url)
-        scan_attack_surface.add_openapi_spec(doc_text, doc_url)
+    # Parse any remaining OpenAPI/Swagger documents discovered during active
+    # scans (e.g. sensitive_paths) without making any extra requests.
+    _ingest_openapi_docs(openapi_docs, scan_attack_surface, seen_openapi_urls)
 
     attack_surface_payload = {
         "endpoints": [e.to_dict() for e in scan_attack_surface.endpoints],

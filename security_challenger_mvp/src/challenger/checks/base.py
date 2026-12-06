@@ -46,6 +46,8 @@ class CheckContext:
     discovered_urls: tuple[str, ...] | list[str] = ()
     # Optional collector for already-fetched verified OpenAPI/Swagger documents (url, body_text).
     openapi_docs: list[tuple[str, str]] | None = None
+    # Structured EndpointSpec objects discovered for the target origin (built from AttackSurface.endpoints).
+    endpoints: tuple[Any, ...] = ()
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
 
     @property

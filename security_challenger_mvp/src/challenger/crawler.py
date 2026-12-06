@@ -636,7 +636,16 @@ def _merge_crawl_results(static_res: CrawlResult, headless_res: CrawlResult) -> 
             merged_surface.add_url(js_ep)
         for ep in surface.endpoints:
             merged_surface.add_endpoint(
-                ep.url, method=ep.method, params=ep.params, source=ep.source
+                ep.url,
+                method=ep.method,
+                content_type=getattr(ep, "content_type", None),
+                query_params=getattr(ep, "query_params", None),
+                body_params=getattr(ep, "body_params", None),
+                path_params=getattr(ep, "path_params", None),
+                body_defaults=getattr(ep, "body_defaults", None),
+                query_defaults=getattr(ep, "query_defaults", None),
+                source=ep.source,
+                auth_required=getattr(ep, "auth_required", None),
             )
 
     merged_bundles: list[CrawledJSBundle] = []
