@@ -110,8 +110,8 @@ def send_probe(
    - Uses `endpoint.method or "GET"` with `body=None`.
 2. **`location == "json"`:**
    - Builds `payload_obj = _default_body_dict(endpoint)` seeded with non-null baseline values from `endpoint.body_defaults` (and `"1"` / `"test"` defaults for remaining `endpoint.body_params` so server validators on sibling fields like `email` pass!).
-   - Sets `payload_obj[param] = value` (**preserves structured types** such as `{"$ne": "x"}` dicts or ints when passed by `nosqli`, not coercing them into strings!).
-   - Encodes `json.dumps(payload_obj).encode("utf-8")` with `Content-Type: application/json`.
+   - Sets `payload_obj[param] = value` (**preserves structured types** such as `{"$ne": ""}` dicts, ints, lists, or booleans when passed by `nosqli`, never coercing them via `str(value)`!).
+   - Encodes deterministically with `json.dumps(payload_obj, separators=(",", ":")).encode("utf-8")` (producing un-stringified compact JSON such as `b'{"email":{"$ne":""},"password":"test"}'`) and sets `Content-Type: application/json`.
 3. **`location == "form"`:**
    - Builds `pairs = _default_body_pairs(endpoint)`, replacing/appending `(param, str(value))`.
    - Encodes `urllib.parse.urlencode(pairs).encode("utf-8")` with `Content-Type: application/x-www-form-urlencoded`.
@@ -210,6 +210,36 @@ Build one shared local TLS fixture app (`tests/fixtures/vuln_api_server.py`, com
 3. **True Positive + False Positive Control (`4b` + `4d`):** With `allow_state_changing_probes=True`, every migrated check confirms its vulnerability on the corresponding `/api/*` endpoint (`confirmed`) AND produces **0** `confirmed` findings (`rejected`) on every `/api/safe/*` endpoint!
 4. **Scope Invariant:** Any `EndpointSpec` pointing outside `config.scope.allowed_hosts` is blocked by `PinnedTransport` (`PolicyError`) with 0 network packets emitted.
 5. **Pilot Gate (`4b`):** After migrating `sqli` alone, prove SQLi confirmation on BOTH `POST application/json` (`/api/feedback`) and `POST application/x-www-form-urlencoded` (`/api/contact`) with the local auth fixture AND run the full backend test suite cleanly before touching Phase 2 auth or Batch `4d`.
+6. **Raw Wire-Bytes `nosqli` `$ne` Test Case (`tests/test_endpointspec_probe.py` in Step `4a`):**
+   Captures raw request bytes directly off the wire / TLS handler and asserts literal un-stringified JSON object serialization:
+   ```python
+   def test_send_probe_nosqli_ne_operator_raw_wire_json_bytes():
+       captured: list[tuple[str, str, dict[str, str], bytes]] = []
+       # ... server handler records raw request bytes (rfile.read(Content-Length)) into captured
+       endpoint = EndpointSpec(
+           url=f"https://lab.test:{srv.port}/api/auth/check",
+           method="POST",
+           content_type="application/json",
+           body_params=["email", "password"],
+           body_defaults={"email": "user@lab.test", "password": "test"},
+           source="js-mining",
+       )
+       resp = send_probe(ctx, endpoint, "json", "email", {"$ne": ""})
+
+       assert resp.status_code == 200
+       method, path, req_headers, raw_body = captured[-1]
+       assert method == "POST"
+       assert path == "/api/auth/check"
+       assert req_headers.get("content-type") == "application/json"
+       # Verify exact raw serialized JSON bytes on the wire (NOT stringified)
+       assert isinstance(raw_body, bytes)
+       assert b'"$ne":""' in raw_body
+       assert b'\\"$ne\\"' not in raw_body
+       assert raw_body == b'{"email":{"$ne":""},"password":"test"}'
+       decoded = json.loads(raw_body.decode("utf-8"))
+       assert isinstance(decoded["email"], dict)
+       assert decoded["email"] == {"$ne": ""}
+   ```
 
 ---
 
