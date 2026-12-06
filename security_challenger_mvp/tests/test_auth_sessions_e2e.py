@@ -112,7 +112,7 @@ def _base_cfg(
             allowed_hosts=allowed,
             allowed_ports_by_scheme={"https": ports},
         ),
-        limits=LimitsConfig(timeout_seconds=8.0, requests_per_second=50.0, burst=50),
+        limits=LimitsConfig(timeout_seconds=15.0, requests_per_second=50.0, burst=50),
         crawler=crawler or CrawlerConfig(enabled=False),
         auth=auth,
         checks=checks

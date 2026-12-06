@@ -97,7 +97,7 @@ def _perform_browser_login(
             page.fill(f"input[name='{auth.username_field}']", auth.username)
             page.fill(f"input[name='{auth.password_field}']", auth.password)
             try:
-                page.click("button[type='submit']", timeout=2000)
+                page.click("button[type='submit']", timeout=5000)
             except Exception:
                 page.press(f"input[name='{auth.password_field}']", "Enter")
         try:
@@ -105,7 +105,7 @@ def _perform_browser_login(
         except Exception:
             pass
         if auth.success_regex is not None:
-            for _ in range(5):
+            for _ in range(20):
                 if any(re.search(auth.success_regex, h) for h in (page.url, page.content())):
                     break
                 page.wait_for_timeout(100)

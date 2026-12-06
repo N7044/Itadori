@@ -310,12 +310,12 @@ def send_probe(
     probe_target = target_for_probe(
         endpoint, ctx, path_override=path_override, query_override=query_override
     )
-    return ctx.transport.request(
-        method,
-        probe_target,
-        headers=req_headers or None,
-        body=body_bytes,
-    )
+    req_kwargs: dict[str, Any] = {}
+    if req_headers:
+        req_kwargs["headers"] = req_headers
+    if body_bytes is not None:
+        req_kwargs["body"] = body_bytes
+    return ctx.transport.request(method, probe_target, **req_kwargs)
 
 
 def iter_probe_points(
@@ -323,9 +323,16 @@ def iter_probe_points(
     config_params: list[str] | None,
     *,
     include_locations: tuple[ProbeLocation, ...] = ("query", "json", "form", "multipart", "path"),
-    max_endpoint_probes: int = 12,
+    max_endpoint_probes: int = 24,
 ) -> list[tuple[EndpointSpec, ProbeLocation, str]]:
-    """Yield deduplicated (EndpointSpec, location, param) probe tuples for ctx.target."""
+    """Yield deduplicated (EndpointSpec, location, param) probe tuples for ctx.target.
+
+    1. Always preserves ctx.target query params first (exact GET-query order).
+    2. Includes EndpointSpecs on ctx.target's path.
+    3. On the scan's root/seed target, also includes state-changing body-only
+       EndpointSpecs (e.g. OpenAPI POST /api/feedback or POST <form>) whose paths
+       are not covered as standalone GET targets in ctx.discovered_urls.
+    """
     points: list[tuple[EndpointSpec, ProbeLocation, str]] = []
     seen: set[tuple[str, str, str, str]] = set()
 
@@ -370,14 +377,32 @@ def iter_probe_points(
         for p in q_names:
             _add(base_ep, "query", p)
 
-    # 2. Enriched EndpointSpecs scoped to ctx.target path
+    # 2. Enriched EndpointSpecs scoped to ctx.target (and unvisited body-only endpoints on seed root)
     target_path = ctx.target.path or "/"
+    discovered_paths = {
+        urllib.parse.urlsplit(u).path or "/"
+        for u in (getattr(ctx, "discovered_urls", ()) or ())
+    }
+    first_discovered_path = (
+        urllib.parse.urlsplit(ctx.discovered_urls[0]).path or "/"
+        if getattr(ctx, "discovered_urls", None)
+        else target_path
+    )
+    is_seed_root = target_path == "/" or target_path == first_discovered_path
+
     extra_count = 0
     for ep in getattr(ctx, "endpoints", ()) or ():
         if extra_count >= max_endpoint_probes:
             break
         ep_path = urllib.parse.urlsplit(ep.url).path or "/"
-        if ep_path != target_path:
+        ep_method = (ep.method or "GET").upper()
+        matches_here = ep_path == target_path
+        is_body_only_on_seed = (
+            is_seed_root
+            and ep_method in _STATE_CHANGING_METHODS
+            and ep_path not in discovered_paths
+        )
+        if not (matches_here or is_body_only_on_seed):
             continue
         ct = (getattr(ep, "content_type", None) or "").lower()
         body_loc: ProbeLocation = (
