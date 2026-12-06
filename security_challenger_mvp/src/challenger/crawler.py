@@ -108,6 +108,7 @@ class CrawlResult:
     # bootstrapped before crawling (see discovery/auth.py). Never contains
     # credentials or cookie values.
     auth_evidence: dict | None = None
+    auth_session: Any = field(default=None, repr=False)
     js_bundles: list[CrawledJSBundle] = field(default_factory=list)
     warnings: list[dict[str, str]] = field(default_factory=list)
 
@@ -232,16 +233,20 @@ def crawl(
     config = transport.config
 
     # Authenticated session bootstrap (static mode): login first, then every
-    # crawl request carries the session cookie. Failure = anonymous crawl.
+    # crawl request carries session cookies and/or bearer headers.
     extra_headers: dict[str, str] | None = None
     auth_evidence: dict | None = None
+    auth_session: Any = None
     if auth is not None and getattr(auth, "enabled", False):
-        from challenger.discovery.auth import perform_form_login
+        from challenger.discovery.auth import perform_login
 
-        session = perform_form_login(transport, auth)
+        session = perform_login(transport, auth)
+        auth_session = session
         auth_evidence = session.evidence()
-        if session.success and session.cookie_header:
-            extra_headers = {"Cookie": session.cookie_header}
+        if session.success:
+            req_hdrs = session.request_headers()
+            if req_hdrs:
+                extra_headers = req_hdrs
     parsed = urllib.parse.urlsplit(seed_url)
     norm_host = normalize_hostname(parsed.hostname or "")
     seed_port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -258,7 +263,10 @@ def crawl(
     )
 
     in_scope_res = _compile_patterns(scope_patterns)
-    out_scope_res = _compile_patterns(out_scope_patterns)
+    effective_out_patterns = list(out_scope_patterns or [])
+    if auth is not None and getattr(auth, "enabled", False):
+        effective_out_patterns.append(r"/(?:logout|signout|log_out|sign_out)(?:$|[/?#])")
+    out_scope_res = _compile_patterns(effective_out_patterns)
     ext_filter = {e.lower().lstrip(".") for e in (extension_filter or [])}
     shape_normalizer = URLShapeNormalizer(promotion_threshold) if filter_similar else None
     sim_filter = SimilarityFilter() if content_similarity else None
@@ -567,6 +575,7 @@ def crawl(
         discovered_urls=discovered_urls,
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
+        auth_session=auth_session,
         js_bundles=js_bundles,
         warnings=warnings,
     )
@@ -675,12 +684,21 @@ def _merge_crawl_results(static_res: CrawlResult, headless_res: CrawlResult) -> 
         ):
             auth_evidence = headless_res.auth_evidence
 
+    auth_session = static_res.auth_session
+    if headless_res.auth_session is not None:
+        if auth_session is None or (
+            getattr(headless_res.auth_session, "success", False)
+            and not getattr(auth_session, "success", False)
+        ):
+            auth_session = headless_res.auth_session
+
     return CrawlResult(
         seed_url=static_res.seed_url or headless_res.seed_url,
         pages=[pages_by_url[u] for u in ordered_urls],
         discovered_urls=merged_urls,
         attack_surface=merged_surface,
         auth_evidence=auth_evidence,
+        auth_session=auth_session,
         js_bundles=merged_bundles,
         warnings=merged_warnings,
     )

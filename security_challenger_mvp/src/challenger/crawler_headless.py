@@ -49,53 +49,155 @@ def _perform_browser_login(
     seed_host: str,
     allowed_hosts: set[str],
     same_host_only: bool,
-) -> dict:
-    """Interactive form login in the browser context.
+) -> tuple[dict, Any]:
+    """Interactive form or JSON-fetch login in the browser context.
 
-    Fills the configured fields, submits, and judges success by the configured
-    success indicator (or by any session cookie appearing). Returns a
-    safe-to-store evidence dict: outcomes and cookie NAMES, never values.
+    Fills configured fields + submits (or triggers fetch when mode=='json'),
+    extracts context cookies + localStorage/sessionStorage tokens into an
+    in-memory AuthSession, and returns (redacted_evidence, auth_session).
     """
-    evidence: dict[str, Any] = {"mode": "browser", "login_url": auth.login_url}
+    from challenger.discovery.auth import AuthSession
+
+    parsed_login = urllib.parse.urlsplit(auth.login_url)
+    login_port = parsed_login.port or (443 if (parsed_login.scheme or "https") == "https" else 80)
+    login_origin = (
+        f"{parsed_login.scheme or 'https'}://{normalize_hostname(parsed_login.hostname or seed_host)}"
+        if login_port in (80, 443)
+        else f"{parsed_login.scheme or 'https'}://{normalize_hostname(parsed_login.hostname or seed_host)}:{login_port}"
+    )
+
     if not is_browser_request_allowed(auth.login_url, seed_host, allowed_hosts, same_host_only):
-        evidence.update(success=False, detail="login URL rejected by scope gate")
-        return evidence
+        sess = AuthSession(
+            success=False,
+            mode="browser",
+            origin=login_origin,
+            detail="login URL rejected by scope gate",
+        )
+        return sess.evidence(), sess
+
     try:
         page.goto(auth.login_url, wait_until="domcontentloaded")
-        page.fill(f"input[name='{auth.username_field}']", auth.username)
-        page.fill(f"input[name='{auth.password_field}']", auth.password)
-        try:
-            page.click("button[type='submit']", timeout=2000)
-        except Exception:
-            page.press(f"input[name='{auth.password_field}']", "Enter")
+        mode_kind = auth.effective_mode() if hasattr(auth, "effective_mode") else "form"
+        if mode_kind == "json":
+            from challenger.discovery.auth import _build_json_login_payload
+
+            body_bytes = _build_json_login_payload(auth, None)
+            page.evaluate(
+                """async ([url, method, bodyStr]) => {
+                    const r = await fetch(url, {
+                        method,
+                        headers: {"Content-Type": "application/json", "Accept": "application/json"},
+                        body: bodyStr
+                    });
+                    return r.status;
+                }""",
+                [auth.login_url, getattr(auth, "method", "POST") or "POST", body_bytes.decode("utf-8")],
+            )
+        else:
+            page.fill(f"input[name='{auth.username_field}']", auth.username)
+            page.fill(f"input[name='{auth.password_field}']", auth.password)
+            try:
+                page.click("button[type='submit']", timeout=2000)
+            except Exception:
+                page.press(f"input[name='{auth.password_field}']", "Enter")
         try:
             page.wait_for_load_state("networkidle", timeout=5000)
         except Exception:
             pass
+        if auth.success_regex is not None:
+            for _ in range(5):
+                if any(re.search(auth.success_regex, h) for h in (page.url, page.content())):
+                    break
+                page.wait_for_timeout(100)
     except Exception as exc:
-        evidence.update(success=False, detail=f"browser login failed: {type(exc).__name__}")
-        return evidence
+        sess = AuthSession(
+            success=False,
+            mode="browser",
+            origin=login_origin,
+            detail=f"browser login failed: {type(exc).__name__}",
+        )
+        return sess.evidence(), sess
 
-    cookie_names = sorted({c.get("name", "") for c in context.cookies() if c.get("name")})
+    raw_cookies = context.cookies() or []
+    cookie_pairs: list[str] = []
+    cookie_names: list[str] = []
+    seen_c: set[str] = set()
+    for c in raw_cookies:
+        cname = str(c.get("name") or "").strip()
+        cval = str(c.get("value") or "")
+        if cname and cname not in seen_c:
+            seen_c.add(cname)
+            cookie_names.append(cname)
+            cookie_pairs.append(f"{cname}={cval}")
+    cookie_header = "; ".join(cookie_pairs)
+
+    storage_keys_found: list[str] = []
+    captured_token: str | None = None
+    token_source: str | None = None
+    try:
+        storage_dump = page.evaluate(
+            """() => ({
+                local: Object.entries(window.localStorage || {}),
+                session: Object.entries(window.sessionStorage || {})
+            })"""
+        ) or {}
+    except Exception:
+        storage_dump = {}
+
+    preferred_keys = {str(k).lower() for k in (getattr(auth, "storage_keys", None) or [])}
+    jwt_re = re.compile(r"^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+    for bucket_name in ("local", "session"):
+        store_label = "localStorage" if bucket_name == "local" else "sessionStorage"
+        for pair in storage_dump.get(bucket_name) or []:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                continue
+            sk, sv = str(pair[0]), str(pair[1] or "")
+            if not sk:
+                continue
+            storage_keys_found.append(f"{store_label}:{sk}")
+            if sv and (sk.lower() in preferred_keys or jwt_re.match(sv)):
+                if captured_token is None:
+                    captured_token = sv
+                    token_source = f"{store_label}:{sk}"
+
+    auth_headers: dict[str, str] = {}
+    if captured_token:
+        tok_hdr = getattr(auth, "token_header_name", "Authorization") or "Authorization"
+        tok_pref = getattr(auth, "token_prefix", "Bearer ")
+        if tok_pref is None:
+            tok_pref = ""
+        auth_headers[tok_hdr] = (
+            captured_token
+            if (tok_pref and captured_token.lower().startswith(tok_pref.lower()))
+            else f"{tok_pref}{captured_token}"
+        )
+
     if auth.success_regex is not None:
         haystacks = [page.url, page.content()]
         success = any(re.search(auth.success_regex, h) for h in haystacks)
         detail = "success indicator matched" if success else "success indicator not found"
     else:
-        success = bool(cookie_names)
+        success = bool(cookie_names or captured_token)
         detail = (
-            f"session cookies present ({len(cookie_names)})"
+            f"session captured (cookies={len(cookie_names)}, token={bool(captured_token)})"
             if success
-            else "no session cookies after login submit"
+            else "no session cookies or tokens after login submit"
         )
-    evidence.update(
+
+    sess = AuthSession(
         success=success,
         detail=detail,
-        cookie_names=cookie_names,
-        cookies_obtained=len(cookie_names),
+        mode="browser",
+        origin=login_origin,
+        cookie_header=cookie_header if success else "",
+        cookie_names=cookie_names if success else [],
+        auth_headers=auth_headers if success else {},
+        captured_token=captured_token if success else None,
+        token_source=token_source if success else None,
+        storage_keys_found=storage_keys_found,
         final_url=page.url,
     )
-    return evidence
+    return sess.evidence(), sess
 
 
 def _prepare_browser_environment() -> None:
@@ -279,8 +381,9 @@ def crawl_headless(
             # are authenticated. Failure records honest evidence and the crawl
             # proceeds anonymous.
             auth_evidence: dict | None = None
+            auth_session: Any = None
             if auth is not None and getattr(auth, "enabled", False):
-                auth_evidence = _perform_browser_login(
+                auth_evidence, auth_session = _perform_browser_login(
                     page, context, auth, scope_state["seed_host"], allowed_hosts, same_host_only
                 )
 
@@ -426,5 +529,6 @@ def crawl_headless(
         discovered_urls=[p.url for p in pages],
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
+        auth_session=auth_session,
         warnings=warnings,
     )

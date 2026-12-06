@@ -156,7 +156,11 @@ def _ingest_openapi_docs(
         surface.add_openapi_spec(doc_text, doc_url)
 
 
-def _resolve_auth_context(config: AppConfig, finding: Finding) -> str:
+def _resolve_auth_context(
+    config: AppConfig,
+    finding: Finding,
+    active_origins: set[str] | None = None,
+) -> str:
     """Determine auth_context for a finding centrally without overwriting check values."""
     if finding.auth_context is not None:
         return finding.auth_context
@@ -167,6 +171,8 @@ def _resolve_auth_context(config: AppConfig, finding: Finding) -> str:
         if rc == "ownership_baseline_failed":
             return "authenticated"
         return "unauthenticated"
+    if active_origins and (finding.target_origin or "").rstrip("/") in active_origins:
+        return "authenticated"
     chk_cfg = getattr(config.checks, finding.check, None)
     if chk_cfg is not None:
         for attr in ("account_a_headers", "account_b_headers", "auth_headers", "session_headers"):
@@ -174,6 +180,61 @@ def _resolve_auth_context(config: AppConfig, finding: Finding) -> str:
             if isinstance(hdrs, dict) and hdrs:
                 return "authenticated"
     return "unauthenticated"
+
+
+def _origin_url_string(raw_url: str) -> str:
+    scheme, host, port = _origin_key(raw_url)
+    return f"{scheme}://{host}" if port in (80, 443) else f"{scheme}://{host}:{port}"
+
+
+def _scrub_report_secrets(
+    observations: list[Observation],
+    findings: list[Finding],
+    policy_blocks: list[PolicyBlock],
+    crawl_warnings: list[dict[str, str]],
+    secrets: set[str],
+) -> None:
+    """In-place scrub of all active session secrets before persistence or report rendering."""
+    if not secrets:
+        return
+    from challenger.secrets.redact import redact_structure, redact_text_preserve_length
+
+    for obs in observations:
+        if isinstance(obs.evidence, dict):
+            obs.evidence = redact_structure(obs.evidence, secrets)
+        if obs.target_url:
+            obs.target_url = redact_text_preserve_length(obs.target_url, secrets)
+
+    for idx, f in enumerate(findings):
+        updates: dict[str, Any] = {}
+        if f.rationale:
+            new_r = redact_text_preserve_length(f.rationale, secrets)
+            if new_r != f.rationale:
+                updates["rationale"] = new_r
+        if f.verification_predicate:
+            new_vp = redact_text_preserve_length(f.verification_predicate, secrets)
+            if new_vp != f.verification_predicate:
+                updates["verification_predicate"] = new_vp
+        if f.target_url:
+            new_u = redact_text_preserve_length(f.target_url, secrets)
+            if new_u != f.target_url:
+                updates["target_url"] = new_u
+        if f.stable_key:
+            new_sk = redact_text_preserve_length(f.stable_key, secrets)
+            if new_sk != f.stable_key:
+                updates["stable_key"] = new_sk
+        if updates:
+            findings[idx] = f.model_copy(update=updates)
+
+    for idx, pb in enumerate(policy_blocks):
+        policy_blocks[idx] = PolicyBlock(
+            target=redact_text_preserve_length(pb.target, secrets),
+            reason=pb.reason,
+            message=redact_text_preserve_length(pb.message, secrets),
+        )
+
+    for idx, warn in enumerate(crawl_warnings):
+        crawl_warnings[idx] = redact_structure(warn, secrets)
 
 
 def run_scan(
@@ -232,15 +293,40 @@ def run_scan(
     # Record unsupported check flags (all checks are now implemented)
     unsupported_checks: list[str] = []
 
-    # Expand targets via bounded crawler if enabled
+    # Expand targets via bounded crawler + bootstrap authenticated sessions
+    from challenger.discovery.auth import OriginSessionRegistry, SessionAwareTransport, perform_login
+
+    session_registry = OriginSessionRegistry()
+    effective_auth = (
+        config.auth
+        if (getattr(config, "auth", None) is not None and getattr(config.auth, "enabled", False))
+        else getattr(getattr(config, "crawler", None), "auth", None)
+    )
+    if effective_auth is not None and getattr(effective_auth, "enabled", False):
+        session_registry.add_secret_literals(effective_auth.password)
+        for ev in (getattr(effective_auth, "extra_fields", None) or {}).values():
+            session_registry.add_secret_literals(str(ev) if ev is not None else None)
+        for sec_cfg in (getattr(effective_auth, "secondary_accounts", None) or {}).values():
+            session_registry.add_secret_literals(getattr(sec_cfg, "password", None))
+
     targets_to_scan: list[str] = list(config.targets)
     crawled_js_bundles: list[Any] = []
     seen_crawled_js_urls: set[str] = set()
     crawl_warnings: list[dict[str, str]] = []
+    primary_crawl_logged_in = False
     if getattr(config, "crawler", None) and config.crawler.enabled:
         from challenger.crawler import crawl, record_crawler_warning
         max_js_bytes = min(524_288, getattr(config.limits, "max_response_bytes", 524_288) or 524_288)
         for seed in config.targets:
+            seed_auth = (
+                effective_auth
+                if (
+                    effective_auth is not None
+                    and getattr(effective_auth, "enabled", False)
+                    and _origin_key(seed) == _origin_key(effective_auth.login_url)
+                )
+                else None
+            )
             try:
                 crawl_res = crawl(
                     seed,
@@ -259,9 +345,16 @@ def run_scan(
                     js_mining=config.crawler.js_mining,
                     collect_forms=config.crawler.collect_forms,
                     headless=config.crawler.headless,
-                    auth=config.crawler.auth,
+                    auth=seed_auth,
                     max_js_bytes=max_js_bytes,
                 )
+                crawl_sess = getattr(crawl_res, "auth_session", None)
+                if crawl_sess is not None:
+                    primary_crawl_logged_in = True
+                    sess_origin = getattr(crawl_sess, "origin", "") or _origin_url_string(
+                        getattr(effective_auth, "login_url", "") or seed
+                    )
+                    session_registry.register(sess_origin, crawl_sess, identity="account_a")
                 if crawl_res.auth_evidence:
                     observations.append(
                         Observation(
@@ -346,6 +439,63 @@ def run_scan(
             except Exception as exc:
                 record_crawler_warning(crawl_warnings, seed, exc, "crawl")
 
+    # Bootstrap primary (if crawler disabled / didn't run login) + secondary accounts (account_b)
+    if effective_auth is not None and getattr(effective_auth, "enabled", False):
+        if not primary_crawl_logged_in:
+            session_a = perform_login(transport, effective_auth)
+            origin_a = session_a.origin or _origin_url_string(effective_auth.login_url)
+            session_registry.register(origin_a, session_a, identity="account_a")
+            observations.append(
+                Observation(
+                    id=f"{scan_id}-obs-auth-a-{len(observations)}",
+                    run_id=scan_id,
+                    check="auth",
+                    kind="auth_login",
+                    timestamp=get_time().isoformat(),
+                    evidence={"identity": "account_a", **session_a.evidence()},
+                )
+            )
+            if not session_a.success:
+                crawl_warnings.append(
+                    {
+                        "url": effective_auth.login_url,
+                        "error_class": "AuthLoginFailed",
+                        "stage": "auth_account_a",
+                        "message": f"{effective_auth.login_url} (AuthLoginFailed): account_a login failed: {session_a.detail}",
+                    }
+                )
+
+        for ident_name, ident_cfg in sorted(
+            (getattr(effective_auth, "secondary_accounts", None) or {}).items()
+        ):
+            if not getattr(ident_cfg, "enabled", False):
+                continue
+            session_sec = perform_login(transport, ident_cfg)
+            origin_sec = session_sec.origin or _origin_url_string(ident_cfg.login_url)
+            session_registry.register(origin_sec, session_sec, identity=ident_name)
+            observations.append(
+                Observation(
+                    id=f"{scan_id}-obs-auth-{ident_name}-{len(observations)}",
+                    run_id=scan_id,
+                    check="auth",
+                    kind="auth_login",
+                    timestamp=get_time().isoformat(),
+                    evidence={"identity": ident_name, **session_sec.evidence()},
+                )
+            )
+            if not session_sec.success:
+                crawl_warnings.append(
+                    {
+                        "url": ident_cfg.login_url,
+                        "error_class": "AuthLoginFailed",
+                        "stage": f"auth_{ident_name}",
+                        "message": f"{ident_cfg.login_url} (AuthLoginFailed): {ident_name} login failed: {session_sec.detail}",
+                    }
+                )
+
+    active_origins = session_registry.active_origins()
+    active_transport = SessionAwareTransport(transport, session_registry) if active_origins else transport
+
     if crawl_warnings:
         observations.append(
             Observation(
@@ -413,7 +563,7 @@ def run_scan(
                 if _f.target_url is None:
                     _f.target_url = raw_url
                 if _f.auth_context is None:
-                    _f.auth_context = _resolve_auth_context(config, _f)
+                    _f.auth_context = _resolve_auth_context(config, _f, active_origins=active_origins)
             for _o in local_observations:
                 if _o.target_url is None:
                     _o.target_url = raw_url
@@ -443,7 +593,7 @@ def run_scan(
         origin_key = (target.scheme, target.hostname, target.port)
 
         try:
-            response = transport.request("GET", target)
+            response = active_transport.request("GET", target)
         except PolicyError as exc:
             # Policy block: record block entry, not a vulnerability finding
             local_policy_blocks.append(
@@ -576,11 +726,12 @@ def run_scan(
             target=target,
             response=response,
             config=config,
-            transport=transport,
+            transport=active_transport,
             soft_404_cache=soft_404_cache,
             discovered_urls=tuple(targets_to_scan),
             openapi_docs=openapi_docs,
             endpoints=_endpoints_for_origin(scan_attack_surface, target.origin),
+            sessions=session_registry,
             now=get_time,
         )
 
@@ -792,7 +943,7 @@ def run_scan(
                     and (target.path != probe_path or target.query)
                 ):
                     try:
-                        origin_resp = transport.request("GET", origin_target)
+                        origin_resp = active_transport.request("GET", origin_target)
                     except Exception:
                         origin_resp = response
                 run_ctx = CheckContext(
@@ -800,10 +951,12 @@ def run_scan(
                     target=origin_target,
                     response=origin_resp,
                     config=config,
-                    transport=transport,
+                    transport=active_transport,
                     soft_404_cache=soft_404_cache,
                     discovered_urls=tuple(targets_to_scan),
                     openapi_docs=openapi_docs,
+                    endpoints=_endpoints_for_origin(scan_attack_surface, target.origin),
+                    sessions=session_registry,
                     now=get_time,
                 )
             else:
@@ -1090,7 +1243,7 @@ def run_scan(
                     if f.target_url is None:
                         f.target_url = bundle.url
                     if f.auth_context is None:
-                        f.auth_context = _resolve_auth_context(config, f)
+                        f.auth_context = _resolve_auth_context(config, f, active_origins=active_origins)
                 _merge_batch(bres.observations, bres.findings, len(outcomes) + bidx)
 
     # Serial re-verification of parallel-run timing confirmations (runs after
@@ -1279,6 +1432,15 @@ def run_scan(
     # Parse any remaining OpenAPI/Swagger documents discovered during active
     # scans (e.g. sensitive_paths) without making any extra requests.
     _ingest_openapi_docs(openapi_docs, scan_attack_surface, seen_openapi_urls)
+
+    # Final safety pass: strip all active session credentials/passwords before persistence/rendering.
+    _scrub_report_secrets(
+        observations,
+        findings,
+        policy_blocks,
+        crawl_warnings,
+        session_registry.active_secrets(),
+    )
 
     attack_surface_payload = {
         "endpoints": [e.to_dict() for e in scan_attack_surface.endpoints],

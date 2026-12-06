@@ -103,6 +103,50 @@ def _find_tokens(resp) -> list[dict]:
     return found
 
 
+def _find_session_tokens(ctx: CheckContext) -> list[dict]:
+    """Pull real JWTs captured from a completed login session for ctx.target.origin."""
+    registry = getattr(ctx, "sessions", None)
+    if registry is None or not hasattr(registry, "session_for"):
+        return []
+    session = registry.session_for(ctx.target.origin)
+    if session is None or not getattr(session, "success", False):
+        return []
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    captured = getattr(session, "captured_token", None) or ""
+    if captured and _JWT_RE.match(captured.encode()):
+        seen.add(captured)
+        auth_headers = getattr(session, "auth_headers", None) or {}
+        hdr_name = next(iter(auth_headers.keys()), "Authorization")
+        src_label = getattr(session, "token_source", None) or "login"
+        found.append(
+            {
+                "token": captured,
+                "source": f"login:{src_label}",
+                "location": ("authorization_header", hdr_name, auth_headers.get(hdr_name, "")),
+            }
+        )
+
+    cookie_hdr = getattr(session, "cookie_header", "") or ""
+    for seg in cookie_hdr.split(";"):
+        part = seg.strip()
+        if "=" not in part:
+            continue
+        cname, cval = part.split("=", 1)
+        cname, cval = cname.strip(), cval.strip()
+        if cname and _JWT_RE.match(cval.encode()) and cval not in seen:
+            seen.add(cval)
+            found.append(
+                {
+                    "token": cval,
+                    "source": f"login_cookie:{cname}",
+                    "location": ("cookie", cname),
+                }
+            )
+    return found
+
+
 class JWTSecurityCheck(Check):
     """JWT exploitability confirmation check.
 
@@ -123,7 +167,13 @@ class JWTSecurityCheck(Check):
         if err is not None:
             return err
 
-        tokens = _find_tokens(baseline)
+        tokens: list[dict] = []
+        seen_digests: set[str] = set()
+        for entry in (*_find_session_tokens(ctx), *_find_tokens(baseline)):
+            dig = hashlib.sha256(entry["token"].encode("utf-8", errors="replace")).hexdigest()
+            if dig not in seen_digests:
+                seen_digests.add(dig)
+                tokens.append(entry)
         if not tokens:
             return CheckResult()
 
@@ -192,23 +242,30 @@ class JWTSecurityCheck(Check):
                     )
 
             # --- Test 2: alg=none replay (only for replayable locations) ---
-            if entry["location"] in ("authorization",) or (
-                isinstance(entry["location"], tuple) and entry["location"][0] == "cookie"
+            loc = entry["location"]
+            if loc in ("authorization",) or (
+                isinstance(loc, tuple) and loc[0] in ("cookie", "authorization_header")
             ):
                 none_header = _b64url_encode(json.dumps({"alg": "none", "typ": "JWT"}).encode())
                 forged = f"{none_header}.{payload_seg}."
 
-                if entry["location"] == "authorization":
+                if loc == "authorization":
                     orig_headers = [("Authorization", f"Bearer {token}")]
                     replay_headers = [("Authorization", f"Bearer {forged}")]
+                elif isinstance(loc, tuple) and loc[0] == "authorization_header":
+                    hdr_name = loc[1]
+                    orig_val = loc[2] or f"Bearer {token}"
+                    prefix = orig_val[: len(orig_val) - len(token)] if orig_val.endswith(token) else "Bearer "
+                    orig_headers = [(hdr_name, f"{prefix}{token}")]
+                    replay_headers = [(hdr_name, f"{prefix}{forged}")]
                 else:
-                    cname = entry["location"][1]
+                    cname = loc[1]
                     orig_headers = [("Cookie", f"{cname}={token}")]
                     replay_headers = [("Cookie", f"{cname}={forged}")]
 
                 try:
-                    anon_resp = ctx.transport.request("GET", ctx.target, headers=[])
-                    orig_resp = ctx.transport.request("GET", ctx.target, headers=orig_headers)
+                    anon_resp = ctx.unauthenticated_request("GET", ctx.target, headers=[])
+                    orig_resp = ctx.unauthenticated_request("GET", ctx.target, headers=orig_headers)
                 except Exception as exc:
                     findings.append(
                         make_error_finding(
@@ -263,7 +320,7 @@ class JWTSecurityCheck(Check):
                     continue
 
                 try:
-                    replay_resp = ctx.transport.request("GET", ctx.target, headers=replay_headers)
+                    replay_resp = ctx.unauthenticated_request("GET", ctx.target, headers=replay_headers)
                 except Exception as exc:
                     findings.append(
                         make_error_finding(

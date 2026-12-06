@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import re
-from typing import Literal
+from typing import Any, Literal
 import urllib.parse
 
 import yaml
@@ -730,25 +730,50 @@ class KillChainConfig(StrictModel):
         return value
 
 
-class AuthConfig(StrictModel):
-    """Form-login session bootstrap for crawling (opt-in).
+class AuthIdentityConfig(StrictModel):
+    """Single authenticated identity configuration supporting form, CSRF, JSON, and browser capture.
 
     Credentials support the ${ENV:VAR} substitution performed at config load,
-    so config templates can be committed without embedding secrets. Cookie
-    values obtained at login are never written to observations or reports.
+    so config templates can be committed without embedding secrets. Tokens and
+    cookie values obtained at login remain in RAM only and are never written to
+    observations, reports, or SQLite.
     """
 
     enabled: bool = False
+    mode: Literal["auto", "form", "json"] = "auto"
     login_url: str = ""
+    method: Literal["POST", "PUT", "PATCH"] = "POST"
     username: str = ""
     password: str = ""
     username_field: str = "email"
     password_field: str = "password"
-    extra_fields: dict[str, str] = Field(default_factory=dict)
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+    body_template: str | dict[str, Any] | None = None
+    token_json_path: str | None = None
+    token_response_header: str | None = None
+    token_header_name: str = "Authorization"
+    token_prefix: str = "Bearer "
+    csrf_field: str | None = None
+    csrf_url: str | None = None
+    csrf_header_name: str | None = None
+    storage_keys: list[str] = Field(
+        default_factory=lambda: ["token", "access_token", "jwt", "authToken"]
+    )
     # When set, login success requires this regex against the post-login
-    # response body or final URL. When unset, any received session cookie
-    # counts as success.
+    # response body or final URL. When unset, JSON token/cookie or session
+    # cookies determine success.
     success_regex: str | None = None
+
+    def effective_mode(self) -> Literal["form", "json"]:
+        if self.mode in ("form", "json"):
+            return self.mode
+        if (
+            self.body_template is not None
+            or self.token_json_path is not None
+            or self.token_response_header is not None
+        ):
+            return "json"
+        return "form"
 
     @model_validator(mode="after")
     def validate_auth(self):
@@ -760,8 +785,15 @@ class AuthConfig(StrictModel):
             raise ValueError("auth.username and auth.password are required when auth is enabled")
         if not self.username_field.strip() or not self.password_field.strip():
             raise ValueError("auth field names must be non-empty")
+        for hdr_attr in ("token_header_name", "token_prefix", "csrf_header_name"):
+            val = getattr(self, hdr_attr, None)
+            if val is not None and any(c in val for c in "\r\n\0"):
+                raise ValueError(f"invalid auth.{hdr_attr}: contains CR/LF/NUL")
+        if not self.token_header_name.strip():
+            raise ValueError("auth.token_header_name must be non-empty")
         for key, val in self.extra_fields.items():
-            if any(c in key for c in "\r\n=&") or any(c in val for c in "\r\n"):
+            sval = str(val)
+            if any(c in str(key) for c in "\r\n=&") or any(c in sval for c in "\r\n"):
                 raise ValueError(f"invalid auth.extra_fields entry {key!r}")
         if self.success_regex is not None:
             try:
@@ -769,6 +801,12 @@ class AuthConfig(StrictModel):
             except re.error as exc:
                 raise ValueError(f"invalid auth.success_regex: {exc}") from exc
         return self
+
+
+class AuthConfig(AuthIdentityConfig):
+    """Primary authentication config with optional multi-identity secondary accounts (e.g. account_b)."""
+
+    secondary_accounts: dict[str, AuthIdentityConfig] = Field(default_factory=dict)
 
 
 class CrawlerConfig(StrictModel):
@@ -927,6 +965,7 @@ class AppConfig(StrictModel):
     reporting: ReportingConfig = Field(default_factory=ReportingConfig)
     kill_chain: KillChainConfig = Field(default_factory=KillChainConfig)
     crawler: CrawlerConfig = Field(default_factory=CrawlerConfig)
+    auth: AuthConfig | None = None
     ai: AIConfig = Field(default_factory=AIConfig)
     intel: IntelConfig = Field(default_factory=IntelConfig)
     verification: VerificationConfig = Field(default_factory=VerificationConfig)

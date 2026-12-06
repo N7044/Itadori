@@ -48,7 +48,38 @@ class CheckContext:
     openapi_docs: list[tuple[str, str]] | None = None
     # Structured EndpointSpec objects discovered for the target origin (built from AttackSurface.endpoints).
     endpoints: tuple[Any, ...] = ()
+    # Origin-keyed runtime AuthSession registry (in memory only; never persisted).
+    sessions: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
+
+    def unauthenticated_request(
+        self,
+        method: str,
+        target: Target,
+        *,
+        headers: list[tuple[str, str]] | dict[str, str] | None = None,
+        body: bytes | None = None,
+        follow_redirects: bool = False,
+    ) -> NetworkResponse:
+        """Issue a request bypassing SessionAwareTransport credential injection."""
+        if self.transport is None:
+            raise RuntimeError("CheckContext.transport is required")
+        inner = getattr(self.transport, "_inner", None)
+        if inner is not None:
+            return inner.request(
+                method,
+                target,
+                headers=headers,
+                body=body,
+                follow_redirects=follow_redirects,
+            )
+        return self.transport.request(
+            method,
+            target,
+            headers=headers,
+            body=body,
+            follow_redirects=follow_redirects,
+        )
 
     @property
     def dns_resolver(self) -> Any:
