@@ -40,6 +40,10 @@ class AuthIdentityConfig(StrictModel):
     token_response_header: str | None = None    # e.g. "Authorization" or "X-Auth-Token"
     token_header_name: str = "Authorization"
     token_prefix: str = "Bearer "
+    # Pre-POST CSRF extraction (e.g. DVWA user_token): deterministic GET -> parse -> POST flow
+    csrf_field: str | None = None               # e.g. "user_token"
+    csrf_url: str | None = None                 # defaults to login_url when None
+    csrf_header_name: str | None = None         # optional header injection in addition to body field
     # Headless SPA fallback hints:
     storage_keys: list[str] = Field(
         default_factory=lambda: ["token", "access_token", "jwt", "authToken"]
@@ -86,8 +90,20 @@ class AuthSession:
     final_url: str | None = None
 ```
 
-### 3.1 Static Transport Capture (`perform_login(transport, auth)`)
-1. Always harvest `Set-Cookie` headers via `cookie_header_value(response.get_all("Set-Cookie"))`.
+### 3.1 Static Transport Capture & CSRF Pre-Fetch (`perform_login(transport, auth)`)
+
+**Committed DVWA / CSRF-Form Login Mechanism (Single Canonical Flow):**
+CSRF-protected form logins (such as DVWA `login.php` requiring `user_token`) use an **automatic `GET`-then-extract-then-`POST` pre-fetch flow inside `perform_login()` over `PinnedTransport`**, NOT forced headless browser fallback. Consequently, CSRF-protected login **works identically whether `crawler.headless` is `true` or `false`** and never forces Chromium on.
+
+Exact step-by-step sequence when `auth.csrf_field` is non-empty (e.g. `"user_token"`):
+1. `GET` `auth.csrf_url or auth.login_url` via `PinnedTransport` (`follow_redirects=True`, gated by `login_target_from_url` -> `check_target`).
+2. Harvest any `Set-Cookie` headers issued on the `GET` response via `cookie_header_value(...)` (e.g. DVWA's `PHPSESSID` + `security` cookies, to which `user_token` is server-bound).
+3. Parse the `GET` HTML body using the existing `FormExtractor` (`src/challenger/discovery/forms.py`) and locate the first `<input>` matching `InputField.name == auth.csrf_field` (searching forms targeting `login_url` first, then all page forms). If markup attribute ordering or broken HTML prevents `FormExtractor` from extracting it, apply a fallback attribute-pair regex matching `name=["']<csrf_field>["']` and `value=["']([^"']*)["']` in either attribute order on the same `<input ...>` tag.
+4. If no token value is extracted, return `AuthSession(success=False, detail=f"csrf field '{auth.csrf_field}' not found on login page")` without firing the `POST`.
+5. Execute `POST auth.login_url` passing `Cookie: <pre_get_cookies>` and inserting `{auth.csrf_field: extracted_token}` into `form_fields` (for `"form"` mode) or substituting `${csrf_token}` in `body_template` / sending `auth.csrf_header_name` (for `"json"` mode). Merge post-`POST` `Set-Cookie` pairs onto pre-`GET` cookies (post-login values overwrite matching cookie names).
+
+Token & Cookie Extraction after `POST`:
+1. Always harvest `Set-Cookie` headers via `cookie_header_value(response.get_all("Set-Cookie"))` (merged over any pre-`GET` session cookies).
 2. If `token_json_path` is set (or `mode == "json"`):
    - Parse response body JSON safely; traverse dotted path `token_json_path` (supporting nested object keys and integer list segments, e.g. `data.0.token`).
    - Format `header_val = f"{auth.token_prefix}{raw_token}"` and store `auth_headers[auth.token_header_name] = header_val`, `captured_token = raw_token`, `token_source = f"json:{auth.token_json_path}"`.
@@ -155,18 +171,29 @@ Currently `MultiAccountIDORConfig` (`src/challenger/config.py`) accepts manual `
 
 ### Automatic Account A / Account B Resolution
 1. In `runner.py`, if `auth.enabled` and `auth.secondary_accounts.get("account_b")` is configured (and `account_b.enabled`):
-   - Run `perform_login(transport, primary_auth)` -> stored under `"account_a"`.
-   - Run `perform_login(transport, account_b_auth)` -> stored under `"account_b"`.
-   - (Verify `"account_a"` and `"account_b"` actually authenticated distinct identities when credentials differ; never fail the whole scan if Account B login fails — record an `auth_login` observation with `"account_b"` status.)
-2. **`multi_account_idor` (`src/challenger/checks/multi_account_idor.py`) updates:**
+   - Run `session_a = perform_login(transport, primary_auth)` -> if `session_a.success`, register under `origin -> "account_a"`.
+   - Run `session_b = perform_login(transport, account_b_auth)` -> record failed or succeeded `AuthSession` metadata (`by_origin_all` / `session_for(origin, "account_b", include_failed=True)`), registering live headers ONLY when `session_b.success` is `True`.
+   - Emit separate `Observation(check="auth", kind="auth_login", evidence={..., "identity": "account_a"})` and `Observation(check="auth", kind="auth_login", evidence={..., "identity": "account_b", "success": session_b.success, "detail": session_b.detail, ...})`.
+2. **Concrete `account_b` login failure handling (exact execution path — zero silent skips):**
+   - **Step A (`runner.py`):** If `session_b.success` is `False` (wrong credentials, HTTP 500, timeout, missing CSRF field, or missing token/cookie), `runner.py`:
+     1. Keeps `session_a` active (so all single-account authenticated checks — `sqli`, `xss`, `idor`, `jwt_security`, etc. — execute normally against `account_a`).
+     2. Appends a structured warning (`stage="auth_account_b"`, `error_class="AuthLoginFailed"`, redacted `detail`) to `crawl_warnings` / `config_summary["warnings"]` and emits it in `crawler_warning` / `auth_login` observations so every report surfaces the exact reason `account_b` could not authenticate.
+     3. Does **NOT** abort the scan and does **NOT** register `account_b` headers on `OriginSessionRegistry` (`headers_for(origin, "account_b")` returns `{}`).
+   - **Step B (`MultiAccountIDORCheck.run(ctx)` in `src/challenger/checks/multi_account_idor.py`):**
+     1. Resolves manual `cfg.account_b_headers` OR `ctx.sessions.headers_for(ctx.target.origin, "account_b")`.
+     2. Inspects `failed_b = ctx.sessions.session_for(ctx.target.origin, "account_b", include_failed=True)` when `not headers_b`:
+     3. If `failed_b is not None and not failed_b.success` (Account B was explicitly enabled & configured, and login failed):
+        - `MultiAccountIDORCheck` **must NOT silently return empty `CheckResult()`** and **must NOT probe unauthenticated requests as if they were Account B**.
+        - Instead, it emits an explicit `Observation(kind="multi_account_bola_probe", evidence={"account_b_login_success": False, "detail": failed_b.detail, "degraded_to_single_account": True})` AND an explicit `Finding` with `status=FindingStatus.inconclusive`, `severity=None`, `confidence=Confidence.high`, `reason_code="account_b_login_failed"`, `rationale=f"Multi-account BOLA testing skipped cross-account swap because Account B login failed ({failed_b.detail}); single-account checks continued with Account A."`.
+     4. Meanwhile, `IDORCheck` (`checks/idor.py`) continues testing single-account numeric/path IDOR using `session_a`, cleanly preserving single-account detection without false positives.
+3. **`multi_account_idor` normal credential & target resolution (when both Account A & B succeed):**
    - **Credential resolution order:**
      1. Use `ctx.sessions.headers_for(ctx.target.origin, "account_a")` and `"account_b"` when available.
      2. Fall back to `cfg.account_a_headers` / `cfg.account_b_headers` (100% backward compatible with existing configs/tests).
    - **Automatic target/path selection when `cfg.path` is `None`:**
-     - Currently emits `accounts_not_configured` if `cfg.path is None`.
-     - With live Account A + Account B sessions, if `cfg.path` is `None`, inspect Account A's crawled `ctx.discovered_urls` / `attack_surface.endpoints` (read-only URLs carrying numeric/UUID path segments or ID-like query params that returned `200` under Account A) up to a strict cap (e.g. `max_auto_paths = 5`) and test each `(Account A, Account B, Anonymous)` triplet!
+     - With live Account A + Account B sessions, if `cfg.path` is `None`, inspect Account A's crawled `ctx.discovered_urls` / `attack_surface.endpoints` (read-only URLs carrying numeric/UUID path segments or ID-like query params that returned `200` under Account A) up to a strict cap (`max_auto_paths = 5`) and test each `(Account A, Account B, Anonymous)` triplet. If no ID-bearing path exists on the crawled target, emit `Finding(status=FindingStatus.inconclusive, reason_code="no_id_bearing_paths_discovered")` instead of silently skipping.
    - **Future generalized cross-account check:**
-     - Phase `4e` can generalize the 3-way `(Account A -> 200, Anonymous -> 401/403, Account B -> diff vs A)` comparison across GET endpoints discovered exclusively or parameterized during Account A's authenticated crawl, suppressing noisy user-profile/shared-catalog hits via the existing B-identity marker heuristic (`multi_account_idor` `_has_account_b_marker` pattern).
+     - Phase `4e` can generalize the 3-way `(Account A -> 200, Anonymous -> 401/403, Account B -> diff vs A)` comparison across GET endpoints discovered exclusively or parameterized during Account A's authenticated crawl, suppressing noisy user-profile/shared-catalog hits via the existing B-identity marker heuristic.
 
 ---
 
@@ -251,8 +278,60 @@ Build a dedicated local TLS test fixture app (`tests/fixtures/auth_api_server.py
    - `jwt_security` detects weak HMAC secret (`"secret"`) AND confirms `alg=none` on `/api/baskets/1` using the login-captured JWT (not unauthenticated `/`!).
    - `idor` probes `/api/baskets/1` path segment -> confirms `HIGH` (`auth_context="authenticated"`) while `orders/1` is honestly rejected (`403`).
    - `multi_account_idor` automatically uses `account_a` (`alice`) + `account_b` (`bob`), confirming cross-account access (`auth_context="cross_account"`) on `/api/baskets/1` and honest rejection (`cross_account_access_denied`) on `/api/orders/1`.
-   - Redaction audit: serialize full `ScanReport` (`json`, `sarif`, `html`, `markdown`, `txt`) and dump SQLite `scans.sqlite3` text -> assert raw password, raw JWT, and raw session cookie value appear **0 times** anywhere on disk.
+   - **Committed Redaction Audit Test (concrete assertions in `tests/test_auth_sessions_e2e.py`):**
+     After running `run_scan(cfg, transport=transport)` against the live local auth fixture (exercising form cookie login, JSON JWT login, Account A + Account B logins, and an injected error observation that echoes request metadata), serialize **every** report artifact + SQLite DB and verify zero plaintext leaks using exact assertions:
+     ```python
+     # Write every report format + SQLite store to tmp_path
+     storage = Storage(db_path, storage_directory=tmp_path)
+     storage.save_report(report)
+     json_path = write_json(report, tmp_path / "report.json", storage_directory=tmp_path)
+     sarif_path = write_sarif(report, tmp_path / "report.sarif", storage_directory=tmp_path)
+     html_path = write_html(report, tmp_path / "report.html", storage_directory=tmp_path)
+     md_path = write_markdown(report, tmp_path / "report.md", storage_directory=tmp_path)
+     txt_path = write_txt(report, tmp_path / "report.txt", storage_directory=tmp_path)
+     pdf_path = write_pdf(report, tmp_path / "report.pdf", storage_directory=tmp_path)
+
+     pdf_text = "\n".join(
+         page.extract_text() or "" for page in PdfReader(str(pdf_path)).pages
+     )
+     with sqlite3.connect(str(db_path)) as conn:
+         table_names = [
+             r[0]
+             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+         ]
+         sqlite_row_dump = "\n".join(
+             " ".join(str(cell) for cell in row)
+             for t in table_names
+             for row in conn.execute(f'SELECT * FROM "{t}"')
+         )
+     sqlite_raw_bytes_text = db_path.read_bytes().decode("latin-1", errors="ignore")
+
+     surfaces = {
+         "json": json_path.read_text(encoding="utf-8"),
+         "sarif": sarif_path.read_text(encoding="utf-8"),
+         "html": html_path.read_text(encoding="utf-8"),
+         "markdown": md_path.read_text(encoding="utf-8"),
+         "txt": txt_path.read_text(encoding="utf-8"),
+         "pdf_text": pdf_text,
+         "pdf_raw": pdf_path.read_bytes().decode("latin-1", errors="ignore"),
+         "sqlite_rows": sqlite_row_dump,
+         "sqlite_bytes": sqlite_raw_bytes_text,
+     }
+
+     sensitive_literals = [
+         alice_password,
+         bob_password,
+         alice_jwt,
+         bob_jwt,
+         alice_session_cookie_val,
+         bob_session_cookie_val,
+     ]
+     for secret in sensitive_literals:
+         for surface_name, content in surfaces.items():
+             assert secret not in content, f"Plaintext secret leaked in {surface_name}"
+     ```
    - Out-of-scope `login_url` fails policy gate with **0 network requests** made.
+   - `account_b` login failure test: misconfigure `account_b` password (`401`) against the fixture, assert `multi_account_idor` emits `status == "inconclusive"` with `reason_code == "account_b_login_failed"`, `config_summary["warnings"]` includes the failure warning, and `idor` still discovers & confirms single-account IDOR using Account A.
 
 ---
 
@@ -269,7 +348,7 @@ Build a dedicated local TLS test fixture app (`tests/fixtures/auth_api_server.py
 | **Total** | | **~2.25 days** |
 
 ### Risks & Mitigations
-1. **CSRF-protected form logins (e.g. DVWA `login.php`):** DVWA requires fetching `GET /login.php` to extract `user_token` before `POST /login.php`. Mitigation: add an optional `csrf_field_regex` pre-fetch or document headless form login fallback (`_perform_browser_login` submits real rendered forms with hidden CSRF tokens automatically).
+1. **CSRF-protected form logins (e.g. DVWA `login.php`):** DVWA requires fetching `GET /login.php` to capture initial `PHPSESSID` + hidden `user_token` before `POST /login.php`. Mitigation (committed flow): `perform_login()` executes the explicit `GET -> FormExtractor/regex -> POST` pre-fetch over `PinnedTransport` whenever `auth.csrf_field` is configured, working regardless of `crawler.headless`. If HTML markup uses non-standard JS-computed CSRF tokens, only custom JS-rendered apps with `headless: true` execute JS, whereas classic server-rendered CSRF forms work headlessly without Chromium.
 2. **Session invalidation mid-scan (e.g. logout URL crawled):** Crawling `/logout` or `/rest/user/logout` invalidates session cookies/tokens. Mitigation: filter `/logout`, `/signout` paths out of authenticated crawls by default (or via `out_scope_patterns` defaults when `auth.enabled=True`), and optionally support at most 1 transparent re-login on unexpected `401` if a session drops.
 3. **Secret leakage via active check echoes:** An injection probe or verbose error page reflecting request headers could echo `Authorization` or `Cookie` into `Observation.evidence`. Mitigation: enforce global `redact_line_multi` scrubbing over all `Observation` and `Finding` fields before persistence/rendering.
 4. **State side effects under authenticated crawl:** Logged-in crawling on real targets can traverse profile/cart/basket mutations unless guarded. Mitigation: integrate directly with `Phase 3`'s `allow_state_changing_probes` (`default=False`) flag so active `POST`/`PUT`/`PATCH`/`DELETE` probes stay opt-in.
