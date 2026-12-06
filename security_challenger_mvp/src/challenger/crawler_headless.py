@@ -188,23 +188,43 @@ def crawl_headless(
     with sync_playwright() as pw:
         launch_args: list[str] = []
         if resolver is not None:
-            try:
-                answers = resolver.resolve(seed_host, seed_port)
-                if answers:
-                    launch_args.append(f"--host-resolver-rules=MAP {seed_host} {answers[0]}")
-            except Exception:
-                pass
+            map_rules: list[str] = []
+            for host in sorted({seed_host, *allowed_hosts}):
+                if not host:
+                    continue
+                try:
+                    answers = resolver.resolve(host, seed_port)
+                    if answers:
+                        map_rules.append(f"MAP {host} {answers[0]}")
+                except Exception:
+                    continue
+            if map_rules:
+                launch_args.append(f"--host-resolver-rules={', '.join(map_rules)}")
         launch_kwargs: dict[str, Any] = {"headless": True}
         if launch_args:
             launch_kwargs["args"] = launch_args
         browser = pw.chromium.launch(**launch_kwargs)
+        context = None
         try:
             context = browser.new_context(ignore_https_errors=True)
             context.set_default_timeout(nav_timeout_ms)
+            scope_state: dict[str, Any] = {"seed_host": seed_host, "seed_adopted": False}
 
             def _route_handler(route):
                 url = route.request.url
-                if is_browser_request_allowed(url, seed_host, allowed_hosts, same_host_only):
+                req_host = (urllib.parse.urlsplit(url).hostname or "").lower()
+                # Allow in-scope redirects from the initial seed navigation (e.g. apex -> www)
+                # and update the tracked canonical seed host before subsequent pages load.
+                if (
+                    not scope_state["seed_adopted"]
+                    and route.request.is_navigation_request()
+                    and route.request.redirected_from is not None
+                    and req_host in allowed_hosts
+                ):
+                    scope_state["seed_host"] = req_host
+                if is_browser_request_allowed(
+                    url, scope_state["seed_host"], allowed_hosts, same_host_only
+                ):
                     route.continue_()
                 else:
                     route.abort()
@@ -240,7 +260,9 @@ def crawl_headless(
             # proceeds anonymous.
             auth_evidence: dict | None = None
             if auth is not None and getattr(auth, "enabled", False):
-                auth_evidence = _perform_browser_login(page, context, auth, seed_host, allowed_hosts, same_host_only)
+                auth_evidence = _perform_browser_login(
+                    page, context, auth, scope_state["seed_host"], allowed_hosts, same_host_only
+                )
 
             while queue and len(pages) < max_pages:
                 current_url, depth = queue.popleft()
@@ -253,6 +275,7 @@ def crawl_headless(
                 if wait > 0:
                     time.sleep(wait)
 
+                is_seed_step = len(pages) == 0
                 error_msg: str | None = None
                 try:
                     page.goto(current_url, wait_until="domcontentloaded")
@@ -271,19 +294,52 @@ def crawl_headless(
                     record_crawler_warning(warnings, current_url, exc, "headless_goto")
                 last_load = time.monotonic()
 
+                page_record_url = current_url
+                if is_seed_step and final_url and error_msg is None:
+                    ok, adopted = is_in_scope_and_same_origin(
+                        final_url, seed_target, config, same_host_only=False
+                    )
+                    if ok and adopted is not None and (
+                        adopted.hostname,
+                        adopted.port,
+                        adopted.path,
+                    ) != (seed_target.hostname, seed_target.port, seed_target.path):
+                        seed_target = adopted
+                        seed_host = adopted.hostname
+                        scope_state["seed_host"] = adopted.hostname
+                        clean_seed_url = urllib.parse.urlunsplit(
+                            (
+                                seed_target.scheme,
+                                seed_target.hostname
+                                if seed_target.port in (80, 443)
+                                else f"{seed_target.hostname}:{seed_target.port}",
+                                seed_target.path,
+                                seed_target.query,
+                                "",
+                            )
+                        )
+                        page_record_url = clean_seed_url
+                        visited.add(clean_seed_url)
+                if is_seed_step:
+                    scope_state["seed_adopted"] = True
+
                 # Map the browser URL back onto a Target for scope-aware parsing.
                 final_parts = urllib.parse.urlsplit(final_url)
+                try:
+                    final_norm_host = normalize_hostname(final_parts.hostname or seed_target.hostname)
+                except ValueError:
+                    final_norm_host = seed_target.hostname
                 page_target = Target(
                     scheme=final_parts.scheme or seed_target.scheme,
-                    hostname=seed_target.hostname,
+                    hostname=final_norm_host,
                     port=final_parts.port or seed_target.port,
                     path=final_parts.path or "/",
                     query=final_parts.query or "",
                 )
                 pages.append(
-                    CrawledPage(url=current_url, target=page_target, depth=depth, response=None, error=error_msg)
+                    CrawledPage(url=page_record_url, target=page_target, depth=depth, response=None, error=error_msg)
                 )
-                attack_surface.add_url(current_url)
+                attack_surface.add_url(page_record_url)
                 if not html_text:
                     continue
 
@@ -326,10 +382,16 @@ def crawl_headless(
                     attack_surface.add_endpoint(
                         endpoint, method=req_method, params=req_params, source="headless"
                     )
-
-            context.close()
         finally:
-            browser.close()
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
+            try:
+                browser.close()
+            except Exception:
+                pass
 
     return CrawlResult(
         seed_url=clean_seed_url,

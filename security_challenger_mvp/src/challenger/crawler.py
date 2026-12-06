@@ -225,23 +225,10 @@ def crawl(
     resulting session cookie through every crawl request. Login failures are
     recorded in CrawlResult.auth_evidence and the crawl proceeds anonymous.
 
-    headless=True delegates to the browser-rendered engine (see
-    crawler_headless for its separate scope/transport notes).
+    headless=True runs BOTH static and browser-rendered engines and merges
+    their discovered URLs, pages, forms, and endpoints. If headless fails, a
+    structured warning is recorded and static coverage is preserved.
     """
-    if headless:
-        from challenger.crawler_headless import crawl_headless
-
-        return crawl_headless(
-            seed_url,
-            transport.config,
-            max_pages=max_pages,
-            max_depth=max_depth,
-            same_host_only=same_host_only,
-            collect_forms=collect_forms,
-            resolver=getattr(transport, "resolver", None),
-            auth=auth,
-        )
-
     config = transport.config
 
     # Authenticated session bootstrap (static mode): login first, then every
@@ -574,7 +561,7 @@ def crawl(
                     record_crawler_warning(warnings, page_base, exc, "link_extract")
 
     discovered_urls = [p.url for p in pages]
-    return CrawlResult(
+    static_result = CrawlResult(
         seed_url=clean_seed_url,
         pages=pages,
         discovered_urls=discovered_urls,
@@ -582,4 +569,109 @@ def crawl(
         auth_evidence=auth_evidence,
         js_bundles=js_bundles,
         warnings=warnings,
+    )
+    if not headless:
+        return static_result
+
+    from challenger import crawler_headless as _crawler_headless
+
+    try:
+        headless_result = _crawler_headless.crawl_headless(
+            clean_seed_url,
+            config,
+            max_pages=max_pages,
+            max_depth=max_depth,
+            same_host_only=same_host_only,
+            collect_forms=collect_forms,
+            resolver=getattr(transport, "resolver", None),
+            auth=auth,
+        )
+    except Exception as exc:
+        record_crawler_warning(static_result.warnings, clean_seed_url, exc, "headless")
+        return static_result
+
+    return _merge_crawl_results(static_result, headless_result)
+
+
+def _merge_crawl_results(static_res: CrawlResult, headless_res: CrawlResult) -> CrawlResult:
+    """Union static and headless discovery without dropping coverage or metadata."""
+    pages_by_url: dict[str, CrawledPage] = {}
+    ordered_urls: list[str] = []
+
+    for page in static_res.pages:
+        pages_by_url[page.url] = page
+        if page.url not in ordered_urls:
+            ordered_urls.append(page.url)
+    for page in headless_res.pages:
+        existing = pages_by_url.get(page.url)
+        if existing is None:
+            pages_by_url[page.url] = page
+            ordered_urls.append(page.url)
+        elif existing.response is None and existing.error is not None and page.error is None:
+            pages_by_url[page.url] = page
+
+    merged_urls: list[str] = []
+    seen_urls: set[str] = set()
+    for url in (*ordered_urls, *static_res.discovered_urls, *headless_res.discovered_urls):
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            merged_urls.append(url)
+
+    merged_surface = AttackSurface()
+    seen_forms: set[tuple[str, str, tuple[str, ...]]] = set()
+    for surface in (static_res.attack_surface, headless_res.attack_surface):
+        for form in surface.forms:
+            key = (form.action, form.method, tuple(form.field_names()))
+            if key not in seen_forms:
+                seen_forms.add(key)
+                merged_surface.add_form(form)
+        for base, param_names in surface.query_params.items():
+            bucket = merged_surface.query_params.setdefault(base, [])
+            for name in param_names:
+                if name not in bucket:
+                    bucket.append(name)
+        for js_ep in surface.js_endpoints:
+            if js_ep not in merged_surface.js_endpoints:
+                merged_surface.js_endpoints.append(js_ep)
+            merged_surface.add_url(js_ep)
+        for ep in surface.endpoints:
+            merged_surface.add_endpoint(
+                ep.url, method=ep.method, params=ep.params, source=ep.source
+            )
+
+    merged_bundles: list[CrawledJSBundle] = []
+    seen_bundles: set[str] = set()
+    for bundle in (*static_res.js_bundles, *headless_res.js_bundles):
+        if bundle.url not in seen_bundles:
+            seen_bundles.add(bundle.url)
+            merged_bundles.append(bundle)
+
+    merged_warnings: list[dict[str, str]] = []
+    seen_warnings: set[tuple[str, str, str, str]] = set()
+    for w in (*static_res.warnings, *headless_res.warnings):
+        w_key = (
+            str(w.get("url") or ""),
+            str(w.get("error_class") or ""),
+            str(w.get("stage") or ""),
+            str(w.get("message") or ""),
+        )
+        if w_key not in seen_warnings:
+            seen_warnings.add(w_key)
+            merged_warnings.append(w)
+
+    auth_evidence = static_res.auth_evidence
+    if headless_res.auth_evidence is not None:
+        if auth_evidence is None or (
+            headless_res.auth_evidence.get("success") and not auth_evidence.get("success")
+        ):
+            auth_evidence = headless_res.auth_evidence
+
+    return CrawlResult(
+        seed_url=static_res.seed_url or headless_res.seed_url,
+        pages=[pages_by_url[u] for u in ordered_urls],
+        discovered_urls=merged_urls,
+        attack_surface=merged_surface,
+        auth_evidence=auth_evidence,
+        js_bundles=merged_bundles,
+        warnings=merged_warnings,
     )
