@@ -19,11 +19,17 @@ SAFETY & OPERATIONAL GUARANTEES:
   response bodies are NEVER stored.
 """
 
+import urllib.parse
 import uuid
 
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
-from challenger.checks.injection_common import get_baseline_response, injection_gates
+from challenger.checks.injection_common import (
+    endpoint_probe_allowed,
+    get_baseline_response,
+    injection_gates,
+)
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
+from challenger.net.transport import NetworkResponse, Target
 from challenger.verification.refute import apply_outcome, refute_gate
 
 _FILE_READ_XML = (
@@ -58,28 +64,38 @@ class XXECheck(Check):
     name: str = "xxe"
     required: bool = False
 
-    def run(self, ctx: CheckContext) -> CheckResult:
-        cfg = getattr(ctx.config.checks, "xxe", None)
-        gated = injection_gates(ctx, self.name, cfg)
-        if gated is not None:
-            return gated
-
-        baseline, err = get_baseline_response(ctx, self.name)
-        if err is not None:
-            return err
+    def _probe_single_xml_target(
+        self,
+        ctx: CheckContext,
+        target_obj: Target,
+        method: str,
+        baseline: NetworkResponse,
+        *,
+        is_root: bool,
+        explicit_url: str | None = None,
+        observations: list[Observation],
+        findings: list[Finding],
+    ) -> bool:
         baseline_text = baseline.body.decode("utf-8", errors="replace")
         baseline_lower = baseline_text.lower()
 
-        observations: list[Observation] = []
-        findings: list[Finding] = []
+        if is_root:
+            obs_id = f"{ctx.run_id}-obs-xxe-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-xxe"
+            stable_key = "xxe"
+        else:
+            path_slug = (target_obj.path or "/").strip("/").replace("/", "_") or "root"
+            obs_id = f"{ctx.run_id}-obs-xxe-{path_slug}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-xxe-{path_slug}"
+            stable_key = f"xxe_{path_slug}"
 
-        obs_id = f"{ctx.run_id}-obs-xxe-{uuid.uuid4().hex[:6]}"
-        finding_id = f"{ctx.run_id}-find-xxe"
-        stable_key = "xxe"
+        extra_kwargs: dict = {}
+        if explicit_url:
+            extra_kwargs["target_url"] = explicit_url
 
         try:
             probe = ctx.transport.request(
-                "POST", ctx.target, headers=_XML_HEADERS, body=_FILE_READ_XML
+                method, target_obj, headers=_XML_HEADERS, body=_FILE_READ_XML
             )
         except Exception as exc:
             err_obs = Observation(
@@ -87,7 +103,7 @@ class XXECheck(Check):
                 run_id=ctx.run_id,
                 check=self.name,
                 kind="xxe_probe_error",
-                evidence={"error": str(exc)},
+                evidence={"endpoint": f"{target_obj.origin}{target_obj.path}", "error": str(exc)},
                 timestamp=ctx.current_iso_timestamp,
             )
             observations.append(err_obs)
@@ -100,7 +116,7 @@ class XXECheck(Check):
                     observation_ids=[obs_id],
                 )
             )
-            return CheckResult(observations=observations, findings=findings)
+            return False
 
         probe_text = probe.body.decode("utf-8", errors="replace")
         probe_lower = probe_text.lower()
@@ -108,7 +124,7 @@ class XXECheck(Check):
         soft404 = ctx.get_soft404_baseline()
         is_soft404 = (
             soft404 is not None
-            and soft404.matches_response(probe.status_code, probe.body, probed_path=ctx.target.path)
+            and soft404.matches_response(probe.status_code, probe.body, probed_path=target_obj.path)
         )
 
         marker_hit = (
@@ -134,14 +150,14 @@ class XXECheck(Check):
             target_sig = marker_hit if marker_hit is not None else entity_error
             try:
                 neutral_resp = ctx.transport.request(
-                    "POST", ctx.target, headers=_XML_HEADERS, body=_NEUTRAL_XML
+                    method, target_obj, headers=_XML_HEADERS, body=_NEUTRAL_XML
                 )
                 neutral_lower = neutral_resp.body.decode("utf-8", errors="replace").lower()
                 if target_sig and target_sig in neutral_lower:
                     neutral_reproduced = True
             except Exception:
                 pass
-            if not neutral_reproduced:
+            if not neutral_reproduced and is_root:
                 refute_outcome = refute_gate(
                     ctx,
                     param=None,
@@ -151,6 +167,7 @@ class XXECheck(Check):
                 )
 
         evidence = {
+            "endpoint": explicit_url or f"{ctx.target.origin}{ctx.target.path}",
             "file_marker_detected": marker_hit is not None,
             "entity_error_signature": entity_error,
             "probe_status": probe.status_code,
@@ -190,6 +207,7 @@ class XXECheck(Check):
                     rule_id="xxe_external_entity",
                     target_origin=ctx.target.origin,
                     stable_key=stable_key,
+                    **extra_kwargs,
                 )
             )
         elif marker_hit is not None:
@@ -221,6 +239,7 @@ class XXECheck(Check):
                     rule_id="xxe_external_entity",
                     target_origin=ctx.target.origin,
                     stable_key=stable_key,
+                    **extra_kwargs,
                 )
             )
         elif entity_error is not None:
@@ -252,6 +271,7 @@ class XXECheck(Check):
                     rule_id="xxe_external_entity",
                     target_origin=ctx.target.origin,
                     stable_key=stable_key,
+                    **extra_kwargs,
                 )
             )
         else:
@@ -274,7 +294,71 @@ class XXECheck(Check):
                     rule_id="xxe_external_entity",
                     target_origin=ctx.target.origin,
                     stable_key=stable_key,
+                    **extra_kwargs,
                 )
             )
+        return True
+
+    def run(self, ctx: CheckContext) -> CheckResult:
+        cfg = getattr(ctx.config.checks, "xxe", None)
+        gated = injection_gates(ctx, self.name, cfg)
+        if gated is not None:
+            return gated
+
+        baseline, err = get_baseline_response(ctx, self.name)
+        if err is not None:
+            return err
+
+        observations: list[Observation] = []
+        findings: list[Finding] = []
+
+        root_ok = self._probe_single_xml_target(
+            ctx,
+            ctx.target,
+            "POST",
+            baseline,
+            is_root=True,
+            observations=observations,
+            findings=findings,
+        )
+        if not root_ok and not getattr(ctx, "endpoints", None):
+            return CheckResult(observations=observations, findings=findings)
+
+        if getattr(ctx.config.checks, "allow_state_changing_probes", False):
+            seen_paths: set[str] = {ctx.target.path or "/"}
+            for ep in getattr(ctx, "endpoints", ()) or ():
+                if "xml" not in (getattr(ep, "content_type", "") or "").lower():
+                    continue
+                if not endpoint_probe_allowed(ep, ctx.config):
+                    continue
+                parsed = urllib.parse.urlsplit(ep.url)
+                ep_path = parsed.path or "/"
+                if ep_path in seen_paths:
+                    continue
+                seen_paths.add(ep_path)
+                ep_target = Target(
+                    scheme=parsed.scheme or ctx.target.scheme,
+                    hostname=parsed.hostname or ctx.target.hostname,
+                    port=parsed.port or ctx.target.port,
+                    path=ep_path,
+                    query=parsed.query,
+                )
+                ep_method = (getattr(ep, "method", None) or "POST").upper()
+                try:
+                    ep_base = ctx.transport.request(
+                        ep_method, ep_target, headers=_XML_HEADERS, body=_NEUTRAL_XML
+                    )
+                except Exception:
+                    ep_base = baseline
+                self._probe_single_xml_target(
+                    ctx,
+                    ep_target,
+                    ep_method,
+                    ep_base,
+                    is_root=False,
+                    explicit_url=ep.url,
+                    observations=observations,
+                    findings=findings,
+                )
 
         return CheckResult(observations=observations, findings=findings)
