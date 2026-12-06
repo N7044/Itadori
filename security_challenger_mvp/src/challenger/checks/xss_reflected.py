@@ -3,6 +3,16 @@ import urllib.parse
 import uuid
 
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
+from challenger.checks.injection_common import (
+    injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    is_root_query_point,
+    point_default_value,
+    slug_for_point,
+)
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 from challenger.net.transport import Target
 
@@ -60,59 +70,29 @@ class XSSReflectedCheck(Check):
         return before.rfind("<") > before.rfind(">") and before.rfind("<") != -1
 
     def run(self, ctx: CheckContext) -> CheckResult:
-        if not getattr(ctx.config.checks, "xss", None) or not ctx.config.checks.xss.enabled:
-            return CheckResult()
+        cfg = getattr(ctx.config.checks, "xss", None)
+        gated = injection_gates(ctx, self.name, cfg)
+        if gated is not None:
+            return gated
 
-        if not ctx.config.authorization.acknowledged:
-            return CheckResult(
-                findings=[
-                    make_error_finding(
-                        ctx,
-                        check_name=self.name,
-                        reason_code="authorization_required",
-                        message="Active injection testing requires explicit authorization.acknowledged=true",
-                    )
-                ]
-            )
-
-        if ctx.transport is None:
-            return CheckResult(
-                findings=[
-                    make_error_finding(
-                        ctx,
-                        check_name=self.name,
-                        reason_code="transport_unavailable",
-                        message="Transport not provided in check context",
-                    )
-                ]
-            )
-
-        # 1. Identify candidate parameters
-        candidate_params: list[str] = []
-        if ctx.target.query:
-            qsl = urllib.parse.parse_qsl(ctx.target.query, keep_blank_values=True)
-            for k, _ in qsl:
-                if k not in candidate_params:
-                    candidate_params.append(k)
-
-        config_params = getattr(ctx.config.checks.xss, "parameters", None) or []
-        for p in config_params:
-            if p not in candidate_params:
-                candidate_params.append(p)
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart"),
+        )
 
         observations: list[Observation] = []
         findings: list[Finding] = []
 
-        stored_enabled = getattr(ctx.config.checks.xss, "stored_check_enabled", False)
-        form_ep = getattr(ctx.config.checks.xss, "stored_form_endpoint", None)
-        readback_url = getattr(ctx.config.checks.xss, "stored_readback_url", None)
+        stored_enabled = getattr(cfg, "stored_check_enabled", False)
+        form_ep = getattr(cfg, "stored_form_endpoint", None)
+        readback_url = getattr(cfg, "stored_readback_url", None)
 
-        if not candidate_params and not (stored_enabled and form_ep and readback_url):
-            # No parameters and no stored XSS configured
+        if not points and not (stored_enabled and form_ep and readback_url):
             return CheckResult()
 
-        # 2. Baseline request verification (if reflected candidate params present)
-        if candidate_params:
+        # 2. Baseline request verification (when reflected candidate points present)
+        if points:
             baseline_resp = ctx.response
             if baseline_resp is None:
                 try:
@@ -129,23 +109,30 @@ class XSSReflectedCheck(Check):
                         ]
                     )
 
-        # 3. Probe each parameter with an inert marker
-        for param in candidate_params:
+        # 3. Probe each (endpoint, location, param) with an inert marker
+        for endpoint, location, param in points:
             token = uuid.uuid4().hex[:8]
             marker = f"<challenger-xss-{token}>"
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
 
-            probe_target = self._build_probe_target(ctx, param, marker)
+            def _send_xss(val: str):
+                if is_root_query_point(ctx, endpoint, location):
+                    return ctx.transport.request("GET", self._build_probe_target(ctx, param, val))
+                return send_probe(ctx, endpoint, location, param, val)
 
             try:
-                probe_resp = ctx.transport.request("GET", probe_target)
+                probe_resp = _send_xss(marker)
             except Exception as exc:
                 err_obs = Observation(
-                    id=f"{ctx.run_id}-obs-xss-{param}-{uuid.uuid4().hex[:6]}",
+                    id=f"{ctx.run_id}-obs-xss-{tag}-{uuid.uuid4().hex[:6]}",
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="xss_probe_error",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "error": str(exc),
                     },
                     timestamp=ctx.current_iso_timestamp,
@@ -156,7 +143,7 @@ class XSSReflectedCheck(Check):
                         ctx,
                         check_name=self.name,
                         reason_code="probe_request_failed",
-                        message=f"XSS probe for parameter '{param}' failed: {exc}",
+                        message=f"XSS probe for {location} parameter '{param}' failed: {exc}",
                         observation_ids=[err_obs.id],
                     )
                 )
@@ -171,9 +158,9 @@ class XSSReflectedCheck(Check):
                 html.escape(marker),
             ]
 
-            obs_id = f"{ctx.run_id}-obs-xss-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-xss-{param}"
-            stable_key = f"xss_{param}"
+            obs_id = f"{ctx.run_id}-obs-xss-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-xss-{tag}"
+            stable_key = f"xss_{skey_suffix}"
 
             # Content-type evaluation: only text/html and application/xhtml+xml can be confirmed
             ct_headers = probe_resp.get_all("content-type")
@@ -187,7 +174,6 @@ class XSSReflectedCheck(Check):
                 snippet = body_text[snip_start:snip_end][:200]
 
                 if not is_html_content_type:
-                    # Non-HTML content type (e.g. application/json, text/plain) cannot be confirmed
                     obs = Observation(
                         id=obs_id,
                         run_id=ctx.run_id,
@@ -195,6 +181,8 @@ class XSSReflectedCheck(Check):
                         kind="xss_non_html_reflection",
                         evidence={
                             "parameter": param,
+                            "location": location,
+                            "endpoint": endpoint.url,
                             "marker": marker,
                             "content_type": ct_raw,
                             "surrounding_snippet": snippet,
@@ -212,7 +200,7 @@ class XSSReflectedCheck(Check):
                             severity=None,
                             confidence=Confidence.high,
                             rationale=(
-                                f"Inert probe marker for parameter '{param}' was reflected in non-HTML response "
+                                f"Inert probe marker for {location} parameter '{param}' was reflected in non-HTML response "
                                 f"({ct_raw or 'missing Content-Type'}); not an executable HTML context. "
                                 f"{self._DISCLAIMER}"
                             ),
@@ -223,14 +211,13 @@ class XSSReflectedCheck(Check):
                             rule_id="xss_reflected",
                             target_origin=ctx.target.origin,
                             stable_key=stable_key,
+                            **extra_finding_kwargs,
                         )
                     )
                 else:
-                    # Unescaped reflection detected in HTML context
                     before = body_text[:idx].lower()
                     disclaimer = self._DISCLAIMER
 
-                    # Context classification
                     last_script_open = before.rfind("<script")
                     last_script_close = before.rfind("</script")
 
@@ -238,7 +225,7 @@ class XSSReflectedCheck(Check):
                         context = "script"
                         severity = Severity.high
                         rationale = (
-                            f"Inert probe marker for parameter '{param}' reflected unescaped inside executable "
+                            f"Inert probe marker for {location} parameter '{param}' reflected unescaped inside executable "
                             f"script context. {disclaimer}"
                         )
                     else:
@@ -248,14 +235,14 @@ class XSSReflectedCheck(Check):
                             context = "attribute"
                             severity = Severity.medium
                             rationale = (
-                                f"Inert probe marker for parameter '{param}' reflected unescaped inside HTML "
+                                f"Inert probe marker for {location} parameter '{param}' reflected unescaped inside HTML "
                                 f"attribute/tag context. {disclaimer}"
                             )
                         else:
                             context = "html"
                             severity = Severity.medium
                             rationale = (
-                                f"Inert probe marker for parameter '{param}' reflected unescaped in HTML body "
+                                f"Inert probe marker for {location} parameter '{param}' reflected unescaped in HTML body "
                                 f"context. {disclaimer}"
                             )
 
@@ -266,6 +253,8 @@ class XSSReflectedCheck(Check):
                         kind="xss_reflection_detected",
                         evidence={
                             "parameter": param,
+                            "location": location,
+                            "endpoint": endpoint.url,
                             "marker": marker,
                             "context": context,
                             "content_type": ct_raw,
@@ -275,42 +264,55 @@ class XSSReflectedCheck(Check):
                     )
                     observations.append(obs)
 
-                    # Optional unified verification: refute-vote protocol.
                     final_status = FindingStatus.confirmed
                     final_reason = "xss_marker_reflected"
                     final_rationale = rationale
                     verification_cfg = getattr(ctx.config, "verification", None)
                     if verification_cfg is not None and verification_cfg.refute_votes_enabled:
-                        from challenger.verification import RefuteVerdict, run_refute_votes
+                        if is_root_query_point(ctx, endpoint, location):
+                            from challenger.verification import RefuteVerdict, run_refute_votes
 
-                        outcome = run_refute_votes(
-                            ctx,
-                            param=param,
-                            signal_fn=lambda r: marker in r.body.decode("utf-8", errors="replace"),
-                            retries=verification_cfg.retries,
-                            backoff_seconds=verification_cfg.backoff_seconds,
-                        )
-                        obs.evidence["refute_votes"] = [
-                            {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
-                            for v in outcome.votes
-                        ]
-                        if outcome.verdict is RefuteVerdict.REFUTED:
-                            final_status = FindingStatus.rejected
-                            severity = None
-                            final_reason = "xss_refute_vote_reproduced"
-                            final_rationale = (
-                                f"Marker reflection for parameter '{param}' was refuted: the endpoint "
-                                "reproduces the signal for inert/canary values, so reflection is not "
-                                "proof of injection."
+                            outcome = run_refute_votes(
+                                ctx,
+                                param=param,
+                                signal_fn=lambda r: marker in r.body.decode("utf-8", errors="replace"),
+                                retries=verification_cfg.retries,
+                                backoff_seconds=verification_cfg.backoff_seconds,
                             )
-                        elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
-                            final_status = FindingStatus.inconclusive
-                            severity = None
-                            final_reason = "xss_target_unhealthy"
-                            final_rationale = (
-                                f"Marker reflection for parameter '{param}' could not be verified: "
-                                "target became unhealthy during refute-vote baseline repeat."
-                            )
+                            obs.evidence["refute_votes"] = [
+                                {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
+                                for v in outcome.votes
+                            ]
+                            if outcome.verdict is RefuteVerdict.REFUTED:
+                                final_status = FindingStatus.rejected
+                                severity = None
+                                final_reason = "xss_refute_vote_reproduced"
+                                final_rationale = (
+                                    f"Marker reflection for parameter '{param}' was refuted: the endpoint "
+                                    "reproduces the signal for inert/canary values, so reflection is not "
+                                    "proof of injection."
+                                )
+                            elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
+                                final_status = FindingStatus.inconclusive
+                                severity = None
+                                final_reason = "xss_target_unhealthy"
+                                final_rationale = (
+                                    f"Marker reflection for parameter '{param}' could not be verified: "
+                                    "target became unhealthy during refute-vote baseline repeat."
+                                )
+                        else:
+                            try:
+                                benign_val = point_default_value(ctx, endpoint, location, param) or "challenger_benign_val"
+                                b_resp = _send_xss(benign_val)
+                                if marker in b_resp.body.decode("utf-8", errors="replace"):
+                                    final_status = FindingStatus.rejected
+                                    severity = None
+                                    final_reason = "xss_refute_vote_reproduced"
+                                    final_rationale = (
+                                        f"Marker reflection for {location} parameter '{param}' reproduced on benign control."
+                                    )
+                            except Exception:
+                                pass
 
                     findings.append(
                         Finding(
@@ -328,15 +330,14 @@ class XSSReflectedCheck(Check):
                             rule_id="xss_reflected",
                             target_origin=ctx.target.origin,
                             stable_key=stable_key,
+                            **extra_finding_kwargs,
                         )
                     )
             else:
-                # Marker not reflected unescaped. Check if escaped or absent.
                 is_escaped = any(ev in body_text for ev in escaped_variants) or (
                     token in body_text and marker not in body_text
                 )
 
-                # Attribute-context breakout probe when token appears escaped inside an HTML tag
                 attr_confirmed_finding: Finding | None = None
                 if is_escaped and is_html_content_type and token in body_text:
                     tok_idx = body_text.find(token)
@@ -346,9 +347,7 @@ class XSSReflectedCheck(Check):
                             f"' data-ch-xss='{token}",
                         ):
                             try:
-                                attr_resp = ctx.transport.request(
-                                    "GET", self._build_probe_target(ctx, param, attr_probe)
-                                )
+                                attr_resp = _send_xss(attr_probe)
                             except Exception:
                                 continue
                             attr_ct_hdrs = attr_resp.get_all("content-type")
@@ -366,6 +365,8 @@ class XSSReflectedCheck(Check):
                                     kind="xss_reflection_detected",
                                     evidence={
                                         "parameter": param,
+                                        "location": location,
+                                        "endpoint": endpoint.url,
                                         "marker": attr_probe,
                                         "context": "attribute",
                                         "content_type": attr_ct,
@@ -378,32 +379,33 @@ class XSSReflectedCheck(Check):
                                 severity = Severity.medium
                                 final_reason = "xss_attribute_context_reflection"
                                 final_rationale = (
-                                    f"Inert attribute-context probe for parameter '{param}' broke out of an "
+                                    f"Inert attribute-context probe for {location} parameter '{param}' broke out of an "
                                     f"HTML attribute via unescaped quote reflection (context=attribute). {self._DISCLAIMER}"
                                 )
                                 verification_cfg = getattr(ctx.config, "verification", None)
                                 if verification_cfg is not None and verification_cfg.refute_votes_enabled:
-                                    from challenger.verification import RefuteVerdict, run_refute_votes
+                                    if is_root_query_point(ctx, endpoint, location):
+                                        from challenger.verification import RefuteVerdict, run_refute_votes
 
-                                    outcome = run_refute_votes(
-                                        ctx,
-                                        param=param,
-                                        signal_fn=lambda r, ap=attr_probe: ap in r.body.decode("utf-8", errors="replace"),
-                                        retries=verification_cfg.retries,
-                                        backoff_seconds=verification_cfg.backoff_seconds,
-                                    )
-                                    obs.evidence["refute_votes"] = [
-                                        {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
-                                        for v in outcome.votes
-                                    ]
-                                    if outcome.verdict is RefuteVerdict.REFUTED:
-                                        final_status = FindingStatus.rejected
-                                        severity = None
-                                        final_reason = "xss_refute_vote_reproduced"
-                                    elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
-                                        final_status = FindingStatus.inconclusive
-                                        severity = None
-                                        final_reason = "xss_target_unhealthy"
+                                        outcome = run_refute_votes(
+                                            ctx,
+                                            param=param,
+                                            signal_fn=lambda r, ap=attr_probe: ap in r.body.decode("utf-8", errors="replace"),
+                                            retries=verification_cfg.retries,
+                                            backoff_seconds=verification_cfg.backoff_seconds,
+                                        )
+                                        obs.evidence["refute_votes"] = [
+                                            {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
+                                            for v in outcome.votes
+                                        ]
+                                        if outcome.verdict is RefuteVerdict.REFUTED:
+                                            final_status = FindingStatus.rejected
+                                            severity = None
+                                            final_reason = "xss_refute_vote_reproduced"
+                                        elif outcome.verdict is RefuteVerdict.INCONCLUSIVE:
+                                            final_status = FindingStatus.inconclusive
+                                            severity = None
+                                            final_reason = "xss_target_unhealthy"
                                 attr_confirmed_finding = Finding(
                                     id=finding_id,
                                     run_id=ctx.run_id,
@@ -419,6 +421,7 @@ class XSSReflectedCheck(Check):
                                     rule_id="xss_reflected",
                                     target_origin=ctx.target.origin,
                                     stable_key=stable_key,
+                                    **extra_finding_kwargs,
                                 )
                                 findings.append(attr_confirmed_finding)
                                 break
@@ -428,9 +431,9 @@ class XSSReflectedCheck(Check):
 
                 reason_code = "xss_marker_escaped" if is_escaped else "xss_marker_not_reflected"
                 rationale = (
-                    f"Probe marker for parameter '{param}' was properly sanitized or escaped in response"
+                    f"Probe marker for {location} parameter '{param}' was properly sanitized or escaped in response"
                     if is_escaped
-                    else f"Probe marker for parameter '{param}' was not reflected in response"
+                    else f"Probe marker for {location} parameter '{param}' was not reflected in response"
                 )
 
                 obs = Observation(
@@ -440,6 +443,8 @@ class XSSReflectedCheck(Check):
                     kind="xss_probe_result",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "marker": marker,
                         "escaped": is_escaped,
                         "reflected": False,
@@ -464,6 +469,7 @@ class XSSReflectedCheck(Check):
                         rule_id="xss_reflected",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 

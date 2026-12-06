@@ -25,12 +25,20 @@ import uuid
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.checks.injection_common import (
     build_probe_target,
-    candidate_params,
     get_baseline_response,
     injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    get_point_baseline,
+    is_root_query_point,
+    refute_point,
+    slug_for_point,
 )
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
-from challenger.verification.refute import apply_outcome, refute_gate
+from challenger.net.transport import NetworkResponse
+from challenger.verification.refute import apply_outcome
 
 # (payload_family, payload, target_file, marker_substrings)
 _PROBES: list[tuple[str, str, str, tuple[str, ...]]] = [
@@ -67,38 +75,82 @@ class LFICheck(Check):
         if gated is not None:
             return gated
 
-        params = candidate_params(ctx, getattr(cfg, "parameters", None))
-        if not params:
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart", "path"),
+        )
+        if not points:
             return CheckResult()
 
         baseline, err = get_baseline_response(ctx, self.name)
         if err is not None:
             return err
-        baseline_text = baseline.body.decode("utf-8", errors="replace")
-        baseline_lower = baseline_text.lower()
 
         observations: list[Observation] = []
         findings: list[Finding] = []
+        baseline_cache: dict[tuple[str, str, str], NetworkResponse] = {}
 
-        for param in params:
-            hit: tuple[str, str, str] | None = None  # (family, target_file, marker_label)
+        for endpoint, location, param in points:
+            ep_base, base_exc = get_point_baseline(
+                ctx, endpoint, location, param, baseline, baseline_cache
+            )
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
+            if ep_base is None:
+                err_obs = Observation(
+                    id=f"{ctx.run_id}-obs-lfi-{tag}-{uuid.uuid4().hex[:6]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="lfi_probe_error",
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(base_exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"LFI baseline for {location} parameter '{param}' failed: {base_exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
+            baseline_lower = ep_base.body.decode("utf-8", errors="replace").lower()
+            hit: tuple[str, str, str] | None = None
+            probe_failed = False
 
             for family, payload, target_file, markers in _PROBES:
-                # Skip payload families whose markers are already in baseline.
                 live_markers = [m for m in markers if m.lower() not in baseline_lower]
                 if not live_markers:
                     continue
 
-                probe_target = build_probe_target(ctx, param, payload)
                 try:
-                    probe_resp = ctx.transport.request("GET", probe_target)
+                    if is_root_query_point(ctx, endpoint, location):
+                        probe_resp = ctx.transport.request(
+                            "GET", build_probe_target(ctx, param, payload)
+                        )
+                    else:
+                        probe_resp = send_probe(ctx, endpoint, location, param, payload)
                 except Exception as exc:
                     err_obs = Observation(
-                        id=f"{ctx.run_id}-obs-lfi-{param}-{uuid.uuid4().hex[:6]}",
+                        id=f"{ctx.run_id}-obs-lfi-{tag}-{uuid.uuid4().hex[:6]}",
                         run_id=ctx.run_id,
                         check=self.name,
                         kind="lfi_probe_error",
-                        evidence={"parameter": param, "error": str(exc)},
+                        evidence={
+                            "parameter": param,
+                            "location": location,
+                            "endpoint": endpoint.url,
+                            "error": str(exc),
+                        },
                         timestamp=ctx.current_iso_timestamp,
                     )
                     observations.append(err_obs)
@@ -107,10 +159,11 @@ class LFICheck(Check):
                             ctx,
                             check_name=self.name,
                             reason_code="probe_request_failed",
-                            message=f"LFI probe for parameter '{param}' failed: {exc}",
+                            message=f"LFI probe for {location} parameter '{param}' failed: {exc}",
                             observation_ids=[err_obs.id],
                         )
                     )
+                    probe_failed = True
                     break
 
                 probe_text = probe_resp.body.decode("utf-8", errors="replace")
@@ -123,9 +176,12 @@ class LFICheck(Check):
                 if hit is not None:
                     break
 
-            obs_id = f"{ctx.run_id}-obs-lfi-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-lfi-{param}"
-            stable_key = f"lfi_{param}"
+            if probe_failed and hit is None:
+                continue
+
+            obs_id = f"{ctx.run_id}-obs-lfi-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-lfi-{tag}"
+            stable_key = f"lfi_{skey_suffix}"
 
             if hit is not None:
                 family, target_file, marker_label = hit
@@ -136,6 +192,8 @@ class LFICheck(Check):
                     kind="lfi_file_marker_detected",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "payload_family": family,
                         "target_file": target_file,
                         "marker": marker_label,
@@ -149,19 +207,28 @@ class LFICheck(Check):
                 severity = Severity.high
                 reason_code = "lfi_file_marker_detected"
                 rationale = (
-                    f"Path traversal probe in parameter '{param}' (family: {family}) returned "
+                    f"Path traversal probe in {location} parameter '{param}' (family: {family}) returned "
                     f"content of '{target_file}' (marker: {marker_label}), absent from baseline. "
                     "Read-only proof of local file inclusion; no file contents were stored. (CWE-22)"
                 )
-                outcome = refute_gate(
+                outcome, benign_reproduced = refute_point(
                     ctx,
-                    param=param,
-                    signal_fn=lambda r: any(
+                    endpoint,
+                    location,
+                    param,
+                    signal_fn=lambda r, hm=hit_markers: any(
                         m.lower() in r.body.decode("utf-8", errors="replace").lower()
-                        for m in hit_markers
+                        for m in hm
                     ),
                 )
-                if outcome is not None:
+                if benign_reproduced:
+                    status = FindingStatus.rejected
+                    severity = None
+                    reason_code = "lfi_benign_reproduced"
+                    rationale = (
+                        f"File marker reproduced on benign control input for {location} parameter '{param}'; LFI refuted."
+                    )
+                elif outcome is not None:
                     obs.evidence["refute_votes"] = [
                         {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
                         for v in outcome.votes
@@ -186,6 +253,7 @@ class LFICheck(Check):
                         rule_id="lfi_file_content_disclosure",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             else:
@@ -194,7 +262,11 @@ class LFICheck(Check):
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="lfi_no_file_marker",
-                    evidence={"parameter": param},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(obs)
@@ -207,7 +279,7 @@ class LFICheck(Check):
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            f"No known file-content markers observed for parameter '{param}' across all "
+                            f"No known file-content markers observed for {location} parameter '{param}' across all "
                             "traversal payload families; this does not show the parameter is safe."
                         ),
                         verification_predicate="known_file_marker_in_response == False",
@@ -217,6 +289,7 @@ class LFICheck(Check):
                         rule_id="lfi_file_content_disclosure",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 

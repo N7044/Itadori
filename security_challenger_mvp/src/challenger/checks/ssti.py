@@ -30,12 +30,20 @@ import uuid
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.checks.injection_common import (
     build_probe_target,
-    candidate_params,
     get_baseline_response,
     injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    get_point_baseline,
+    is_root_query_point,
+    refute_point,
+    slug_for_point,
 )
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
-from challenger.verification.refute import apply_outcome, refute_gate
+from challenger.net.transport import NetworkResponse
+from challenger.verification.refute import apply_outcome
 
 # (syntax_family, payload, expected_output, confirmation_payload,
 # confirmation_output). Confirmation requires TWO distinct arithmetic pairs to
@@ -84,35 +92,73 @@ class SSTICheck(Check):
         if gated is not None:
             return gated
 
-        params = candidate_params(ctx, getattr(cfg, "parameters", None))
-        if not params:
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart"),
+        )
+        if not points:
             return CheckResult()
 
         baseline, err = get_baseline_response(ctx, self.name)
         if err is not None:
             return err
-        baseline_text = baseline.body.decode("utf-8", errors="replace")
 
         observations: list[Observation] = []
         findings: list[Finding] = []
+        baseline_cache: dict[tuple[str, str, str], NetworkResponse] = {}
 
-        for param in params:
+        for endpoint, location, param in points:
+            ep_base, base_exc = get_point_baseline(
+                ctx, endpoint, location, param, baseline, baseline_cache
+            )
+            if ep_base is None:
+                err_obs = Observation(
+                    id=f"{ctx.run_id}-obs-ssti-{param}-{uuid.uuid4().hex[:6]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="ssti_probe_error",
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(base_exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"SSTI baseline for {location} parameter '{param}' failed: {base_exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
+            baseline_text = ep_base.body.decode("utf-8", errors="replace")
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
+
+            def _send_ssti(val: str) -> NetworkResponse:
+                if is_root_query_point(ctx, endpoint, location):
+                    return ctx.transport.request("GET", build_probe_target(ctx, param, val))
+                return send_probe(ctx, endpoint, location, param, val)
+
             confirmed_family: str | None = None
             confirmed_payload: str | None = None
             confirmed_expected: tuple[str, str] | None = None
 
             for family, payload, expected, confirm_payload, confirm_expected in _ARITHMETIC_PROBES:
-                # Honesty gate: neither expected result may already appear in
-                # the baseline, otherwise the reflection proves nothing.
                 if _contains_result(baseline_text, expected) or _contains_result(
                     baseline_text, confirm_expected
                 ):
                     continue
 
                 try:
-                    probe_resp = ctx.transport.request(
-                        "GET", build_probe_target(ctx, param, payload)
-                    )
+                    probe_resp = _send_ssti(payload)
                     probe_text = probe_resp.body.decode("utf-8", errors="replace")
                     first_evaluated = (
                         _contains_result(probe_text, expected)
@@ -120,20 +166,20 @@ class SSTICheck(Check):
                     )
                     if not first_evaluated:
                         continue
-                    # Second distinct arithmetic pair: random page content can
-                    # collide with ONE expected number, but not with two
-                    # different computed results from two different payloads.
-                    confirm_resp = ctx.transport.request(
-                        "GET", build_probe_target(ctx, param, confirm_payload)
-                    )
+                    confirm_resp = _send_ssti(confirm_payload)
                     confirm_text = confirm_resp.body.decode("utf-8", errors="replace")
                 except Exception as exc:
                     err_obs = Observation(
-                        id=f"{ctx.run_id}-obs-ssti-{param}-{uuid.uuid4().hex[:6]}",
+                        id=f"{ctx.run_id}-obs-ssti-{tag}-{uuid.uuid4().hex[:6]}",
                         run_id=ctx.run_id,
                         check=self.name,
                         kind="ssti_probe_error",
-                        evidence={"parameter": param, "error": str(exc)},
+                        evidence={
+                            "parameter": param,
+                            "location": location,
+                            "endpoint": endpoint.url,
+                            "error": str(exc),
+                        },
                         timestamp=ctx.current_iso_timestamp,
                     )
                     observations.append(err_obs)
@@ -142,7 +188,7 @@ class SSTICheck(Check):
                             ctx,
                             check_name=self.name,
                             reason_code="probe_request_failed",
-                            message=f"SSTI probe for parameter '{param}' failed: {exc}",
+                            message=f"SSTI probe for {location} parameter '{param}' failed: {exc}",
                             observation_ids=[err_obs.id],
                         )
                     )
@@ -157,23 +203,20 @@ class SSTICheck(Check):
                     confirmed_expected = (expected, confirm_expected)
                     break
 
-            obs_id = f"{ctx.run_id}-obs-ssti-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-ssti-{param}"
-            stable_key = f"ssti_{param}"
+            obs_id = f"{ctx.run_id}-obs-ssti-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-ssti-{tag}"
+            stable_key = f"ssti_{skey_suffix}"
 
             if confirmed_family is not None:
                 assert confirmed_expected is not None
                 expected, confirm_expected = confirmed_expected
-                # Optional engine discrimination (double-brace family only).
                 engine_hint: str | None = None
                 if confirmed_family == "double_brace":
                     for dpayload, jinja_out, twig_out, _label in _ENGINE_DISCRIMINATORS:
                         if _contains_result(baseline_text, jinja_out):
                             continue
                         try:
-                            dresp = ctx.transport.request(
-                                "GET", build_probe_target(ctx, param, dpayload)
-                            )
+                            dresp = _send_ssti(dpayload)
                         except Exception:
                             continue
                         dtext = dresp.body.decode("utf-8", errors="replace")
@@ -193,6 +236,8 @@ class SSTICheck(Check):
                     kind="ssti_arithmetic_evaluated",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "syntax_family": confirmed_family,
                         "expected_results": [expected, confirm_expected],
                         "engine_hint": engine_hint,
@@ -202,7 +247,7 @@ class SSTICheck(Check):
                 observations.append(obs)
 
                 rationale = (
-                    f"Template expression probes for parameter '{param}' were evaluated by the server: "
+                    f"Template expression probes for {location} parameter '{param}' were evaluated by the server: "
                     f"two distinct arithmetic payloads ('{confirmed_payload}' family) produced the "
                     f"computed results '{expected}' and '{confirm_expected}' (both absent from baseline, "
                     "boundary-matched as standalone numbers). Server-side template injection is confirmed."
@@ -214,17 +259,25 @@ class SSTICheck(Check):
                 status = FindingStatus.confirmed
                 severity = Severity.high
                 reason_code = "ssti_arithmetic_evaluated"
-                outcome = refute_gate(
+                outcome, benign_reproduced = refute_point(
                     ctx,
-                    param=param,
-                    signal_fn=lambda r: _contains_result(
-                        r.body.decode("utf-8", errors="replace"), expected
-                    )
-                    or _contains_result(
-                        r.body.decode("utf-8", errors="replace"), confirm_expected
+                    endpoint,
+                    location,
+                    param,
+                    signal_fn=lambda r, exp=expected, cexp=confirm_expected: (
+                        _contains_result(r.body.decode("utf-8", errors="replace"), exp)
+                        or _contains_result(r.body.decode("utf-8", errors="replace"), cexp)
                     ),
                 )
-                if outcome is not None:
+                if benign_reproduced:
+                    status = FindingStatus.rejected
+                    severity = None
+                    reason_code = "ssti_benign_reproduced"
+                    rationale = (
+                        f"Expected arithmetic results reproduced on benign control input for "
+                        f"{location} parameter '{param}'; SSTI signal refuted."
+                    )
+                elif outcome is not None:
                     obs.evidence["refute_votes"] = [
                         {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
                         for v in outcome.votes
@@ -249,6 +302,7 @@ class SSTICheck(Check):
                         rule_id="ssti_arithmetic_evaluation",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             else:
@@ -257,7 +311,11 @@ class SSTICheck(Check):
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="ssti_no_evaluation",
-                    evidence={"parameter": param},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(obs)
@@ -270,7 +328,7 @@ class SSTICheck(Check):
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            f"No template expression evaluation observed for parameter '{param}' "
+                            f"No template expression evaluation observed for {location} parameter '{param}' "
                             "across all tested syntax families; this does not show the parameter is safe."
                         ),
                         verification_predicate="arithmetic_expression_evaluated == False",
@@ -280,6 +338,7 @@ class SSTICheck(Check):
                         rule_id="ssti_arithmetic_evaluation",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 

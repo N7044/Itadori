@@ -23,12 +23,21 @@ import uuid
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.checks.injection_common import (
     build_probe_target,
-    candidate_params,
     get_baseline_response,
     injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    endpoint_probe_path,
+    get_point_baseline,
+    is_root_query_point,
+    refute_point,
+    slug_for_point,
 )
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
-from challenger.verification.refute import apply_outcome, refute_gate
+from challenger.net.transport import NetworkResponse
+from challenger.verification.refute import apply_outcome
 
 _XPATH_SIGNATURES: tuple[str, ...] = (
     "xpathexception",
@@ -57,41 +66,41 @@ class XPathInjectionCheck(Check):
         if gated is not None:
             return gated
 
-        params = candidate_params(ctx, getattr(cfg, "parameters", None))
-        if not params:
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart"),
+        )
+        if not points:
             return CheckResult()
 
         baseline, err = get_baseline_response(ctx, self.name)
         if err is not None:
             return err
-        baseline_text = baseline.body.decode("utf-8", errors="replace")
-        baseline_lower = baseline_text.lower()
-        base_status = baseline.status_code
-        base_len = len(baseline.body or b"")
 
+        soft404 = ctx.get_soft404_baseline()
         observations: list[Observation] = []
         findings: list[Finding] = []
+        baseline_cache: dict[tuple[str, str, str], NetworkResponse] = {}
 
-        for param in params:
-            obs_id = f"{ctx.run_id}-obs-xpath-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-xpath-{param}"
-            stable_key = f"xpath_{param}"
-
-            technique: str | None = None
-            detail: dict = {}
-
-            # --- Technique 1: error-based ----------------------------------
-            try:
-                quote_resp = ctx.transport.request(
-                    "GET", build_probe_target(ctx, param, "'")
-                )
-            except Exception as exc:
+        for endpoint, location, param in points:
+            ep_base, base_exc = get_point_baseline(
+                ctx, endpoint, location, param, baseline, baseline_cache
+            )
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
+            if ep_base is None:
                 err_obs = Observation(
-                    id=obs_id,
+                    id=f"{ctx.run_id}-obs-xpath-{tag}-{uuid.uuid4().hex[:6]}",
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="xpath_probe_error",
-                    evidence={"parameter": param, "error": str(exc)},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(base_exc),
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(err_obs)
@@ -100,19 +109,63 @@ class XPathInjectionCheck(Check):
                         ctx,
                         check_name=self.name,
                         reason_code="probe_request_failed",
-                        message=f"XPath probe for '{param}' failed: {exc}",
+                        message=f"XPath baseline for {location} parameter '{param}' failed: {base_exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
+            baseline_lower = ep_base.body.decode("utf-8", errors="replace").lower()
+            base_status = ep_base.status_code
+            base_len = len(ep_base.body or b"")
+            probe_path = endpoint_probe_path(ctx, endpoint)
+
+            def _send_xpath(val: str) -> NetworkResponse:
+                if is_root_query_point(ctx, endpoint, location):
+                    return ctx.transport.request("GET", build_probe_target(ctx, param, val))
+                return send_probe(ctx, endpoint, location, param, val)
+
+            obs_id = f"{ctx.run_id}-obs-xpath-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-xpath-{tag}"
+            stable_key = f"xpath_{skey_suffix}"
+
+            technique: str | None = None
+            detail: dict = {}
+
+            # --- Technique 1: error-based ----------------------------------
+            try:
+                quote_resp = _send_xpath("'")
+            except Exception as exc:
+                err_obs = Observation(
+                    id=obs_id,
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="xpath_probe_error",
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"XPath probe for {location} parameter '{param}' failed: {exc}",
                         observation_ids=[obs_id],
                     )
                 )
                 continue
 
-            soft404 = ctx.get_soft404_baseline()
-
             probe_lower = quote_resp.body.decode("utf-8", errors="replace").lower()
             quote_is_soft404 = (
                 soft404 is not None
                 and soft404.matches_response(
-                    quote_resp.status_code, quote_resp.body, probed_path=ctx.target.path
+                    quote_resp.status_code, quote_resp.body, probed_path=probe_path
                 )
             )
             new_sig = (
@@ -130,11 +183,9 @@ class XPathInjectionCheck(Check):
             # --- Technique 2: boolean differential -------------------------
             resp_false = None
             if technique is None:
-                true_target = build_probe_target(ctx, param, "' or '1'='1")
-                false_target = build_probe_target(ctx, param, "' or '1'='2")
                 try:
-                    resp_true = ctx.transport.request("GET", true_target)
-                    resp_false = ctx.transport.request("GET", false_target)
+                    resp_true = _send_xpath("' or '1'='1")
+                    resp_false = _send_xpath("' or '1'='2")
                 except Exception:
                     resp_true = resp_false = None
 
@@ -144,10 +195,10 @@ class XPathInjectionCheck(Check):
                     and not (
                         soft404 is not None
                         and soft404.matches_response(
-                            resp_true.status_code, resp_true.body, probed_path=ctx.target.path
+                            resp_true.status_code, resp_true.body, probed_path=probe_path
                         )
                         and soft404.matches_response(
-                            resp_false.status_code, resp_false.body, probed_path=ctx.target.path
+                            resp_false.status_code, resp_false.body, probed_path=probe_path
                         )
                     )
                 ):
@@ -172,25 +223,37 @@ class XPathInjectionCheck(Check):
                         }
 
             refute_outcome = None
+            benign_reproduced = False
             if technique == "error_signature":
                 sig = detail["matched_signature"]
-                refute_outcome = refute_gate(
+                refute_outcome, benign_reproduced = refute_point(
                     ctx,
-                    param=param,
+                    endpoint,
+                    location,
+                    param,
                     signal_fn=lambda r, s=sig: s in r.body.decode("utf-8", errors="replace").lower(),
                 )
             elif technique == "boolean_differential" and resp_false is not None:
                 false_status = resp_false.status_code
-                refute_outcome = refute_gate(
+                refute_outcome, benign_reproduced = refute_point(
                     ctx,
-                    param=param,
+                    endpoint,
+                    location,
+                    param,
                     signal_fn=lambda r, fs=false_status: (
                         (r.status_code >= 400 and r.status_code == fs)
                         or any(s in r.body.decode("utf-8", errors="replace").lower() for s in _XPATH_SIGNATURES)
                     ),
                 )
 
-            evidence = {"parameter": param, "technique": technique, **detail}
+            evidence = {
+                "parameter": param,
+                "location": location,
+                "endpoint": endpoint.url,
+                "technique": technique,
+                "benign_reproduced": benign_reproduced,
+                **detail,
+            }
             if refute_outcome is not None:
                 evidence["refute_votes"] = refute_outcome.to_evidence()
 
@@ -204,13 +267,35 @@ class XPathInjectionCheck(Check):
             )
             observations.append(obs)
 
-            if technique == "error_signature":
+            if technique in ("error_signature", "boolean_differential") and benign_reproduced:
+                findings.append(
+                    Finding(
+                        id=finding_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        status=FindingStatus.rejected,
+                        severity=None,
+                        confidence=Confidence.high,
+                        rationale=(
+                            f"Parameter '{param}' ({location}): benign control reproduced XPath signal; finding refuted."
+                        ),
+                        verification_predicate="xpath_injection_evidence == False",
+                        observation_ids=[obs_id],
+                        reason_code="xpath_benign_reproduced",
+                        timestamp=ctx.current_iso_timestamp,
+                        rule_id="xpath_error_injection",
+                        target_origin=ctx.target.origin,
+                        stable_key=stable_key,
+                        **extra_finding_kwargs,
+                    )
+                )
+            elif technique == "error_signature":
                 status, severity, reason_code, rationale = apply_outcome(
                     FindingStatus.candidate,
                     None,
                     "xpath_error_signature",
                     (
-                        f"Parameter '{param}' produced an XPath evaluator error signature "
+                        f"Parameter '{param}' ({location}) produced an XPath evaluator error signature "
                         f"('{detail['matched_signature']}') absent from baseline upon a syntax probe. "
                         "Error signature alone is treated as a candidate signal pending boolean "
                         "differential confirmation. (CWE-643)"
@@ -233,6 +318,7 @@ class XPathInjectionCheck(Check):
                         rule_id="xpath_error_injection",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             elif technique == "boolean_differential":
@@ -241,7 +327,7 @@ class XPathInjectionCheck(Check):
                     Severity.medium,
                     "xpath_boolean_differential",
                     (
-                        f"Parameter '{param}' showed a significant response differential between "
+                        f"Parameter '{param}' ({location}) showed a significant response differential between "
                         "XPath true (' or '1'='1) and false (' or '1'='2) comparison probes while "
                         "the true probe matched baseline. Read-only literals only. (CWE-643)"
                     ),
@@ -263,6 +349,7 @@ class XPathInjectionCheck(Check):
                         rule_id="xpath_error_injection",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             else:
@@ -275,7 +362,7 @@ class XPathInjectionCheck(Check):
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            f"No XPath error signature or boolean differential observed for parameter "
+                            f"No XPath error signature or boolean differential observed for {location} parameter "
                             f"'{param}'; this does not show the parameter is safe."
                         ),
                         verification_predicate="xpath_injection_evidence == False",
@@ -285,6 +372,7 @@ class XPathInjectionCheck(Check):
                         rule_id="xpath_error_injection",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 
