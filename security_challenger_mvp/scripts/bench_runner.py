@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
-import os
 from pathlib import Path
 import select
 import socket
@@ -148,8 +147,6 @@ def main(argv: list[str] | None = None) -> int:
         cert_path, key_path = pki._write_cert_key("localhost", leaf_cert, leaf_key)
 
         bridge = _LocalTLSBridge("127.0.0.1", args.port, cert_path, key_path)
-        prev_ssl_cert_file = os.environ.get("SSL_CERT_FILE")
-        os.environ["SSL_CERT_FILE"] = str(pki.ca_cert_path)
 
         try:
             tls_port = bridge.port
@@ -179,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
             cfg = AppConfig.model_validate(raw)
 
             resolver = FakeResolver({"localhost": ["127.0.0.1"]})
+            # Scope the lab CA strictly to PinnedTransport so outbound NVD/KEV
+            # intel HTTPS calls still trust the system/certifi CA bundle.
             transport = PinnedTransport(
                 cfg,
                 resolver=resolver,
@@ -189,10 +188,6 @@ def main(argv: list[str] | None = None) -> int:
             report = run_scan(cfg, transport=transport)
             elapsed = round(time.monotonic() - t0, 2)
         finally:
-            if prev_ssl_cert_file is None:
-                os.environ.pop("SSL_CERT_FILE", None)
-            else:
-                os.environ["SSL_CERT_FILE"] = prev_ssl_cert_file
             bridge.close()
 
     storage = Storage(args.out_dir / "scans.sqlite3", storage_directory=args.out_dir)

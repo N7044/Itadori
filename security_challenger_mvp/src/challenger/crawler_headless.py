@@ -334,8 +334,16 @@ def crawl_headless(
             page = context.new_page()
             page.route("**/*", _route_handler)
             xhr_requests: list[tuple[str, str, list[str], str | None, dict[str, Any]]] = []
+            script_urls: list[str] = []
+            seen_script_urls: set[str] = set()
 
             def _record_xhr(req: Any) -> None:
+                if req.resource_type == "script":
+                    s_url = getattr(req, "url", None)
+                    if s_url and s_url not in seen_script_urls:
+                        seen_script_urls.add(s_url)
+                        script_urls.append(s_url)
+                    return
                 if req.resource_type not in ("xhr", "fetch"):
                     return
                 param_names: list[str] = []
@@ -476,10 +484,17 @@ def crawl_headless(
                     except Exception as exc:
                         record_crawler_warning(warnings, final_url, exc, "headless_forms")
 
-                if depth < max_depth:
-                    try:
-                        extractor = HTMLLinkExtractor(final_url)
-                        extractor.feed(html_text)
+                try:
+                    extractor = HTMLLinkExtractor(final_url)
+                    extractor.feed(html_text)
+                    for script_url in extractor.script_srcs:
+                        ok_s, _ = is_in_scope_and_same_origin(
+                            script_url, seed_target, config, same_host_only=same_host_only
+                        )
+                        if ok_s and script_url not in seen_script_urls:
+                            seen_script_urls.add(script_url)
+                            script_urls.append(script_url)
+                    if depth < max_depth:
                         for candidate in extractor.links:
                             if candidate in visited:
                                 continue
@@ -490,8 +505,8 @@ def crawl_headless(
                             if ok and next_target is not None:
                                 if len(visited) + len(queue) < max_pages * 5:
                                     queue.append((candidate, depth + 1))
-                    except Exception as exc:
-                        record_crawler_warning(warnings, final_url, exc, "headless_link_extract")
+                except Exception as exc:
+                    record_crawler_warning(warnings, final_url, exc, "headless_link_extract")
 
             # XHR/fetch endpoints the app called while rendering (SPA surface).
             for endpoint, req_method, req_params, req_ct, req_defaults in xhr_requests:
@@ -530,5 +545,6 @@ def crawl_headless(
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
         auth_session=auth_session,
+        script_urls=script_urls,
         warnings=warnings,
     )

@@ -2,7 +2,7 @@ id: werkzeug-console-exposure
 info:
   name: Exposed Werkzeug interactive debug console
   severity: critical
-  description: Flask/Werkzeug interactive Python debugger console is accessible publicly.
+  description: Flask/Werkzeug interactive Python debugger console is accessible publicly (critical when unlocked / EVALEX_TRUSTED=true; downgraded to medium when PIN-locked via Console Locked / EVALEX_TRUSTED=false).
   tags:
   - debug
   - rce-surface

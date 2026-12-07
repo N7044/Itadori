@@ -19,6 +19,7 @@ inconclusive — some APIs legitimately scope responses per caller.
 from __future__ import annotations
 
 import difflib
+import json
 import re
 import urllib.parse
 import uuid
@@ -29,6 +30,20 @@ from challenger.net.transport import Target
 
 _SIMILARITY_THRESHOLD = 0.9
 _TEMPLATE_PARAM_RE = re.compile(r"\{[^}]+\}")
+_STATIC_ASSET_EXTS = (
+    ".css", ".js", ".mjs", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+    ".webp", ".avif", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".map",
+    ".xml", ".txt", ".pdf", ".zip",
+)
+_NON_OBJECT_PATHS = frozenset({
+    "/", "/login", "/signin", "/logout", "/signout", "/register", "/signup",
+    "/robots.txt", "/sitemap.xml", "/favicon.ico", "/health", "/healthz", "/metrics",
+})
+_NON_OBJECT_PREFIXES = ("/swagger", "/openapi", "/api-docs")
+_IDENTITY_JSON_KEYS = frozenset({
+    "user", "username", "email", "owner", "account", "user_id", "account_id",
+    "owner_id", "sub", "name", "login",
+})
 
 
 def _path_pattern(path_only: str) -> str:
@@ -46,6 +61,94 @@ def _has_numeric_id(path_only: str, query: str) -> bool:
             if v.isdigit() and 0 < int(v) < 10_000_000:
                 return True
     return False
+
+
+def _same_origin(raw_url: str, target: Target) -> bool:
+    p = urllib.parse.urlsplit(raw_url)
+    scheme = (p.scheme or "").lower()
+    host = (p.hostname or "").lower()
+    if not scheme or not host:
+        return False
+    port = p.port or (443 if scheme == "https" else 80 if scheme == "http" else 0)
+    return (scheme, host, port) == (
+        target.scheme.lower(),
+        target.hostname.lower(),
+        target.port,
+    )
+
+
+def _is_excluded_non_id_path(ep_path: str) -> bool:
+    lowered = (ep_path or "/").lower()
+    if lowered in _NON_OBJECT_PATHS:
+        return True
+    if lowered.startswith(_NON_OBJECT_PREFIXES):
+        return True
+    return lowered.endswith(_STATIC_ASSET_EXTS)
+
+
+def _extract_identity_markers(username: str | None) -> list[str]:
+    markers: list[str] = []
+    raw = (username or "").strip().lower()
+    if len(raw) >= 3:
+        markers.append(raw)
+        if "@" in raw:
+            local = raw.split("@", 1)[0].strip()
+            if len(local) >= 3 and local not in markers:
+                markers.append(local)
+    return markers
+
+
+def _collect_json_identity_scalars(obj: object, depth: int = 0) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    if depth > 3:
+        return found
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if kl in _IDENTITY_JSON_KEYS and isinstance(v, (str, int)) and not isinstance(v, bool):
+                sv = str(v).strip().lower()
+                if sv:
+                    found.setdefault(kl, set()).add(sv)
+            elif isinstance(v, (dict, list)):
+                for ck, cvals in _collect_json_identity_scalars(v, depth + 1).items():
+                    found.setdefault(ck, set()).update(cvals)
+    elif isinstance(obj, list):
+        for item in obj[:5]:
+            for ck, cvals in _collect_json_identity_scalars(item, depth + 1).items():
+                found.setdefault(ck, set()).update(cvals)
+    return found
+
+
+def _response_is_caller_scoped(ctx: CheckContext, body_a: str, body_b: str) -> str | None:
+    """Detect when Account B's response reflects B's own identity rather than A's."""
+    auth_cfg = getattr(ctx.config, "auth", None)
+    if not (auth_cfg is not None and getattr(auth_cfg, "enabled", False)):
+        auth_cfg = getattr(getattr(ctx.config, "crawler", None), "auth", None)
+    b_markers: list[str] = []
+    if auth_cfg is not None:
+        sec = (getattr(auth_cfg, "secondary_accounts", None) or {}).get("account_b")
+        if sec is not None:
+            b_markers = _extract_identity_markers(getattr(sec, "username", None))
+    lower_a = body_a.lower()
+    lower_b = body_b.lower()
+    for marker in b_markers:
+        if marker in lower_b and marker not in lower_a:
+            return "account_b_identity_marker_in_response"
+
+    stripped_a = body_a.lstrip()
+    stripped_b = body_b.lstrip()
+    if stripped_a.startswith("{") and stripped_b.startswith("{"):
+        try:
+            json_a = json.loads(body_a)
+            json_b = json.loads(body_b)
+        except ValueError:
+            return None
+        ids_a = _collect_json_identity_scalars(json_a)
+        ids_b = _collect_json_identity_scalars(json_b)
+        for key in set(ids_a) & set(ids_b):
+            if ids_a[key] != ids_b[key]:
+                return f"per_caller_identity_field_diff:{key}"
+    return None
 
 
 class MultiAccountIDORCheck:
@@ -74,17 +177,20 @@ class MultiAccountIDORCheck:
                     headers_b = sess_b.request_headers()
         return headers_a, headers_b, None
 
-    def _discover_paths(self, ctx: CheckContext, cfg, *, max_paths: int = 12) -> list[str]:
+    def _discover_candidates(
+        self, ctx: CheckContext, cfg, *, max_paths: int = 12
+    ) -> list[tuple[str, bool]]:
+        """Discover ``(path_with_query, is_non_id)`` candidates on the target origin."""
         explicit = getattr(cfg, "path", None)
         if explicit:
-            return [explicit]
+            return [(explicit, False)]
 
-        candidates: list[str] = []
+        candidates: list[tuple[str, bool]] = []
         seen_paths: set[str] = set()
         seen_patterns: set[str] = set()
         target_origin = ctx.target.origin.rstrip("/")
 
-        def _maybe_add(raw_url: str, *, allow_template: bool = False) -> None:
+        def _maybe_add_id(raw_url: str, *, allow_template: bool = False) -> None:
             if len(candidates) >= max_paths:
                 return
             p = urllib.parse.urlsplit(raw_url)
@@ -101,20 +207,66 @@ class MultiAccountIDORCheck:
                 return
             seen_paths.add(full_path)
             seen_patterns.add(_path_pattern(ep_path))
-            candidates.append(full_path)
+            candidates.append((full_path, False))
 
+        # Tier 1: explicit ID-bearing & templated GET endpoints (highest signal)
         for u in getattr(ctx, "discovered_urls", ()) or ():
-            if u.rstrip("/").startswith(target_origin):
-                _maybe_add(u, allow_template=False)
+            if _same_origin(u, ctx.target):
+                _maybe_add_id(u, allow_template=False)
 
         for ep in getattr(ctx, "endpoints", ()) or ():
             if (getattr(ep, "method", "GET") or "GET").upper() != "GET":
                 continue
-            if not ep.url.rstrip("/").startswith(target_origin):
+            if not _same_origin(ep.url, ctx.target):
                 continue
-            _maybe_add(ep.url, allow_template=bool(getattr(ep, "path_params", None)))
+            _maybe_add_id(ep.url, allow_template=bool(getattr(ep, "path_params", None)))
+
+        # Tier 2: arbitrary non-ID GET endpoints discovered during crawl
+        non_id_pool: list[tuple[int, str]] = []
+        seen_non_id: set[str] = set()
+
+        def _collect_non_id(raw_url: str, priority: int) -> None:
+            p = urllib.parse.urlsplit(raw_url)
+            ep_path = p.path or "/"
+            if _is_excluded_non_id_path(ep_path):
+                return
+            full_path = f"{ep_path}?{p.query}" if p.query else ep_path
+            if full_path in seen_paths or full_path in seen_non_id:
+                return
+            seen_non_id.add(full_path)
+            non_id_pool.append((priority, full_path))
+
+        for ep in getattr(ctx, "endpoints", ()) or ():
+            if (getattr(ep, "method", "GET") or "GET").upper() != "GET":
+                continue
+            if not _same_origin(ep.url, ctx.target):
+                continue
+            # Prefer auth-gated and API/parameterized routes over plain pages
+            if getattr(ep, "auth_required", None) is True:
+                prio = 0
+            elif getattr(ep, "query_params", None) or "/api/" in ep.url.lower():
+                prio = 1
+            else:
+                prio = 2
+            _collect_non_id(ep.url, prio)
+
+        for u in getattr(ctx, "discovered_urls", ()) or ():
+            if not _same_origin(u, ctx.target):
+                continue
+            prio = 1 if ("?" in u or "/api/" in u.lower()) else 2
+            _collect_non_id(u, prio)
+
+        non_id_pool.sort(key=lambda item: item[0])
+        for _, full_path in non_id_pool:
+            if len(candidates) >= max_paths:
+                break
+            seen_paths.add(full_path)
+            candidates.append((full_path, True))
 
         return candidates
+
+    def _discover_paths(self, ctx: CheckContext, cfg, *, max_paths: int = 12) -> list[str]:
+        return [p for p, _ in self._discover_candidates(ctx, cfg, max_paths=max_paths)]
 
     def run(self, ctx: CheckContext) -> CheckResult:
         cfg = getattr(ctx.config.checks, "multi_account_idor", None)
@@ -189,8 +341,8 @@ class MultiAccountIDORCheck:
                 ]
             )
 
-        paths = self._discover_paths(ctx, cfg)
-        if not paths:
+        candidates = self._discover_candidates(ctx, cfg)
+        if not candidates:
             return CheckResult(
                 findings=[
                     Finding(
@@ -202,7 +354,7 @@ class MultiAccountIDORCheck:
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            "No checks.multi_account_idor.path configured and no ID-bearing GET "
+                            "No checks.multi_account_idor.path configured and no testable GET "
                             "endpoints were discovered to test cross-account object access."
                         ),
                         reason_code="accounts_not_configured" if not explicit_path and not getattr(ctx, "sessions", None) else "no_id_bearing_paths_discovered",
@@ -218,7 +370,7 @@ class MultiAccountIDORCheck:
 
         observations: list[Observation] = []
         findings: list[Finding] = []
-        for path in paths:
+        for path, is_non_id in candidates:
             resp_a = self._fetch(ctx, path, headers_a)
             resp_b = self._fetch(ctx, path, headers_b)
             resp_anon = self._fetch(ctx, path, {})
@@ -239,6 +391,11 @@ class MultiAccountIDORCheck:
                 and difflib.SequenceMatcher(None, body_a[:5000], body_anon[:5000]).ratio()
                 >= _SIMILARITY_THRESHOLD
             )
+            caller_scope_reason = (
+                _response_is_caller_scoped(ctx, body_a, body_b)
+                if (resp_b is not None and resp_b.status_code == 200 and similarity_ab >= _SIMILARITY_THRESHOLD)
+                else None
+            )
 
             obs_id = f"{ctx.run_id}-obs-bola-{uuid.uuid4().hex[:8]}"
             obs = Observation(
@@ -249,18 +406,28 @@ class MultiAccountIDORCheck:
                 kind="multi_account_bola_probe",
                 evidence={
                     "path": path,
+                    "endpoint_scope": "non_id" if is_non_id else "id_bearing",
                     "account_a_status": resp_a.status_code if resp_a else None,
                     "account_b_status": resp_b.status_code if resp_b else None,
                     "anonymous_status": resp_anon.status_code if resp_anon else None,
                     "body_similarity_ab": round(similarity_ab, 3),
                     "anonymous_exposed": anon_exposed,
+                    "caller_scope_heuristic": caller_scope_reason,
                 },
                 body_truncated=False,
             )
             observations.append(obs)
             findings.append(
                 self._verdict(
-                    ctx, path, resp_a, resp_b, similarity_ab, anon_exposed, obs_id
+                    ctx,
+                    path,
+                    resp_a,
+                    resp_b,
+                    similarity_ab,
+                    anon_exposed,
+                    obs_id,
+                    is_non_id=is_non_id,
+                    caller_scope_reason=caller_scope_reason,
                 )
             )
 
@@ -292,6 +459,9 @@ class MultiAccountIDORCheck:
         similarity: float,
         anon_exposed: bool,
         obs_id: str,
+        *,
+        is_non_id: bool = False,
+        caller_scope_reason: str | None = None,
     ) -> Finding:
         p = urllib.parse.urlsplit(path)
         norm_path = p.path or "/"
@@ -338,6 +508,21 @@ class MultiAccountIDORCheck:
                 **base,
             )
         if anon_exposed:
+            if is_non_id:
+                return Finding(
+                    id=f"{ctx.run_id}-find-bola-{uuid.uuid4().hex[:8]}",
+                    status=FindingStatus.rejected,
+                    severity=None,
+                    confidence=Confidence.high,
+                    rationale=(
+                        f"Non-ID endpoint '{path}' returned identical HTTP 200 content without "
+                        "credentials; treated as a public/shared route rather than a user-private "
+                        "cross-account resource."
+                    ),
+                    reason_code="public_endpoint_not_user_scoped",
+                    auth_context="unauthenticated",
+                    **base,
+                )
             return Finding(
                 id=f"{ctx.run_id}-find-bola-{uuid.uuid4().hex[:8]}",
                 status=FindingStatus.confirmed,
@@ -353,6 +538,21 @@ class MultiAccountIDORCheck:
                 **base,
             )
         if resp_b is not None and resp_b.status_code == 200 and similarity >= _SIMILARITY_THRESHOLD:
+            if caller_scope_reason:
+                return Finding(
+                    id=f"{ctx.run_id}-find-bola-{uuid.uuid4().hex[:8]}",
+                    status=FindingStatus.inconclusive,
+                    severity=None,
+                    confidence=Confidence.medium,
+                    rationale=(
+                        f"Account B received HTTP 200 on '{path}' with high structural similarity "
+                        f"({similarity:.0%}), but response differs on caller identity ({caller_scope_reason}) "
+                        "— API appears to scope responses per caller rather than leaking Account A's data."
+                    ),
+                    reason_code="ambiguous_cross_account_response",
+                    auth_context="cross_account",
+                    **base,
+                )
             return Finding(
                 id=f"{ctx.run_id}-find-bola-{uuid.uuid4().hex[:8]}",
                 status=FindingStatus.confirmed,

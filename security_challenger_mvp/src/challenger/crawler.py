@@ -98,6 +98,36 @@ class CrawledJSBundle:
     response: NetworkResponse
 
 
+_JS_CHUNK_REF_RE = re.compile(
+    r"""["'`]([^"'`\s<>]{1,300}\.(?:m?js)(?:\?[^"'`\s<>]{0,120})?)["'`]""",
+    re.IGNORECASE,
+)
+
+
+def _is_script_asset_url(url: str) -> bool:
+    path = urllib.parse.urlsplit(url).path.lower()
+    return path.endswith((".js", ".mjs"))
+
+
+def _extract_webpack_chunk_refs(js_text: str, script_url: str) -> list[str]:
+    refs: list[str] = []
+    for m in _JS_CHUNK_REF_RE.finditer(js_text):
+        raw = m.group(1).strip()
+        if not raw or raw.startswith("//") or "${" in raw or "{" in raw or "}" in raw:
+            continue
+        try:
+            resolved = urllib.parse.urljoin(script_url, raw)
+            parsed = urllib.parse.urlsplit(resolved)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            clean = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, ""))
+        except Exception:
+            continue
+        if clean not in refs:
+            refs.append(clean)
+    return refs
+
+
 @dataclass
 class CrawlResult:
     seed_url: str
@@ -110,6 +140,7 @@ class CrawlResult:
     auth_evidence: dict | None = None
     auth_session: Any = field(default=None, repr=False)
     js_bundles: list[CrawledJSBundle] = field(default_factory=list)
+    script_urls: list[str] = field(default_factory=list)
     warnings: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -212,7 +243,7 @@ def crawl(
     auth: Any = None,
     throttle_retries: int = 2,
     throttle_backoff: float = 0.5,
-    max_js_bytes: int = 524_288,
+    max_js_bytes: int = 2_097_152,
 ) -> CrawlResult:
     """Bounded, scope-enforced crawler with aggressive discovery features.
 
@@ -316,6 +347,7 @@ def crawl(
     pages: list[CrawledPage] = []
     js_bundles: list[CrawledJSBundle] = []
     seen_js_urls: set[str] = set()
+    static_script_urls: list[str] = []
     queue: deque[tuple[str, Target, int]] = deque([(clean_seed_url, seed_target, 0)])
     js_fetches = 0
     js_budget = max_pages * 3
@@ -397,6 +429,82 @@ def crawl(
         valid, target = is_in_scope_and_same_origin(url, seed_target, config, same_host_only=same_host_only)
         if valid and target is not None and len(visited_urls) + len(queue) < max_pages * 5:
             queue.append((url, target, depth))
+
+    def _mine_script_bundle(initial_script_url: str, depth: int, *, queue_endpoints: bool = True) -> None:
+        nonlocal js_fetches
+        script_queue: deque[str] = deque([initial_script_url])
+        while script_queue and js_fetches < js_budget:
+            script_url = script_queue.popleft()
+            if script_url in seen_js_urls:
+                continue
+            ok, script_target = is_in_scope_and_same_origin(
+                script_url, seed_target, config, same_host_only=same_host_only
+            )
+            if not ok or script_target is None:
+                continue
+            seen_js_urls.add(script_url)
+            if script_url not in static_script_urls:
+                static_script_urls.append(script_url)
+            js_fetches += 1
+            try:
+                js_resp = transport.request("GET", script_target, headers=extra_headers)
+            except Exception as exc:
+                record_crawler_warning(warnings, script_url, exc, "js_fetch")
+                continue
+            if js_resp.status_code != 200:
+                continue
+            cap = max(1, int(max_js_bytes))
+            capped_body = js_resp.body[:cap]
+            was_truncated = js_resp.body_truncated or len(js_resp.body) > cap
+            js_bundles.append(
+                CrawledJSBundle(
+                    url=script_url,
+                    target=script_target,
+                    response=NetworkResponse(
+                        status_code=js_resp.status_code,
+                        headers=js_resp.headers,
+                        body=capped_body,
+                        final_url=js_resp.final_url or script_url,
+                        body_truncated=was_truncated,
+                        elapsed_ms=js_resp.elapsed_ms,
+                    ),
+                )
+            )
+            js_text = capped_body.decode("utf-8", errors="replace")
+            in_scope_details = []
+            for detail in extract_js_endpoint_details(js_text, script_url):
+                if _is_script_asset_url(detail["url"]):
+                    continue
+                ok_ep, _ = is_in_scope_and_same_origin(
+                    detail["url"], seed_target, config, same_host_only=same_host_only
+                )
+                if ok_ep:
+                    in_scope_details.append(detail)
+            if in_scope_details:
+                attack_surface.add_js_endpoint_details(in_scope_details, source="js-mining")
+            for endpoint in extract_js_endpoints(js_text, script_url):
+                if _is_script_asset_url(endpoint):
+                    if endpoint not in seen_js_urls:
+                        script_queue.append(endpoint)
+                    continue
+                ok_ep, ep_target = is_in_scope_and_same_origin(
+                    endpoint, seed_target, config, same_host_only=same_host_only
+                )
+                if not ok_ep or ep_target is None:
+                    continue  # never surface or follow off-origin URLs
+                if endpoint not in attack_surface.js_endpoints:
+                    attack_surface.js_endpoints.append(endpoint)
+                attack_surface.add_url(endpoint)
+                if queue_endpoints and depth < max_depth and endpoint not in visited_urls and candidate_allowed(endpoint):
+                    if len(visited_urls) + len(queue) < max_pages * 5:
+                        queue.append((endpoint, ep_target, depth + 1))
+            for chunk_url in _extract_webpack_chunk_refs(js_text, script_url):
+                if chunk_url not in seen_js_urls:
+                    ok_ck, _ = is_in_scope_and_same_origin(
+                        chunk_url, seed_target, config, same_host_only=same_host_only
+                    )
+                    if ok_ck:
+                        script_queue.append(chunk_url)
 
     seed_known_files()
 
@@ -485,10 +593,10 @@ def crawl(
                 except Exception as exc:
                     record_crawler_warning(warnings, page_base, exc, "forms")
 
-            if depth < max_depth:
-                try:
-                    extractor = HTMLLinkExtractor(page_base)
-                    extractor.feed(html_text)
+            try:
+                extractor = HTMLLinkExtractor(page_base)
+                extractor.feed(html_text)
+                if depth < max_depth:
                     for candidate_link in extractor.links:
                         if candidate_link in visited_urls or not candidate_allowed(candidate_link):
                             continue
@@ -505,68 +613,13 @@ def crawl(
                             if len(visited_urls) + len(queue) < max_pages * 5:
                                 queue.append((candidate_link, next_target, depth + 1))
 
-                    # JS bundle mining: fetch same-origin script assets and mine endpoints
-                    if js_mining:
-                        for script_url in extractor.script_srcs:
-                            if js_fetches >= js_budget:
-                                break
-                            if script_url in seen_js_urls:
-                                continue
-                            ok, script_target = is_in_scope_and_same_origin(
-                                script_url, seed_target, config, same_host_only=same_host_only
-                            )
-                            if not ok or script_target is None:
-                                continue
-                            seen_js_urls.add(script_url)
-                            js_fetches += 1
-                            try:
-                                js_resp = transport.request("GET", script_target, headers=extra_headers)
-                            except Exception as exc:
-                                record_crawler_warning(warnings, script_url, exc, "js_fetch")
-                                continue
-                            if js_resp.status_code != 200:
-                                continue
-                            cap = max(1, int(max_js_bytes))
-                            capped_body = js_resp.body[:cap]
-                            was_truncated = js_resp.body_truncated or len(js_resp.body) > cap
-                            js_bundles.append(
-                                CrawledJSBundle(
-                                    url=script_url,
-                                    target=script_target,
-                                    response=NetworkResponse(
-                                        status_code=js_resp.status_code,
-                                        headers=js_resp.headers,
-                                        body=capped_body,
-                                        final_url=js_resp.final_url or script_url,
-                                        body_truncated=was_truncated,
-                                        elapsed_ms=js_resp.elapsed_ms,
-                                    ),
-                                )
-                            )
-                            js_text = capped_body.decode("utf-8", errors="replace")
-                            in_scope_details = []
-                            for detail in extract_js_endpoint_details(js_text, script_url):
-                                ok_ep, _ = is_in_scope_and_same_origin(
-                                    detail["url"], seed_target, config, same_host_only=same_host_only
-                                )
-                                if ok_ep:
-                                    in_scope_details.append(detail)
-                            if in_scope_details:
-                                attack_surface.add_js_endpoint_details(in_scope_details, source="js-mining")
-                            for endpoint in extract_js_endpoints(js_text, script_url):
-                                ok_ep, ep_target = is_in_scope_and_same_origin(
-                                    endpoint, seed_target, config, same_host_only=same_host_only
-                                )
-                                if not ok_ep or ep_target is None:
-                                    continue  # never surface or follow off-origin URLs
-                                if endpoint not in attack_surface.js_endpoints:
-                                    attack_surface.js_endpoints.append(endpoint)
-                                attack_surface.add_url(endpoint)
-                                if endpoint not in visited_urls and candidate_allowed(endpoint):
-                                    if len(visited_urls) + len(queue) < max_pages * 5:
-                                        queue.append((endpoint, ep_target, depth + 1))
-                except Exception as exc:
-                    record_crawler_warning(warnings, page_base, exc, "link_extract")
+                # JS bundle mining: fetch same-origin script assets (and referenced
+                # webpack chunks) even on leaf/depth-0 SPA shell pages.
+                if js_mining:
+                    for script_url in extractor.script_srcs:
+                        _mine_script_bundle(script_url, depth, queue_endpoints=True)
+            except Exception as exc:
+                record_crawler_warning(warnings, page_base, exc, "link_extract")
 
     discovered_urls = [p.url for p in pages]
     static_result = CrawlResult(
@@ -577,6 +630,7 @@ def crawl(
         auth_evidence=auth_evidence,
         auth_session=auth_session,
         js_bundles=js_bundles,
+        script_urls=static_script_urls,
         warnings=warnings,
     )
     if not headless:
@@ -598,6 +652,10 @@ def crawl(
     except Exception as exc:
         record_crawler_warning(static_result.warnings, clean_seed_url, exc, "headless")
         return static_result
+
+    if js_mining:
+        for script_url in getattr(headless_result, "script_urls", ()) or ():
+            _mine_script_bundle(script_url, 0, queue_endpoints=False)
 
     return _merge_crawl_results(static_result, headless_result)
 
@@ -664,6 +722,11 @@ def _merge_crawl_results(static_res: CrawlResult, headless_res: CrawlResult) -> 
             seen_bundles.add(bundle.url)
             merged_bundles.append(bundle)
 
+    merged_script_urls: list[str] = []
+    for su in (*(getattr(static_res, "script_urls", ()) or ()), *(getattr(headless_res, "script_urls", ()) or ())):
+        if su not in merged_script_urls:
+            merged_script_urls.append(su)
+
     merged_warnings: list[dict[str, str]] = []
     seen_warnings: set[tuple[str, str, str, str]] = set()
     for w in (*static_res.warnings, *headless_res.warnings):
@@ -700,5 +763,6 @@ def _merge_crawl_results(static_res: CrawlResult, headless_res: CrawlResult) -> 
         auth_evidence=auth_evidence,
         auth_session=auth_session,
         js_bundles=merged_bundles,
+        script_urls=merged_script_urls,
         warnings=merged_warnings,
     )

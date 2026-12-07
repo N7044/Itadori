@@ -12,6 +12,7 @@ Execution discipline:
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Any
 import urllib.parse
 import uuid
@@ -33,6 +34,20 @@ from challenger.rules.model import (
 
 _BASE_URL_TOKEN = "{{BaseURL}}"
 _CALLBACK_MARKER = "{{CallbackURL}}"
+_WERKZEUG_PIN_LOCKED_RE = re.compile(
+    r"(?:EVALEX_TRUSTED\s*=\s*false|Console\s+Locked|class\s*=\s*[\"'][^\"']*pin-prompt)",
+    re.IGNORECASE,
+)
+_WERKZEUG_UNLOCKED_RE = re.compile(r"EVALEX_TRUSTED\s*=\s*true", re.IGNORECASE)
+
+
+def _werkzeug_pin_locked(body_text: str) -> tuple[bool, bool]:
+    """Return ``(is_pin_locked, explicit_evalex_trusted_true)`` for Werkzeug consoles."""
+    if _WERKZEUG_PIN_LOCKED_RE.search(body_text or ""):
+        return True, False
+    if _WERKZEUG_UNLOCKED_RE.search(body_text or ""):
+        return False, True
+    return False, False
 
 
 def rule_uses_oob(rule: Rule) -> bool:
@@ -245,6 +260,7 @@ class RuleEngineCheck:
         errored = 0
         matched = False
         matched_path = ""
+        matched_body_text = ""
         matcher_hits: list[str] = []
         extractor_outputs: dict[str, list[str]] = {}
         hit_budget_limit = False
@@ -427,6 +443,9 @@ class RuleEngineCheck:
                         "cached": cached,
                         **fuzz_evidence,
                     }
+                    if rule.id == "werkzeug-console-exposure" and block_matched:
+                        pin_locked, _ = _werkzeug_pin_locked(view.body_text)
+                        obs_evidence["pin_locked"] = pin_locked
                     if catchall_reason is not None:
                         obs_evidence["catchall_suppressed"] = True
                         obs_evidence["catchall_reason"] = catchall_reason
@@ -446,6 +465,7 @@ class RuleEngineCheck:
                     if block_matched and not matched:
                         matched = True
                         matched_path = target.path
+                        matched_body_text = view.body_text
                         matcher_hits = hits
                         extractor_outputs = output_extracts
                         if (
@@ -510,6 +530,7 @@ class RuleEngineCheck:
             errored=errored,
             matched=matched,
             matched_path=matched_path,
+            matched_body_text=matched_body_text,
             matcher_hits=matcher_hits,
             extractor_outputs=extractor_outputs,
             total_paths=total_planned,
@@ -535,6 +556,7 @@ class RuleEngineCheck:
         matched_path: str,
         matcher_hits: list[str],
         extractor_outputs: dict[str, list[str]],
+        matched_body_text: str = "",
         total_paths: int | None = None,
         oob_hit: Any = None,
         budget_skipped_entry: dict[str, Any] | None = None,
@@ -574,13 +596,28 @@ class RuleEngineCheck:
                     verification_predicate=f"oob_callback('{rule.id}') == True",
                     stable_key=f"{rule.id}:{matched_path}",
                 )
+            effective_severity = Severity(rule.info.severity)
+            extra_note = ""
+            if rule.id == "werkzeug-console-exposure":
+                pin_locked, explicit_trusted = _werkzeug_pin_locked(matched_body_text)
+                if pin_locked:
+                    effective_severity = Severity.medium
+                    extra_note = (
+                        " PIN-locked console detected (Console Locked / EVALEX_TRUSTED=false); "
+                        "downgraded from critical because unauthenticated RCE requires leaking "
+                        "or brute-forcing the Werkzeug startup PIN."
+                    )
+                elif explicit_trusted:
+                    extra_note = " Unlocked console confirmed (EVALEX_TRUSTED=true); no PIN required."
+                else:
+                    extra_note = " No PIN-lock prompt observed (EVALEX enabled without Console Locked marker)."
             return Finding(
                 **base,
                 status=FindingStatus.confirmed,
-                severity=Severity(rule.info.severity),
+                severity=effective_severity,
                 rationale=(
                     f"Rule '{rule.id}' matched: {rule.info.name}. "
-                    f"Evidence: {', '.join(matcher_hits) or 'extractor evidence'}"
+                    f"Evidence: {', '.join(matcher_hits) or 'extractor evidence'}.{extra_note}"
                 ),
                 reason_code="rule_matched",
                 verification_predicate=f"rule_match('{rule.id}', '{matched_path}') == True",

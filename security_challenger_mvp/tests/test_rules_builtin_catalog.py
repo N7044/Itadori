@@ -486,3 +486,81 @@ def test_backup_dump_rule_caps_socket_read_even_without_range_support():
             assert zip_obs.evidence["content_length"] <= 4096
         finally:
             srv.close()
+
+
+@pytest.mark.parametrize(
+    "console_body,expected_severity,expected_pin_locked,expected_phrase",
+    [
+        (
+            b"<html><title>Console // Werkzeug Debugger</title>"
+            b"<script>EVALEX = true, EVALEX_TRUSTED = true;</script></html>",
+            "critical",
+            False,
+            "EVALEX_TRUSTED=true",
+        ),
+        (
+            b"<html><title>Console // Werkzeug Debugger</title>"
+            b"<div class='pin-prompt'>Console Locked</div>"
+            b"<script>EVALEX = true, EVALEX_TRUSTED = false;</script></html>",
+            "medium",
+            True,
+            "PIN-locked",
+        ),
+    ],
+)
+def test_werkzeug_console_distinguishes_pin_locked_vs_unlocked_severity(
+    console_body, expected_severity, expected_pin_locked, expected_phrase
+):
+    with tempfile.TemporaryDirectory() as td:
+        pki = PKIFixture(Path(td))
+        srv = ThreadedTLSServer(*pki.cert_files["valid"])
+        srv.router = lambda method, path: (
+            (200, [("Content-Type", "text/html")], console_body)
+            if path.split("?", 1)[0] == "/console"
+            else (404, [("Content-Type", "text/html")], b"<html>not found</html>")
+        )
+        try:
+            cfg = AppConfig(
+                authorization=AuthorizationConfig(acknowledged=True),
+                scope=ScopeConfig(
+                    allowed_hosts=["lab.test"],
+                    allowed_schemes=["https"],
+                    allowed_ports_by_scheme={"https": [srv.port]},
+                ),
+                lab=LabConfig(
+                    enabled=True,
+                    allow_loopback=True,
+                    allowed_hosts=["lab.test"],
+                    allowed_ports_by_scheme={"https": [srv.port]},
+                ),
+                checks=ChecksConfig(rule_engine=RuleEngineConfig(enabled=True)),
+                targets=[f"https://lab.test:{srv.port}/"],
+            )
+            transport = PinnedTransport(
+                cfg,
+                resolver=FakeResolver({"lab.test": ["127.0.0.1"]}),
+                ssl_context_factory=lambda: ssl.create_default_context(cafile=str(pki.ca_cert_path)),
+            )
+            rules, _ = load_rules_from_paths([builtin_rules_directory()])
+            w_rule = next(r for r in rules if r.id == "werkzeug-console-exposure")
+            res = RuleEngineCheck(rules=[w_rule]).run(
+                CheckContext(
+                    run_id="werkzeug-pin",
+                    target=Target("https", "lab.test", srv.port),
+                    response=None,
+                    config=cfg,
+                    transport=transport,
+                    soft_404_cache=Soft404Cache(),
+                )
+            )
+            finding = next(f for f in res.findings if f.rule_id == "werkzeug-console-exposure")
+            assert finding.status == FindingStatus.confirmed
+            assert finding.severity.value == expected_severity
+            assert expected_phrase in finding.rationale
+            obs = next(
+                o for o in res.observations
+                if o.kind == "rule_request" and o.evidence.get("path") == "/console"
+            )
+            assert obs.evidence["pin_locked"] is expected_pin_locked
+        finally:
+            srv.close()

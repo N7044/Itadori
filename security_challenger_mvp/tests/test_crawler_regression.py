@@ -473,3 +473,81 @@ def test_crawler_headless_failure_warns_and_preserves_static_coverage(regression
         assert len(report.targets_scanned) >= 12, report.targets_scanned
     finally:
         srv.close()
+
+
+def test_crawler_root_302_relative_redirect_and_webpack_chunk_mining(regression_pki, tmp_path, monkeypatch):
+    """Root 302 -> login.php (relative Location) and headless-discovered webpack chunks
+    must both be followed/mined instead of stalling at the 302 or initial empty XHRs."""
+    routes: dict[str, tuple[int, list[tuple[str, str]], bytes]] = {
+        "/": (302, [("Location", "login.php"), ("Content-Type", "text/html")], b""),
+        "/login.php": (
+            200,
+            HTML,
+            b"<html><head><script src='/static/js/main.8c78.js'></script></head>"
+            b"<body><a href='setup.php'>Setup</a><a href='instructions.php'>Docs</a></body></html>",
+        ),
+        "/setup.php": (200, HTML, b"<html><body>Setup DB</body></html>"),
+        "/instructions.php": (200, HTML, b"<html><body>Instructions</body></html>"),
+        "/static/js/main.8c78.js": (
+            200,
+            JS,
+            b'var chunks="/static/js/lazy.chunk.js";fetch("/identity/api/auth/login",{method:"POST",body:JSON.stringify({email:"a",password:"b"})});',
+        ),
+        "/static/js/lazy.chunk.js": (
+            200,
+            JS,
+            b'axios.get("/workshop/api/orders/recent");',
+        ),
+        "/static/js/runtime-injected.js": (
+            200,
+            JS,
+            b'fetch("/community/api/posts");',
+        ),
+    }
+    cert, key = regression_pki.cert_files["valid"]
+    srv = ThreadedTLSServer(cert, key, response_headers=HTML, response_body=b"<html></html>")
+    srv.router = lambda method, path: routes.get(path.split("?", 1)[0], (404, HTML, b"not found"))
+    try:
+        import challenger.crawler_headless as ch
+        from challenger.crawler import CrawledPage, CrawlResult as _CrawlResult
+        from challenger.discovery.attack import AttackSurface
+
+        def _fake_headless(seed_url, config, **kwargs):
+            surf = AttackSurface()
+            base = f"https://lab.test:{srv.port}"
+            return _CrawlResult(
+                seed_url=seed_url,
+                pages=[],
+                discovered_urls=[],
+                attack_surface=surf,
+                script_urls=[f"{base}/static/js/runtime-injected.js"],
+            )
+
+        monkeypatch.setattr(ch, "crawl_headless", _fake_headless)
+        cfg = _make_regression_config(srv.port, tmp_path, headless=True)
+        transport = _make_transport(regression_pki, cfg)
+        res = crawl(
+            cfg.targets[0],
+            transport,
+            max_pages=20,
+            max_depth=2,
+            known_files=False,
+            js_mining=True,
+            headless=True,
+        )
+        base = f"https://lab.test:{srv.port}"
+        assert f"{base}/login.php" in res.discovered_urls
+        assert f"{base}/setup.php" in res.discovered_urls
+        assert f"{base}/instructions.php" in res.discovered_urls
+        # All three JS bundles/chunks (initial + lazy chunk + headless-discovered runtime chunk) mined
+        mined_urls = {b.url for b in res.js_bundles}
+        assert f"{base}/static/js/main.8c78.js" in mined_urls
+        assert f"{base}/static/js/lazy.chunk.js" in mined_urls
+        assert f"{base}/static/js/runtime-injected.js" in mined_urls
+        # Endpoints inside all chunks surfaced, without .js files polluting js_endpoints
+        assert f"{base}/identity/api/auth/login" in res.attack_surface.js_endpoints
+        assert f"{base}/workshop/api/orders/recent" in res.attack_surface.js_endpoints
+        assert f"{base}/community/api/posts" in res.attack_surface.js_endpoints
+        assert not any(ep.endswith(".js") for ep in res.attack_surface.js_endpoints)
+    finally:
+        srv.close()

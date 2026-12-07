@@ -316,7 +316,7 @@ def run_scan(
     primary_crawl_logged_in = False
     if getattr(config, "crawler", None) and config.crawler.enabled:
         from challenger.crawler import crawl, record_crawler_warning
-        max_js_bytes = min(524_288, getattr(config.limits, "max_response_bytes", 524_288) or 524_288)
+        max_js_bytes = min(2_097_152, getattr(config.limits, "max_response_bytes", 2_097_152) or 2_097_152)
         for seed in config.targets:
             seed_auth = (
                 effective_auth

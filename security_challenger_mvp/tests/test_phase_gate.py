@@ -232,3 +232,54 @@ def test_run_phase_gate_requires_both_full_tests_and_all_docker_targets(tmp_path
     assert res_pass["passed"] is True
     assert set(seen_targets) == {"crapi", "dvwa", "juiceshop", "vampi"}
     assert (tmp_path / "out3" / "gate_report.json").exists()
+
+
+def test_bench_runner_does_not_override_global_ssl_cert_file(monkeypatch, tmp_path):
+    """bench_runner must keep the test CA scoped to PinnedTransport so outbound NVD/KEV calls work."""
+    import os
+    from scripts import bench_runner
+
+    monkeypatch.setenv("SSL_CERT_FILE", "/sentinel/system/cacert.pem")
+    seen_env: list[str | None] = []
+
+    def _fake_run_scan(cfg, *, transport=None):
+        seen_env.append(os.environ.get("SSL_CERT_FILE"))
+        # Simulate local CA on transport while global env remains untouched
+        assert transport is not None and transport.ssl_context_factory is not None
+        from challenger.report import ScanReport
+        return ScanReport(
+            run_id="bench-ssl-check",
+            tool_version="0.1.0",
+            started_at="2026-01-01T00:00:00+00:00",
+            finished_at="2026-01-01T00:00:01+00:00",
+            config_summary={},
+            targets_scanned=list(cfg.targets),
+            unsupported_checks=[],
+            policy_blocks=[],
+            kill_chain={},
+            findings=[],
+            observations=[],
+            audit_events=[],
+            limitations=[],
+        )
+
+    class _DummyBridge:
+        def __init__(self, *args, **kwargs):
+            self.port = 54321
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(bench_runner, "_LocalTLSBridge", _DummyBridge)
+    monkeypatch.setattr(bench_runner, "run_scan", _fake_run_scan)
+
+    tpl = Path(__file__).resolve().parent.parent / "bench" / "benchmark_template.yaml"
+    rc = bench_runner.main([
+        "--name", "ssl-check",
+        "--port", "8080",
+        "--out-dir", str(tmp_path / "out"),
+        "--config-template", str(tpl),
+    ])
+    assert rc == 0
+    assert seen_env == ["/sentinel/system/cacert.pem"]
+    assert os.environ.get("SSL_CERT_FILE") == "/sentinel/system/cacert.pem"

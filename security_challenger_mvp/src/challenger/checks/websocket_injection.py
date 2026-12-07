@@ -260,7 +260,8 @@ class WebSocketInjectionCheck(Check):
                 raw.connect((connect_ip, port))
                 sock: socket.socket = raw
                 if is_tls:
-                    tls_ctx = ssl.create_default_context()
+                    ssl_factory = getattr(ctx.transport, "ssl_context_factory", None) if ctx.transport else None
+                    tls_ctx = ssl_factory() if ssl_factory else ssl.create_default_context()
                     sock = tls_ctx.wrap_socket(raw, server_hostname=host)
                     sock.settimeout(read_timeout + 3.0)
                 with sock:
