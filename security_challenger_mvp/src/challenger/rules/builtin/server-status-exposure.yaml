@@ -22,7 +22,6 @@ requests:
     matchers:
       - type: status
         status: [200]
-      - type: word
-        part: body
-        words: ["Server uptime", "Apache Status", "Active connections"]
-        condition: or
+      - type: dsl
+        dsl:
+          - "(contains(body, 'Apache Status') and (contains(body, 'Server uptime') or contains(body, 'Total accesses') or contains(body, 'requests/sec'))) or (contains(body, 'Active connections:') and contains(body, 'server accepts handled requests'))"

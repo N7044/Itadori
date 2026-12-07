@@ -49,14 +49,16 @@ class RevScanError(Exception):
     """User-facing failure: bad input, unparseable/unsupported binary."""
 
 
+from challenger.shared.binary import (
+    detect_binary_format as detect_format,
+    is_likely_packed as _is_likely_packed,
+    parse_pe_bytes as _parse_pe_bytes,
+    require_pefile as _shared_require_pefile,
+)
+
+
 def _require_pefile():
-    try:
-        import pefile  # noqa: F401
-    except ImportError as exc:
-        raise RevScanError(
-            "PE parsing requires the optional 'desktop' extra: "
-            "uv sync --extra desktop  (or: pip install pefile)"
-        ) from exc
+    return _shared_require_pefile(RevScanError, "PE parsing")
 
 
 def _require_floss():
@@ -87,19 +89,7 @@ _MAX_ANTIDEBUG_HITS_PER_RULE = 8
 
 
 # ============================================================ lens: identify
-
-def detect_format(raw: bytes) -> str:
-    """Magic-byte format detection: PE / ELF / Mach-O / unknown."""
-    if raw[:2] == b"MZ":
-        return "PE"
-    if raw[:4] == b"\x7fELF":
-        return "ELF"
-    if raw[:4] in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
-                   b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"):
-        return "Mach-O"
-    if raw[:4] == b"\xca\xfe\xba\xbe":
-        return "Mach-O-fat"
-    return "unknown"
+# detect_format is imported from challenger.shared.binary
 
 
 # section-name signatures -> (packer id, display name)
@@ -144,17 +134,6 @@ _TOOLCHAIN_IMPORT_HINTS: list[tuple[str, str, str]] = [
     ("libstdc++", "gcc", "GCC (libstdc++)"),
     ("libc.so", "gcc", "GCC/glibc"),
 ]
-
-
-def _entropy(data: bytes) -> float:
-    import math
-    if not data:
-        return 0.0
-    counts = [0] * 256
-    for b in data:
-        counts[b] += 1
-    n = len(data)
-    return -sum((c / n) * math.log2(c / n) for c in counts if c)
 
 
 def identify_signatures(*, raw: bytes, fmt: str, section_names: list[str],
@@ -214,8 +193,8 @@ def identify_signatures(*, raw: bytes, fmt: str, section_names: list[str],
 
     # --- packing heuristics (only when no signature verdict) ---
     if not any(v["id"].startswith("packed-") for v in verdicts):
-        hot = [e for e in section_entropies if e >= 7.2]
-        if hot and len(imports) < 10:
+        hot = _is_likely_packed(section_entropies, len(imports))
+        if hot:
             add("packed-heuristic", "likely packed/crypted", "heuristic",
                 f"{len(hot)} section(s) entropy >= 7.2, only {len(imports)} imports",
                 sev="medium",
@@ -480,9 +459,14 @@ def recovery_findings(recovered: list[dict], stats: dict) -> list[dict]:
 
 # ============================================================ lens: decompile
 
-def decompile_interesting(path: Path, *, max_functions: int = 12,
-                          sink_names: list[str] | None = None
-                          ) -> tuple[list[dict], dict]:
+def decompile_interesting(
+    path: Path,
+    *,
+    max_functions: int = 12,
+    sink_names: list[str] | None = None,
+    proj: Any = None,
+    cfg: Any = None,
+) -> tuple[list[dict], dict]:
     """angr-decompile sink-adjacent functions. Returns (blocks, stats).
 
     blocks: [{'function','address','pseudocode'}] capped per module limits.
@@ -496,8 +480,9 @@ def decompile_interesting(path: Path, *, max_functions: int = 12,
     from challenger.deepscan import match_sink_rules, _symbol_names
 
     t0 = time.time()
-    proj = angr.Project(str(path), auto_load_libs=False)
-    cfg = proj.analyses.CFGFast()
+    if proj is None or cfg is None:
+        proj = angr.Project(str(path), auto_load_libs=False)
+        cfg = proj.analyses.CFGFast()
     functions = cfg.kb.functions
 
     # choose interesting functions: callers of dangerous-import stubs
@@ -594,54 +579,24 @@ def pseudocode_corpus(blocks: list[dict]) -> list[SourceFile]:
 # ============================================================ orchestrate
 
 def _pe_details(path: Path) -> tuple[list[str], list[float], list[str], dict]:
-    """(section_names, section_entropies, imports, info) via pefile."""
-    _require_pefile()
-    import pefile
-    pe = pefile.PE(str(path), fast_load=False)
-    names, entropies = [], []
-    for s in pe.sections:
-        names.append(s.Name.rstrip(b"\x00").decode("ascii", "replace"))
-        try:
-            entropies.append(round(float(s.get_entropy()), 3))
-        except Exception:
-            entropies.append(0.0)
-    imports: list[str] = []
-    if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
-        for entry in pe.DIRECTORY_ENTRY_IMPORT:
-            dll = entry.dll.decode("ascii", "replace").lower()
-            for imp in entry.imports:
-                if imp.name:
-                    imports.append(f"{dll}!{imp.name.decode('ascii', 'replace')}")
-            if len(imports) >= 5000:
-                break
+    """(section_names, section_entropies, imports, info) via shared pefile parser."""
+    facts = _parse_pe_bytes(path.read_bytes(), path=str(path), error_cls=RevScanError)
+    names = [s.name for s in facts.sections]
+    entropies = [s.entropy for s in facts.sections]
     info = {
-        "machine": hex(pe.FILE_HEADER.Machine),
-        "bits": 64 if pe.OPTIONAL_HEADER.Magic == 0x20B else 32,
+        "machine": hex(facts.machine_raw),
+        "bits": facts.bits,
     }
-    return names, entropies, imports, info
+    return names, entropies, facts.imports, info
 
 
-def _quick_strings_blob(raw: bytes, cap: int = 2 * 1024 * 1024) -> bytes:
-    """Printable-ASCII runs >= 6 chars, joined — cheap signature corpus."""
-    out = bytearray()
-    cur = bytearray()
-    for b in raw:
-        if 0x20 <= b < 0x7F:
-            cur.append(b)
-        else:
-            if len(cur) >= 6:
-                out += cur + b"\x00"
-                if len(out) >= cap:
-                    break
-            cur = bytearray()
-    if len(cur) >= 6 and len(out) < cap:
-        out += cur
-    return bytes(out[:cap])
+from challenger.shared.strings import quick_ascii_blob as _quick_strings_blob
 
 
 def run_rev_scan(target: str, *, no_floss: bool = False,
                  no_decompile: bool = False, max_functions: int = 12,
-                 min_length: int = 6) -> dict:
+                 min_length: int = 6, proj: Any = None,
+                 cfg: Any = None) -> dict:
     """Reverse-engineer a local PE/ELF/Mach-O binary. Returns the report."""
     t0 = time.time()
     p = Path(target)
@@ -724,7 +679,9 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
         lens_status["decompile"] = "skipped (--no-decompile)"
     else:
         try:
-            blocks, dec_stats = decompile_interesting(p, max_functions=max_functions)
+            blocks, dec_stats = decompile_interesting(
+                p, max_functions=max_functions, proj=proj, cfg=cfg
+            )
             stats.update({f"decompile_{k}": v for k, v in dec_stats.items()})
             corpus = pseudocode_corpus(blocks)
             findings.extend(scan_secrets(corpus, rules))
@@ -746,14 +703,9 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
         except Exception as exc:
             lens_status["decompile"] = f"error: {exc}"
 
-    # dedupe identical (rule, file, excerpt) rows from overlapping corpora
-    seen: set[tuple[str, str, str]] = set()
-    deduped: list[dict] = []
-    for f in findings:
-        key = (f["rule"], f.get("file", ""), f.get("excerpt", ""))
-        if key not in seen:
-            seen.add(key)
-            deduped.append(f)
+    from challenger.shared.findings import dedupe_findings
+
+    deduped = dedupe_findings(findings)
 
     stats.update({
         "binary_bytes": len(raw),
@@ -774,30 +726,38 @@ def run_rev_scan(target: str, *, no_floss: bool = False,
 
 
 def _endpoint_lens(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
-    """Reuse desktop-scan's endpoint extraction, relabeled for rev-scan."""
-    from challenger.desktopscan import extract_endpoints
-    findings, inventory = extract_endpoints(corpus)
-    for f in findings:
-        f["rule"] = f["rule"].replace("desktop.", "rev.")
-    return findings, inventory
+    """Reuse shared endpoint extraction, labeled for rev-scan."""
+    from challenger.shared.endpoints import DESKTOP_BENIGN_HOSTS, extract_endpoints
+    return extract_endpoints(
+        corpus,
+        rule_prefix="rev",
+        file_label="strings",
+        ip_description="Hardcoded IP address in strings — possible pinned backend/C2 (CWE-798)",
+        benign_hosts=DESKTOP_BENIGN_HOSTS,
+    )
 
 
 # ============================================================ report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, fmt: str, bin_info: dict, sha256: str,
                  verdicts: list[dict], stats: dict, duration_s: float,
                  findings: list[dict], recovered: list[dict],
                  blocks: list[dict], endpoints: list[str]) -> dict:
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("rule", ""), f.get("excerpt", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", ""), f.get("excerpt", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -833,25 +793,14 @@ def render_markdown(report: dict) -> str:
         lines.append("- identification: " + "; ".join(
             f"{v['name']} ({v['tier']}: {v['evidence'][:60]})"
             for v in report["identification"]))
-    lines.append(
-        "- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                  key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none")
+    lines.append(_sev_bullet(report["counts_by_severity"]))
     lines += [
         "",
         "> Reverse-engineering findings are static-analysis candidates with "
         "evidence, not confirmed exploits.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | kind | rule | detail |", "|---|---|---|---|"]
-        for f in report["findings"]:
-            detail = (f"{f['description']} — `{f['excerpt']}`"
-                      if f.get("excerpt") else f["description"])
-            lines.append(f"| {f['severity']} | {f['kind']} | {f['rule']} | {detail} |")
-    else:
-        lines.append("No findings.")
+    lines += _render_findings_table(report["findings"], include_kind=True, include_location=False)
     if report.get("recovered_strings"):
         hidden = [r for r in report["recovered_strings"]
                   if r["kind"] in ("stack", "tight", "decoded")]
@@ -866,26 +815,20 @@ def render_markdown(report: dict) -> str:
         for fname, text in report["pseudocode"].items():
             lines += [f"### {fname}", "", "```c",
                       text[:_MAX_PSEUDO_CHARS_PER_FUNC], "```", ""]
-    if report.get("endpoints"):
-        lines += ["", f"## Hardcoded endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"rev scan {report['report_id']} — {report['target']}\n"
-        f"format {report['binary']['format']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"rev scan {report['report_id']} — {report['target']}\n"
+            f"format {report['binary']['format']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )

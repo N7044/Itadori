@@ -14,6 +14,12 @@ import ipaddress
 import json
 from typing import Any, Callable
 
+from publicsuffixlist import PublicSuffixList
+
+# Offline bundled Public Suffix List snapshots (zero network fetches).
+_PSL = PublicSuffixList()
+_PSL_ICANN = PublicSuffixList(only_icann=True)
+
 FetchFn = Callable[[str, dict[str, str]], Any]
 
 CRTSH_URL_TEMPLATE = "https://crt.sh/?q=%25.{domain}&output=json"
@@ -30,31 +36,50 @@ def default_fetch(url: str, headers: dict[str, str]) -> Any:
     return resp.json()
 
 
-def is_enumerable_domain(hostname: str) -> bool:
-    """True when hostname is a DNS name worth enumerating (not IP/localhost)."""
-    host = (hostname or "").strip().lower().rstrip(".")
-    if not host or host == "localhost":
-        return False
+def _normalize_host(hostname: str) -> str:
+    return (hostname or "").strip().lower().rstrip(".")
+
+
+def is_local_or_ip_host(hostname: str) -> bool:
+    """True when hostname is empty, an IP address, single-label, or .localhost."""
+    host = _normalize_host(hostname)
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return True
     try:
         ipaddress.ip_address(host)
-        return False
+        return True
     except ValueError:
         pass
-    return "." in host
+    return "." not in host
+
+
+def is_shared_platform_domain(hostname: str) -> bool:
+    """True when hostname sits under a PSL private suffix (e.g. herokuapp.com, github.io)."""
+    host = _normalize_host(hostname)
+    if is_local_or_ip_host(host):
+        return False
+    psl_pub = _PSL.publicsuffix(host)
+    icann_pub = _PSL_ICANN.publicsuffix(host)
+    return bool(psl_pub and icann_pub and psl_pub != icann_pub)
+
+
+def is_enumerable_domain(hostname: str) -> bool:
+    """True when hostname is an own public DNS name worth enumerating via crt.sh."""
+    host = _normalize_host(hostname)
+    if is_local_or_ip_host(host):
+        return False
+    if is_shared_platform_domain(host):
+        return False
+    return True
 
 
 def registrable_domain(hostname: str) -> str:
-    """Best-effort registrable domain (last two labels).
-
-    Naive by design: multi-part public suffixes (co.uk etc.) are not resolved
-    without bundling a suffix list. Callers should pass an apex domain when
-    they know it.
-    """
-    host = (hostname or "").strip().lower().rstrip(".")
-    labels = [p for p in host.split(".") if p]
-    if len(labels) <= 2:
+    """Extract the registrable domain using the offline bundled Public Suffix List."""
+    host = _normalize_host(hostname)
+    if is_local_or_ip_host(host):
         return host
-    return ".".join(labels[-2:])
+    private = _PSL.privatesuffix(host)
+    return private or host
 
 
 def parse_crtsh_entries(data: Any, domain: str) -> list[str]:

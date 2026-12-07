@@ -83,3 +83,54 @@ def test_attack_surface_summary_counts():
     assert summary["param_endpoints"] == 1
     assert summary["unique_params"] == 2  # form field "x" + query param "q"
     assert summary["js_endpoints"] == 1
+
+
+def test_attack_surface_endpoints_inventory_sources_and_openapi():
+    surface = AttackSurface()
+    surface.add_form(FormInfo(
+        action="https://lab.test/login",
+        method="POST",
+        inputs=[InputField(name="user"), InputField(name="pass", type="password")],
+        source_url="https://lab.test/",
+    ))
+    surface.add_js_endpoint_details([
+        {"url": "https://lab.test/api/token", "method": "POST", "params": ["grant_type"]}
+    ])
+    surface.add_endpoint("https://lab.test/api/feed", method="GET", params=["filter"], source="headless")
+
+    openapi_doc = '''
+    {
+      "openapi": "3.0.3",
+      "paths": {
+        "/api/users": {
+          "get": {
+            "parameters": [{"name": "limit", "in": "query"}]
+          },
+          "post": {
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {"email": {"type": "string"}, "name": {"type": "string"}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    '''
+    surface.add_openapi_spec(openapi_doc, "https://lab.test/openapi.json")
+    # HTML / invalid document must be ignored safely
+    surface.add_openapi_spec("<html><body>SPA</body></html>", "https://lab.test/openapi.json")
+
+    by_key = {(e.url, e.method, e.source): e.params for e in surface.endpoints}
+    assert by_key[("https://lab.test/login", "POST", "form")] == ["user", "pass"]
+    assert by_key[("https://lab.test/api/token", "POST", "js-mining")] == ["grant_type"]
+    assert by_key[("https://lab.test/api/feed", "GET", "headless")] == ["filter"]
+    assert by_key[("https://lab.test/api/users", "GET", "openapi")] == ["limit"]
+    assert by_key[("https://lab.test/api/users", "POST", "openapi")] == ["email", "name"]
+    assert surface.summary()["endpoints"] == 5
+

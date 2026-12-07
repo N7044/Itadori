@@ -141,7 +141,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         short_description="Target allows arbitrary origin, methods, or headers in CORS preflight",
         default_level="error",
     ),
-    # TLS Certificate
+    # TLS Certificate & Transport
     "tls_certificate_validation": RuleDefinition(
         rule_id="tls_certificate_validation",
         name="TLS Certificate Validation Issue",
@@ -151,6 +151,26 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         references=("CWE-295", "OWASP-A07:2021"),
         short_description="Certificate is expired, hostname mismatched, self-signed, or untrusted",
         default_level="error",
+    ),
+    "tls_weak_protocol": RuleDefinition(
+        rule_id="tls_weak_protocol",
+        name="Deprecated TLS Protocol Version",
+        check="tls_certificate",
+        cwe="CWE-326: Inadequate Encryption Strength",
+        owasp="A02:2021 - Cryptographic Failures",
+        references=("CWE-326", "OWASP-A02:2021"),
+        short_description="TLS endpoint negotiated or supports a deprecated protocol below TLS 1.2",
+        default_level="warning",
+    ),
+    "tls_weak_cipher": RuleDefinition(
+        rule_id="tls_weak_cipher",
+        name="Weak TLS Cipher Suite",
+        check="tls_certificate",
+        cwe="CWE-327: Use of a Broken or Risky Cryptographic Algorithm",
+        owasp="A02:2021 - Cryptographic Failures",
+        references=("CWE-327", "OWASP-A02:2021"),
+        short_description="TLS handshake negotiated an obsolete or insufficient-strength cipher suite",
+        default_level="warning",
     ),
     # Open Redirect
     "open_redirect_reflection": RuleDefinition(
@@ -182,7 +202,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         cwe="CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
         owasp="A03:2021 - Injection",
         references=("CWE-79", "OWASP-A03:2021"),
-        short_description="Inert probe marker was reflected unescaped in HTTP response. Script execution is not tested; this finding shows unescaped reflection only.",
+        short_description="Inert probe marker was reflected unescaped in HTTP response. Script execution is not tested; this finding shows unescaped reflection only. Evidence is reflection, not execution.",
         default_level="warning",
         display_name="Reflected HTML injection (marker reflection)",
     ),
@@ -465,7 +485,7 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
         cwe="CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
         owasp="A03:2021 - Injection",
         references=("CWE-79", "OWASP-A03:2021"),
-        short_description="Inert marker submitted via form was reflected unescaped in read-back page response",
+        short_description="Inert marker submitted via form was reflected unescaped in read-back page response (reflection, not execution)",
         default_level="error",
     ),
     # Session security / IDOR (Wave F)
@@ -491,13 +511,13 @@ RULE_DEFINITIONS: dict[str, RuleDefinition] = {
     ),
     "websocket_unauthenticated": RuleDefinition(
         rule_id="websocket_unauthenticated",
-        name="Unauthenticated WebSocket Endpoint",
+        name="Unauthenticated WebSocket Endpoint (Handshake & Echo Probe)",
         check="websocket_injection",
         cwe="CWE-306: Missing Authentication for Critical Function",
         owasp="A07:2021 - Identification and Authentication Failures",
         references=("CWE-306", "OWASP-A07:2021"),
-        short_description="WebSocket endpoint accepted an unauthenticated upgrade handshake; message reflection proves server-side processing of client frames",
-        default_level="error",
+        short_description="WebSocket endpoint accepted an unauthenticated upgrade handshake and optionally echoed an inert marker frame; handshake/echo probe only, no payload injection tested",
+        default_level="note",
     ),
     "grpc_reflection_enabled": RuleDefinition(
         rule_id="grpc_reflection_enabled",

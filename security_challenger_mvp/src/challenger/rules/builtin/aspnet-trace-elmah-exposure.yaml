@@ -1,0 +1,28 @@
+id: aspnet-trace-elmah-exposure
+info:
+  name: Exposed ASP.NET trace.axd or ELMAH error log
+  severity: medium
+  description: ASP.NET Application Trace or ELMAH diagnostic log UI is publicly accessible.
+  tags:
+  - dotnet
+  - debug
+  - exposure
+  references:
+  - CWE-489
+  cwe_id: CWE-489
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/trace.axd'
+  - '{{BaseURL}}/elmah.axd'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - (contains(body, 'Application Trace') and contains(body, 'Requests to this Application'))
+      or (contains(body, 'Error Log for') and contains(body, 'ELMAH'))

@@ -59,3 +59,42 @@ def test_js_dependency_no_scripts_rejected():
     f = res.findings[0]
     assert f.status == FindingStatus.rejected
     assert f.reason_code == "no_vulnerable_libraries_detected"
+
+
+def test_js_dependency_scans_js_bundle_banner_and_url():
+    cfg = AppConfig(
+        scope=ScopeConfig(allowed_hosts=["lab.test"]),
+        checks=ChecksConfig(js_dependency_scan=JSDependencyScanConfig(enabled=True)),
+        targets=["https://lab.test/"],
+    )
+    # Banner inside bundle with non-versioned URL
+    ctx_banner = CheckContext(
+        run_id="test-js-banner",
+        target=Target("https", "lab.test", 443, "/static/vendor.js"),
+        response=NetworkResponse(
+            status_code=200,
+            headers=[("Content-Type", "application/javascript")],
+            body=b"/*! jQuery v3.4.1 | (c) JS Foundation */\nvar a = 1;",
+            final_url="https://lab.test/static/vendor.js",
+        ),
+        config=cfg,
+    )
+    res_banner = JSDependencyScanCheck().run(ctx_banner)
+    assert any(f.status == FindingStatus.confirmed and "CVE-2020-11022" in f.references for f in res_banner.findings)
+
+    # Clean / unrecognized bundle must reject
+    ctx_clean = CheckContext(
+        run_id="test-js-clean",
+        target=Target("https", "lab.test", 443, "/static/custom.js"),
+        response=NetworkResponse(
+            status_code=200,
+            headers=[("Content-Type", "application/javascript")],
+            body=b"/* custom bundle */\nconsole.log('jquery');",
+            final_url="https://lab.test/static/custom.js",
+        ),
+        config=cfg,
+    )
+    res_clean = JSDependencyScanCheck().run(ctx_clean)
+    assert len(res_clean.findings) == 1
+    assert res_clean.findings[0].status == FindingStatus.rejected
+

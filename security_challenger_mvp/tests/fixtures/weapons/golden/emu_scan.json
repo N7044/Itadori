@@ -1,0 +1,21 @@
+{
+  "counts_by_kind": {
+    "emu_network": 1
+  },
+  "counts_by_severity": {
+    "high": 1
+  },
+  "finding_count": 1,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "emulated",
+      "kind": "emu_network",
+      "line": 0,
+      "rule": "emu.net.cleartext-http-observed",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-emu-scan"
+}

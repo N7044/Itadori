@@ -1,0 +1,28 @@
+id: jenkins-panel
+info:
+  name: Jenkins CI login panel detected
+  severity: low
+  description: A Jenkins CI/CD interface was detected passively (no credentials tested).
+  tags:
+  - panel
+  - ci
+  - jenkins
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/jenkins/login'
+  - '{{BaseURL}}/login'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(header, 'X-Jenkins') or (contains(body, 'Sign in [Jenkins]') and contains(body,
+      'j_username'))

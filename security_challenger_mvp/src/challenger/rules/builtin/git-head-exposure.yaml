@@ -1,0 +1,31 @@
+id: git-head-exposure
+info:
+  name: Exposed Git HEAD or reflog metadata
+  severity: high
+  description: Git repository HEAD or reflog files are publicly readable.
+  tags:
+  - vcs
+  - git
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.git/HEAD'
+  - '{{BaseURL}}/.git/logs/HEAD'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - '^(ref: refs/(heads|tags|remotes)/|[0-9a-f]{40}\s)'
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

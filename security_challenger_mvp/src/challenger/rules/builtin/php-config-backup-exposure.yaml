@@ -1,0 +1,35 @@
+id: php-config-backup-exposure
+info:
+  name: Exposed server-side config source backup
+  severity: high
+  description: An unexecuted PHP/Python configuration backup file is readable as source
+    text.
+  tags:
+  - backup
+  - config
+  - exposure
+  references:
+  - CWE-530
+  cwe_id: CWE-530
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/config.php.bak'
+  - '{{BaseURL}}/config.php.old'
+  - '{{BaseURL}}/config.php~'
+  - '{{BaseURL}}/settings.py.bak'
+  headers:
+    Range: bytes=0-4095
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - contains(body, '<?php') or regex('(?m)^(DATABASES|SECRET_KEY)[ \t]*=', body)
+    - not contains(tolower(body), '<html')
+    condition: and

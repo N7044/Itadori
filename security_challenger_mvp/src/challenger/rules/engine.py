@@ -19,6 +19,7 @@ import uuid
 from challenger.checks.base import CheckContext, CheckResult
 from challenger.killchain import phase_index
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
+from challenger.net.soft404 import Soft404Baseline, Soft404Cache
 from challenger.net.transport import NetworkResponse, Target
 from challenger.rules.extractor import run_extractors, sanitize_evidence_text
 from challenger.rules.fuzzer import expand_request_variants
@@ -155,18 +156,52 @@ class RuleEngineCheck:
             oob_session = OOBSession(oob_listener)
 
         cache: dict[tuple, NetworkResponse | Exception] = {}
-        stats = {"requests_fired": 0, "cache_hits": 0, "budget_stops": 0}
+        soft_404_cache = (
+            ctx.soft_404_cache if getattr(ctx, "soft_404_cache", None) is not None else Soft404Cache()
+        )
+        stats = {
+            "requests_fired": 0,
+            "cache_hits": 0,
+            "budget_stops": 0,
+            "catchall_suppressed": 0,
+            "rules_skipped_budget": 0,
+        }
+        skipped_budget_rules: list[dict[str, Any]] = []
+        remaining_total: int | None = getattr(cfg, "max_total_requests", None)
 
         try:
             for rule in eligible:
-                budget = min(rule.max_requests, cfg.max_rule_requests)
+                per_rule_limit = min(rule.max_requests, cfg.max_rule_requests)
+                if remaining_total is not None:
+                    budget = min(per_rule_limit, max(0, remaining_total))
+                    limit_source = (
+                        "max_total_requests"
+                        if remaining_total < per_rule_limit
+                        else ("max_rule_requests" if cfg.max_rule_requests < rule.max_requests else "rule.max_requests")
+                    )
+                else:
+                    budget = per_rule_limit
+                    limit_source = (
+                        "max_rule_requests" if cfg.max_rule_requests < rule.max_requests else "rule.max_requests"
+                    )
                 outcome = self._run_rule(
-                    rule, ctx, budget, cache, stats,
+                    rule,
+                    ctx,
+                    budget,
+                    cache,
+                    stats,
+                    soft_404_cache=soft_404_cache,
+                    limit_source=limit_source,
                     oob_session=oob_session,
                     oob_wait=getattr(cfg, "oob_wait_seconds", 2.0),
                 )
                 observations.extend(outcome["observations"])
                 findings.append(outcome["finding"])
+                if remaining_total is not None:
+                    remaining_total = max(0, remaining_total - outcome["attempted"])
+                if outcome.get("skipped_budget"):
+                    stats["rules_skipped_budget"] += 1
+                    skipped_budget_rules.append(outcome["skipped_budget"])
         finally:
             if oob_listener is not None:
                 oob_listener.close()
@@ -181,8 +216,9 @@ class RuleEngineCheck:
                 evidence={
                     "target": ctx.target.origin + ctx.target.path,
                     "rules_loaded": len(rules),
-                    "rules_executed": len(eligible),
+                    "rules_executed": len(eligible) - len(skipped_budget_rules),
                     "rules_skipped_phase": skipped_phase,
+                    "skipped_budget_rules": skipped_budget_rules,
                     "load_errors": len(load_errors),
                     **stats,
                 },
@@ -198,6 +234,8 @@ class RuleEngineCheck:
         budget: int,
         cache: dict[tuple, NetworkResponse | Exception],
         stats: dict[str, int],
+        soft_404_cache: Soft404Cache | None = None,
+        limit_source: str = "rule.max_requests",
         oob_session: Any = None,
         oob_wait: float = 2.0,
     ) -> dict[str, Any]:
@@ -209,6 +247,7 @@ class RuleEngineCheck:
         matched_path = ""
         matcher_hits: list[str] = []
         extractor_outputs: dict[str, list[str]] = {}
+        hit_budget_limit = False
 
         # Blind-vulnerability channel: mint a unique callback URL for this rule
         # and substitute it into the request blocks. The verdict waits for the
@@ -251,6 +290,7 @@ class RuleEngineCheck:
                         break
                     if attempted >= budget:
                         stats["budget_stops"] += 1
+                        hit_budget_limit = True
                         break
                     attempted += 1
 
@@ -307,7 +347,25 @@ class RuleEngineCheck:
                         continue
 
                     evaluated += 1
-                    view = ResponseView.from_response(response_or_exc)
+                    view_resp = response_or_exc
+                    for hk, hv in variant_headers.items():
+                        if hk.lower() == "range":
+                            import re as _re
+                            rm = _re.match(r"^\s*bytes\s*=\s*0-(\d+)\s*$", hv, _re.IGNORECASE)
+                            if rm:
+                                cap = int(rm.group(1)) + 1
+                                if len(view_resp.body) > cap:
+                                    view_resp = NetworkResponse(
+                                        status_code=view_resp.status_code,
+                                        headers=view_resp.headers,
+                                        body=view_resp.body[:cap],
+                                        final_url=view_resp.final_url,
+                                        body_truncated=True,
+                                        hop_chain=view_resp.hop_chain,
+                                        elapsed_ms=view_resp.elapsed_ms,
+                                    )
+                            break
+                    view = ResponseView.from_response(view_resp)
                     block_matched, hits = evaluate_matchers(
                         request.matchers, view, condition=request.matchers_condition
                     )
@@ -318,6 +376,61 @@ class RuleEngineCheck:
                         block_matched = True
                         hits = ["extractor_evidence"]
 
+                    catchall_reason: str | None = None
+                    has_content_signature = any(
+                        m.part in ("body", "raw") and m.type in ("word", "regex", "dsl")
+                        for m in request.matchers
+                    )
+                    should_check_baseline = (
+                        block_matched
+                        and soft_404_cache is not None
+                        and ctx.transport is not None
+                        and request.matchers
+                        and (has_content_signature or target.path != "/")
+                    )
+                    if should_check_baseline:
+                        baseline = soft_404_cache.get_or_fetch(ctx.target, ctx.transport)
+                        if baseline.matches_response(view.status_code, view.body, probed_path=target.path):
+                            block_matched = False
+                            hits = []
+                            catchall_reason = "catchall_baseline_match"
+                        elif (
+                            has_content_signature
+                            and baseline.available
+                            and baseline.response is not None
+                        ):
+                            baseline_view = ResponseView.from_response(baseline.response)
+                            base_hit, _ = evaluate_matchers(
+                                request.matchers,
+                                baseline_view,
+                                condition=request.matchers_condition,
+                            )
+                            if base_hit:
+                                block_matched = False
+                                hits = []
+                                catchall_reason = "catchall_signature_in_baseline"
+                        if catchall_reason is not None:
+                            stats["catchall_suppressed"] = stats.get("catchall_suppressed", 0) + 1
+
+                    obs_evidence = {
+                        "rule_id": rule.id,
+                        "method": request.method,
+                        "path": target.path,
+                        "status_code": view.status_code,
+                        "content_length": len(view.body),
+                        "matched": block_matched,
+                        "matcher_hits": hits,
+                        "extractors": output_extracts,
+                        "snippet": (
+                            sanitize_evidence_text(view.body_text) if block_matched else None
+                        ),
+                        "cached": cached,
+                        **fuzz_evidence,
+                    }
+                    if catchall_reason is not None:
+                        obs_evidence["catchall_suppressed"] = True
+                        obs_evidence["catchall_reason"] = catchall_reason
+
                     observations.append(
                         Observation(
                             id=obs_id,
@@ -325,21 +438,7 @@ class RuleEngineCheck:
                             check=self.name,
                             kind="rule_request",
                             timestamp=ctx.current_iso_timestamp,
-                            evidence={
-                                "rule_id": rule.id,
-                                "method": request.method,
-                                "path": target.path,
-                                "status_code": view.status_code,
-                                "content_length": len(view.body),
-                                "matched": block_matched,
-                                "matcher_hits": hits,
-                                "extractors": output_extracts,
-                                "snippet": (
-                                    sanitize_evidence_text(view.body_text) if block_matched else None
-                                ),
-                                "cached": cached,
-                                **fuzz_evidence,
-                            },
+                            evidence=obs_evidence,
                             body_truncated=len(view.body) > 200,
                         )
                     )
@@ -349,6 +448,17 @@ class RuleEngineCheck:
                         matched_path = target.path
                         matcher_hits = hits
                         extractor_outputs = output_extracts
+                        if (
+                            rule.id in ("openapi-json-exposure", "swagger-json-exposure", "openapi-yaml-exposure")
+                            and getattr(ctx, "openapi_docs", None) is not None
+                        ):
+                            base_netloc = (
+                                ctx.target.hostname
+                                if (ctx.target.scheme == "https" and ctx.target.port == 443)
+                                or (ctx.target.scheme == "http" and ctx.target.port == 80)
+                                else f"{ctx.target.hostname}:{ctx.target.port}"
+                            )
+                            ctx.openapi_docs.append((f"{ctx.target.scheme}://{base_netloc}{target.path}", view.body_text))
 
         # Blind confirmation: matchers said nothing — did the target call back?
         if oob_token is not None and not matched and oob_session is not None:
@@ -375,6 +485,23 @@ class RuleEngineCheck:
                     )
                 )
 
+        budget_skipped_entry: dict[str, Any] | None = None
+        if (
+            not matched
+            and total_planned > 0
+            and (
+                budget <= 0
+                or (hit_budget_limit and limit_source in ("max_rule_requests", "max_total_requests"))
+            )
+        ):
+            budget_skipped_entry = {
+                "rule_id": rule.id,
+                "status": "skipped: budget",
+                "reason": limit_source,
+                "attempted": attempted,
+                "planned": total_planned,
+            }
+
         findings = self._verdict(
             rule=rule,
             ctx=ctx,
@@ -387,8 +514,14 @@ class RuleEngineCheck:
             extractor_outputs=extractor_outputs,
             total_paths=total_planned,
             oob_hit=oob_hit,
+            budget_skipped_entry=budget_skipped_entry,
         )
-        return {"observations": observations, "finding": findings}
+        return {
+            "observations": observations,
+            "finding": findings,
+            "attempted": attempted,
+            "skipped_budget": budget_skipped_entry,
+        }
 
     def _verdict(
         self,
@@ -404,6 +537,7 @@ class RuleEngineCheck:
         extractor_outputs: dict[str, list[str]],
         total_paths: int | None = None,
         oob_hit: Any = None,
+        budget_skipped_entry: dict[str, Any] | None = None,
     ) -> Finding:
         references = list(rule.info.references)
         if rule.info.cwe_id and rule.info.cwe_id not in references:
@@ -477,6 +611,20 @@ class RuleEngineCheck:
                 ),
                 reason_code="request_failed",
                 verification_predicate="request_successful == True",
+                stable_key=rule.id,
+            )
+
+        if budget_skipped_entry is not None:
+            return Finding(
+                **base,
+                status=FindingStatus.inconclusive,
+                severity=None,
+                rationale=(
+                    f"Rule '{rule.id}' skipped: budget ({budget_skipped_entry['reason']}; "
+                    f"{attempted}/{total_paths} paths attempted, {evaluated} ok)"
+                ),
+                reason_code="skipped_budget",
+                verification_predicate=f"rule_within_budget('{rule.id}') == True",
                 stable_key=rule.id,
             )
 

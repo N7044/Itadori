@@ -8,6 +8,7 @@ export const RUN = {
   when: "2026-11-01 19:42 UTC",
   duration: "6m 12s",
   checks: 46,
+  checkCoverage: null,
   stats: { confirmed: 23, rejected: 131, inconclusive: 14, errors: 3, p1: 7, kev: 2 },
   dedupe: { raw: 3798, final: 171 },
 };

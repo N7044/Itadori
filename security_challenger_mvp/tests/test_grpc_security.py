@@ -241,3 +241,42 @@ def test_check_disabled_noop():
     result = GRPCSecurityCheck().run(_ctx(1, enabled=False))
     assert result.findings == []
     assert result.observations == []
+
+
+def test_grpc_security_runs_once_per_origin_in_runner(monkeypatch):
+    from unittest.mock import MagicMock
+    from challenger.audit import AuditLog
+    from challenger.checks.base import CheckResult
+    from challenger.config import AuthorizationConfig, ChecksConfig, GRPCSecurityConfig, ScopeConfig, ToggleCheckConfig
+    from challenger.net.resolver import FakeResolver
+    from challenger.net.transport import NetworkResponse, PinnedTransport
+    from challenger.runner import run_scan
+
+    calls = 0
+
+    def _spy_run(self, ctx):
+        nonlocal calls
+        calls += 1
+        return CheckResult()
+
+    monkeypatch.setattr(GRPCSecurityCheck, "run", _spy_run)
+
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"], allowed_ports_by_scheme={"https": [443]}),
+        checks=ChecksConfig(
+            cookies=ToggleCheckConfig(enabled=False),
+            cors=ToggleCheckConfig(enabled=False),
+            tls_certificate=ToggleCheckConfig(enabled=False),
+            grpc_security=GRPCSecurityConfig(enabled=True),
+        ),
+        targets=["https://lab.test/a", "https://lab.test/b", "https://lab.test/c"],
+    )
+    transport = MagicMock(spec=PinnedTransport)
+    transport.audit_log = AuditLog()
+    transport.ssl_context_factory = None
+    transport.resolver = FakeResolver({"lab.test": ["93.184.216.34"]})
+    transport.request.return_value = NetworkResponse(status_code=200, headers=[("Content-Type", "text/html")], body=b"<html></html>", final_url="https://lab.test/")
+
+    run_scan(cfg, transport=transport, run_id="run-d8-grpc")
+    assert calls == 1

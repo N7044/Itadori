@@ -1,0 +1,30 @@
+id: grafana-panel
+info:
+  name: Grafana login panel detected
+  severity: informational
+  description: A Grafana monitoring interface was detected passively.
+  tags:
+  - panel
+  - monitoring
+  - grafana
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/grafana'
+  - '{{BaseURL}}/grafana/login'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <title>Grafana
+    - grafanaBootData
+    condition: or

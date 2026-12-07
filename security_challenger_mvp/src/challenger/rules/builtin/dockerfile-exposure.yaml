@@ -1,0 +1,32 @@
+id: dockerfile-exposure
+info:
+  name: Exposed Dockerfile build specification
+  severity: low
+  description: Container build instructions in /Dockerfile are publicly accessible.
+  tags:
+  - docker
+  - config
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/Dockerfile'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - (?m)^FROM\s+\S+
+    - (?m)^(RUN|WORKDIR|COPY|ADD|CMD|ENTRYPOINT|EXPOSE)\s+
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

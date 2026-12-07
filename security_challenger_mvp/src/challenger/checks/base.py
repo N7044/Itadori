@@ -40,7 +40,46 @@ class CheckContext:
     # Optional injectable fetcher for cloud provider endpoints (bucket
     # probing). Same offline-testing role as subdomain_fetch.
     cloud_fetch: Any = None
+    # Shared per-scan cache of origin-level soft-404 / catch-all baselines.
+    soft_404_cache: Any = None
+    # Crawler- and JS-mined URLs discovered during reconnaissance.
+    discovered_urls: tuple[str, ...] | list[str] = ()
+    # Optional collector for already-fetched verified OpenAPI/Swagger documents (url, body_text).
+    openapi_docs: list[tuple[str, str]] | None = None
+    # Structured EndpointSpec objects discovered for the target origin (built from AttackSurface.endpoints).
+    endpoints: tuple[Any, ...] = ()
+    # Origin-keyed runtime AuthSession registry (in memory only; never persisted).
+    sessions: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
+
+    def unauthenticated_request(
+        self,
+        method: str,
+        target: Target,
+        *,
+        headers: list[tuple[str, str]] | dict[str, str] | None = None,
+        body: bytes | None = None,
+        follow_redirects: bool = False,
+    ) -> NetworkResponse:
+        """Issue a request bypassing SessionAwareTransport credential injection."""
+        if self.transport is None:
+            raise RuntimeError("CheckContext.transport is required")
+        inner = getattr(self.transport, "_inner", None)
+        if inner is not None:
+            return inner.request(
+                method,
+                target,
+                headers=headers,
+                body=body,
+                follow_redirects=follow_redirects,
+            )
+        return self.transport.request(
+            method,
+            target,
+            headers=headers,
+            body=body,
+            follow_redirects=follow_redirects,
+        )
 
     @property
     def dns_resolver(self) -> Any:
@@ -53,6 +92,17 @@ class CheckContext:
     @property
     def current_iso_timestamp(self) -> str:
         return self.now().isoformat()
+
+    def get_soft404_baseline(self) -> Any:
+        """Return the cached per-origin Soft404Baseline (or unavailable offline)."""
+        from challenger.net.soft404 import Soft404Baseline, Soft404Cache
+
+        if self.transport is None:
+            return Soft404Baseline.unavailable(self.target.origin, "")
+        cache = self.soft_404_cache
+        if cache is None:
+            cache = Soft404Cache()
+        return cache.get_or_fetch(self.target, self.transport)
 
 
 @dataclass

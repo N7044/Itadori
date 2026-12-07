@@ -20,7 +20,8 @@ from challenger.config import (
     ToggleCheckConfig,
     WebSocketConfig,
 )
-from challenger.models import FindingStatus
+from challenger.models import FindingStatus, Severity
+from challenger.taxonomy import get_rule_definition
 from challenger.net.resolver import FakeResolver
 from challenger.net.transport import NetworkResponse, PinnedTransport, Target
 
@@ -142,7 +143,7 @@ def test_discover_endpoints():
     assert "ws://lab.test/chat" in found
 
 
-def test_handshake_accepted_and_marker_reflected_confirmed():
+def test_handshake_accepted_and_marker_reflected_is_low_and_honestly_named():
     server = _WSServer(accept=True, echo=True)
     try:
         resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
@@ -150,13 +151,23 @@ def test_handshake_accepted_and_marker_reflected_confirmed():
         result = WebSocketInjectionCheck().run(ctx)
         finding = result.findings[0]
         assert finding.status == FindingStatus.confirmed
-        assert finding.reason_code == "ws_unauthenticated_message_processed"
+        assert finding.severity == Severity.low
+        assert finding.reason_code == "ws_unauthenticated_handshake_echo"
+        rationale_lower = finding.rationale.lower()
+        assert "handshake" in rationale_lower
+        assert "echo" in rationale_lower
+        assert "no injection payload" in rationale_lower
+        assert "injection surface" not in rationale_lower
+        rule = get_rule_definition(finding.rule_id)
+        assert rule is not None
+        assert "handshake" in rule.name.lower() or "echo" in rule.name.lower()
+        assert rule.default_level != "error"
         assert result.observations[0].evidence["marker_reflected"] is True
     finally:
         server.close()
 
 
-def test_handshake_accepted_without_reflection_lower_severity():
+def test_handshake_accepted_without_reflection_is_informational():
     server = _WSServer(accept=True, echo=False)
     try:
         resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
@@ -164,7 +175,9 @@ def test_handshake_accepted_without_reflection_lower_severity():
         result = WebSocketInjectionCheck().run(ctx)
         finding = result.findings[0]
         assert finding.status == FindingStatus.confirmed
+        assert finding.severity == Severity.informational
         assert finding.reason_code == "ws_handshake_accepted_no_auth"
+        assert "feed" in finding.rationale.lower()
     finally:
         server.close()
 

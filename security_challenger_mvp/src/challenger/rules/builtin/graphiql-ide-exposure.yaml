@@ -1,0 +1,31 @@
+id: graphiql-ide-exposure
+info:
+  name: Exposed GraphiQL interactive IDE
+  severity: low
+  description: A GraphiQL browser IDE is publicly exposed on the GraphQL endpoint.
+  tags:
+  - graphql
+  - ide
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/graphiql'
+  - '{{BaseURL}}/graphql'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <title>GraphiQL
+    - GraphiQL.createFetcher
+    - graphiql.min.js
+    condition: or

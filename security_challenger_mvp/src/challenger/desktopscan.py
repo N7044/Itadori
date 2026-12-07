@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import struct
 import time
@@ -47,48 +46,20 @@ class DesktopScanError(Exception):
     """User-facing failure: bad input, corrupt/unparseable artifact."""
 
 
+from challenger.shared.binary import (
+    PeFacts,
+    SectionFacts,
+    is_likely_packed as _is_likely_packed,
+    parse_pe_bytes as _parse_pe_bytes,
+    require_pefile as _shared_require_pefile,
+)
+
+
 def _require_pefile():
-    try:
-        import pefile  # noqa: F401
-    except ImportError as exc:
-        raise DesktopScanError(
-            "PE analysis requires the optional 'desktop' extra: "
-            "uv sync --extra desktop  (or: pip install pefile)"
-        ) from exc
+    return _shared_require_pefile(DesktopScanError, "PE analysis")
 
 
 # ---------------------------------------------------------------- facts
-
-_MACHINE_NAMES = {
-    0x014C: "x86", 0x8664: "x64", 0x01C0: "arm", 0x01C4: "armv7",
-    0xAA64: "arm64",
-}
-
-_SUBSYSTEM_NAMES = {2: "windows-gui", 3: "windows-console", 7: "posix", 9: "windows-ce"}
-
-
-@dataclass
-class SectionFacts:
-    name: str
-    entropy: float
-    raw_size: int
-    executable: bool
-    writable: bool
-
-
-@dataclass
-class PeFacts:
-    path: str = ""
-    sha256: str = ""
-    size_bytes: int = 0
-    machine: str = "?"
-    bits: int = 0
-    subsystem: str = "?"
-    is_dotnet: bool = False
-    dll_characteristics: int = 0
-    import_count: int = 0
-    imports: list[str] = field(default_factory=list)      # "dll!func", lowercase dll
-    sections: list[SectionFacts] = field(default_factory=list)
 
 
 @dataclass
@@ -120,56 +91,15 @@ _MAX_ASAR_ENTRY_BYTES = 8 * 1024 * 1024  # per extracted text file
 
 
 def parse_pe(path: Path) -> tuple[PeFacts, bytes]:
-    _require_pefile()
-    import pefile
-
     raw = path.read_bytes()
     if len(raw) > _MAX_FILE_BYTES:
         raise DesktopScanError(f"file too large ({len(raw)} bytes): {path}")
-    try:
-        pe = pefile.PE(data=raw, fast_load=False)
-    except Exception as exc:
-        raise DesktopScanError(f"failed to parse PE: {exc}") from exc
-
-    opt = pe.OPTIONAL_HEADER
-    facts = PeFacts(
+    facts = _parse_pe_bytes(
+        raw,
         path=str(path),
-        sha256=hashlib.sha256(raw).hexdigest(),
-        size_bytes=len(raw),
-        machine=_MACHINE_NAMES.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
-        bits=64 if opt.Magic == 0x20B else 32,
-        subsystem=_SUBSYSTEM_NAMES.get(getattr(opt, "Subsystem", 0), "?"),
-        dll_characteristics=getattr(opt, "DllCharacteristics", 0),
+        error_cls=DesktopScanError,
+        max_imports=_MAX_IMPORTS_KEPT,
     )
-
-    # .NET? COM descriptor data directory (index 14) with a nonzero VA.
-    try:
-        clr_dir = opt.DATA_DIRECTORY[14]
-        facts.is_dotnet = bool(clr_dir.VirtualAddress and clr_dir.Size)
-    except (IndexError, AttributeError):
-        facts.is_dotnet = False
-
-    for s in pe.sections:
-        name = s.Name.rstrip(b"\x00").decode("ascii", "replace")
-        try:
-            entropy = float(s.get_entropy())
-        except Exception:
-            entropy = 0.0
-        facts.sections.append(SectionFacts(
-            name=name, entropy=round(entropy, 3), raw_size=int(s.SizeOfRawData),
-            executable=bool(s.Characteristics & 0x20000000),
-            writable=bool(s.Characteristics & 0x80000000),
-        ))
-
-    if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
-        for entry in pe.DIRECTORY_ENTRY_IMPORT:
-            dll = entry.dll.decode("ascii", "replace").lower()
-            for imp in entry.imports:
-                if imp.name:
-                    facts.imports.append(f"{dll}!{imp.name.decode('ascii', 'replace')}")
-            if len(facts.imports) >= _MAX_IMPORTS_KEPT:
-                break
-    facts.import_count = len(facts.imports)
     return facts, raw
 
 
@@ -281,38 +211,12 @@ def dotnet_corpus(pe_module: Any) -> list[SourceFile]:
 
 _MIN_STRING_LEN = 6
 
+from challenger.shared.strings import strings_corpus as _shared_strings_corpus
+
 
 def _strings_corpus(raw: bytes, relpath: str) -> SourceFile:
     """ASCII + UTF-16LE printable strings, capped, as one pseudo-file."""
-    out: list[str] = []
-    total = 0
-    cur = bytearray()
-    for b in raw:
-        if 0x20 <= b < 0x7F or b in (0x09,):
-            cur.append(b)
-        else:
-            if len(cur) >= _MIN_STRING_LEN:
-                s = cur.decode("ascii")
-                out.append(s)
-                total += len(s) + 1
-                if total >= _MAX_STRING_CHARS:
-                    break
-            cur = bytearray()
-    if total < _MAX_STRING_CHARS and len(cur) >= _MIN_STRING_LEN:
-        out.append(cur.decode("ascii"))
-        total += len(cur) + 1
-
-    if total < _MAX_STRING_CHARS:
-        wide: list[str] = []
-        wtotal = 0
-        for m in re.finditer(rb"(?:[\x20-\x7e]\x00){%d,}" % _MIN_STRING_LEN, raw):
-            s = m.group(0).decode("utf-16-le")
-            wide.append(s)
-            wtotal += len(s) + 1
-            if wtotal >= _MAX_STRING_CHARS - total:
-                break
-        out.extend(wide)
-    return SourceFile(relpath, Path(relpath), "\n".join(out))
+    return _shared_strings_corpus(raw, relpath, min_len=_MIN_STRING_LEN, max_chars=_MAX_STRING_CHARS)
 
 
 # ---------------------------------------------------------------- asar parsing
@@ -465,8 +369,9 @@ def audit_hardening(facts: PeFacts) -> list[dict]:
             })
 
     # packing heuristic: very-high-entropy non-empty section + tiny import table
-    hot = [s for s in facts.sections if s.raw_size > 0 and s.entropy >= 7.2]
-    if hot and facts.import_count < 10:
+    non_empty = [s for s in facts.sections if s.raw_size > 0]
+    if _is_likely_packed([s.entropy for s in non_empty], facts.import_count):
+        hot = [s for s in non_empty if s.entropy >= 7.2]
         names = ", ".join(f"{s.name}({s.entropy})" for s in hot[:4])
         findings.append({
             "kind": "hardening", "rule": "desktop.pe.packed-sections",
@@ -646,83 +551,42 @@ def audit_electron_prefs(corpus: list[SourceFile]) -> list[dict]:
 
 # ---------------------------------------------------------------- lens: endpoints
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>)\]\\]{4,}", re.IGNORECASE)
-_IP_RE = re.compile(r"\b(?!(?:0|127|255)\.)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b")
-_PRIVATE_IP_RE = re.compile(r"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)")
-# version-number shapes (x.y.0.0) masquerade as IPs in string tables
-_VERSION_LIKE_IP_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.0\.0(?::\d+)?$")
-
-_MAX_ENDPOINTS = 300
-
-# schema/doc/example hosts shipped as constants by toolkits — never real backends
-_BENIGN_ENDPOINT_HOSTS = {
-    "schema.org", "w3.org", "www.w3.org", "schemas.android.com",
-    "schemas.microsoft.com", "ns.adobe.com", "purl.org", "apache.org",
-    "www.apache.org", "localhost", "example.com", "example.org",
-    "microsoft.com", "www.microsoft.com", "go.microsoft.com",
-    "msdn.microsoft.com", "learn.microsoft.com", "aka.ms",
-    "opensource.org", "gnu.org", "www.gnu.org",
-}
-
-
-def _endpoint_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+from challenger.shared.endpoints import (
+    DESKTOP_BENIGN_HOSTS as _BENIGN_ENDPOINT_HOSTS,
+    extract_endpoints as _shared_extract_endpoints,
+)
 
 
 def extract_endpoints(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
-    urls: set[str] = set()
-    ips: set[str] = set()
-    for f in corpus:
-        for m in _URL_RE.finditer(f.text):
-            url = m.group(0).rstrip(".,;:!?]\"'")
-            host = _endpoint_host(url)
-            if len(url) < 200 and host and host not in _BENIGN_ENDPOINT_HOSTS:
-                urls.add(url)
-            if len(urls) >= _MAX_ENDPOINTS:
-                break
-        for m in _IP_RE.finditer(f.text):
-            ip = m.group(0)
-            if not _PRIVATE_IP_RE.match(ip) and not _VERSION_LIKE_IP_RE.match(ip):
-                ips.add(ip)
-
-    findings: list[dict] = []
-    for url in sorted(u for u in urls if u.lower().startswith("http://"))[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "desktop.endpoint.cleartext-http",
-            "severity": "low", "confidence": "high",
-            "description": "Hardcoded cleartext HTTP endpoint — traffic interceptable (CWE-319)",
-            "file": "strings", "line": 0, "excerpt": url[:240],
-        })
-    for ip in sorted(ips)[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "desktop.endpoint.hardcoded-ip",
-            "severity": "low", "confidence": "medium",
-            "description": "Hardcoded IP address in strings — possible pinned backend/C2 (CWE-798)",
-            "file": "strings", "line": 0, "excerpt": ip,
-        })
-    inventory = sorted(urls) + sorted(ips)
-    return findings, inventory[:_MAX_ENDPOINTS]
+    return _shared_extract_endpoints(
+        corpus,
+        rule_prefix="desktop",
+        file_label="strings",
+        ip_description="Hardcoded IP address in strings — possible pinned backend/C2 (CWE-798)",
+        benign_hosts=_BENIGN_ENDPOINT_HOSTS,
+    )
 
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, artifacts: list[Artifact], stats: dict,
                  duration_s: float, findings: list[dict],
                  endpoints: list[str]) -> dict:
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("file", ""), f.get("rule", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("file", ""), f.get("rule", "")),
+    )
 
     art_blocks: list[dict] = []
     for a in artifacts:
@@ -770,44 +634,28 @@ def render_markdown(report: dict) -> str:
                 f"{a['size_bytes']:,} bytes")
     lines += [
         f"- duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Static desktop findings are candidates for review, not confirmed exploits.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | kind | rule | detail |", "|---|---|---|---|"]
-        for f in report["findings"]:
-            loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['kind']} | {f['rule']} | {loc}: {detail} |")
-    else:
-        lines.append("No findings.")
-    if report.get("endpoints"):
-        lines += ["", f"## Hardcoded endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_findings_table(report["findings"], include_kind=True, include_location=True)
+    lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"desktop scan {report['report_id']} — {report['target']}\n"
-        f"artifacts {len(report['artifacts'])} · findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"desktop scan {report['report_id']} — {report['target']}\n"
+            f"artifacts {len(report['artifacts'])} · findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate
@@ -835,14 +683,9 @@ def run_desktop_scan(target: str) -> dict:
         elif a.asar is not None:
             findings.extend(audit_electron_prefs(a.corpus))
 
-    # dedupe identical (rule, file, excerpt) rows from overlapping corpora
-    seen: set[tuple[str, str, str]] = set()
-    deduped: list[dict] = []
-    for f in findings:
-        key = (f["rule"], f.get("file", ""), f.get("excerpt", ""))
-        if key not in seen:
-            seen.add(key)
-            deduped.append(f)
+    from challenger.shared.findings import dedupe_findings
+
+    deduped = dedupe_findings(findings)
 
     stats = {
         "artifacts": len(artifacts),

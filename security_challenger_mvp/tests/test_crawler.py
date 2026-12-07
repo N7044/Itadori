@@ -314,3 +314,78 @@ def test_runner_integrates_crawler(pki):
         assert f"https://lab.test:{server.port}/login" in report.targets_scanned
     finally:
         server.close()
+
+
+def test_crawler_dedups_catchall_keeps_seed_robots_sitemap_and_distinct():
+    """Near-duplicate catch-all HTML must not enter pages/discovered_urls or attack_surface.query_params,
+    while seed, robots.txt/sitemap.xml URLs, and distinct pages are always preserved."""
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"]),
+        targets=["https://lab.test/"],
+    )
+    catchall_html = (
+        "<html><head><title>App Shell</title></head><body>"
+        "Navigation header footer sidebar copyright company platform dashboard "
+        "loading application bundle interactive client router fallback shell "
+        "<a href='/dup1?leak=1'>Dup1</a> <a href='/dup2'>Dup2</a> <a href='/distinct'>Distinct</a>"
+        "</body></html>"
+    ).encode("utf-8")
+    near_dup_html = (
+        "<html><head><title>App Shell</title></head><body>"
+        "Navigation header footer sidebar copyright company platform dashboard "
+        "loading application bundle interactive client router fallback shell "
+        "<a href='/dup1?leak=1'>Dup1</a> <a href='/dup2'>Dup2</a> <a href='/distinct'>Distinct</a> extra"
+        "</body></html>"
+    ).encode("utf-8")
+    distinct_html = (
+        "<html><head><title>Admin Diagnostics Console</title></head><body>"
+        "Database telemetry worker queue partition metrics cluster shard latency "
+        "throughput certificate rotation audit ledger webhook dispatcher healthcheck "
+        "queue depth consumer lag memory pressure socket pool statistics"
+        "</body></html>"
+    ).encode("utf-8")
+
+    routes = {
+        "/": (200, "text/html", catchall_html),
+        "/dup1": (200, "text/html", catchall_html),
+        "/dup2": (200, "text/html", near_dup_html),
+        "/distinct": (200, "text/html", distinct_html),
+        "/robots.txt": (200, "text/plain", b"User-agent: *\nDisallow: /from-robots\n"),
+        "/sitemap.xml": (
+            200,
+            "application/xml",
+            b'<?xml version="1.0"?><urlset><url><loc>https://lab.test/from-sitemap</loc></url></urlset>',
+        ),
+        "/from-robots": (200, "text/html", catchall_html),
+        "/from-sitemap": (200, "text/html", catchall_html),
+    }
+
+    class _MockTransport:
+        config = cfg
+
+        def request(self, method: str, target: Target, **kwargs) -> NetworkResponse:
+            status, ct, body = routes.get(target.path, (404, "text/plain", b"not found"))
+            return NetworkResponse(
+                status_code=status,
+                headers=[("Content-Type", ct)],
+                body=body,
+                final_url=f"https://lab.test{target.path}",
+            )
+
+    res = crawl(
+        "https://lab.test/",
+        _MockTransport(),
+        max_pages=20,
+        max_depth=2,
+        content_similarity=True,
+        known_files=True,
+    )
+
+    assert "https://lab.test/" in res.discovered_urls
+    assert "https://lab.test/distinct" in res.discovered_urls
+    assert "https://lab.test/from-robots" in res.discovered_urls
+    assert "https://lab.test/from-sitemap" in res.discovered_urls
+    assert "https://lab.test/dup1?leak=1" not in res.discovered_urls
+    assert "https://lab.test/dup2" not in res.discovered_urls
+    assert "https://lab.test/dup1" not in res.attack_surface.query_params

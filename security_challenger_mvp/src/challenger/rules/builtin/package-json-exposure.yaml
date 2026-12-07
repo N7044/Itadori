@@ -1,0 +1,44 @@
+id: package-json-exposure
+info:
+  name: Exposed Node.js package.json manifest
+  severity: informational
+  description: Node package.json manifest is publicly readable, revealing exact dependencies
+    and scripts.
+  tags:
+  - node
+  - dependencies
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/package.json'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - ^\s*\{
+  - type: word
+    part: body
+    words:
+    - '"name"'
+    - '"version"'
+    condition: and
+  - type: word
+    part: body
+    words:
+    - '"dependencies"'
+    - '"devDependencies"'
+    - '"scripts"'
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

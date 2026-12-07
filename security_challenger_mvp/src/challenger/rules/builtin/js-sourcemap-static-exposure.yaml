@@ -1,0 +1,37 @@
+id: js-sourcemap-static-exposure
+info:
+  name: Exposed JavaScript source map under static/assets/dist
+  severity: informational
+  description: A JavaScript SourceMap v3 file is publicly served under static bundle
+    directories.
+  tags:
+  - sourcemap
+  - frontend
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/static/js/main.js.map'
+  - '{{BaseURL}}/assets/main.js.map'
+  - '{{BaseURL}}/dist/bundle.js.map'
+  - '{{BaseURL}}/assets/index.js.map'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - '"version":3'
+    - '"sources"'
+    - '"mappings"'
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

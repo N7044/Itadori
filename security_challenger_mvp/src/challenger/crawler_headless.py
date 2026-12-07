@@ -29,6 +29,7 @@ from challenger.crawler import (
     CrawlResult,
     HTMLLinkExtractor,
     is_in_scope_and_same_origin,
+    record_crawler_warning,
 )
 from challenger.discovery.attack import AttackSurface
 from challenger.discovery.forms import FormExtractor
@@ -48,53 +49,155 @@ def _perform_browser_login(
     seed_host: str,
     allowed_hosts: set[str],
     same_host_only: bool,
-) -> dict:
-    """Interactive form login in the browser context.
+) -> tuple[dict, Any]:
+    """Interactive form or JSON-fetch login in the browser context.
 
-    Fills the configured fields, submits, and judges success by the configured
-    success indicator (or by any session cookie appearing). Returns a
-    safe-to-store evidence dict: outcomes and cookie NAMES, never values.
+    Fills configured fields + submits (or triggers fetch when mode=='json'),
+    extracts context cookies + localStorage/sessionStorage tokens into an
+    in-memory AuthSession, and returns (redacted_evidence, auth_session).
     """
-    evidence: dict[str, Any] = {"mode": "browser", "login_url": auth.login_url}
+    from challenger.discovery.auth import AuthSession
+
+    parsed_login = urllib.parse.urlsplit(auth.login_url)
+    login_port = parsed_login.port or (443 if (parsed_login.scheme or "https") == "https" else 80)
+    login_origin = (
+        f"{parsed_login.scheme or 'https'}://{normalize_hostname(parsed_login.hostname or seed_host)}"
+        if login_port in (80, 443)
+        else f"{parsed_login.scheme or 'https'}://{normalize_hostname(parsed_login.hostname or seed_host)}:{login_port}"
+    )
+
     if not is_browser_request_allowed(auth.login_url, seed_host, allowed_hosts, same_host_only):
-        evidence.update(success=False, detail="login URL rejected by scope gate")
-        return evidence
+        sess = AuthSession(
+            success=False,
+            mode="browser",
+            origin=login_origin,
+            detail="login URL rejected by scope gate",
+        )
+        return sess.evidence(), sess
+
     try:
         page.goto(auth.login_url, wait_until="domcontentloaded")
-        page.fill(f"input[name='{auth.username_field}']", auth.username)
-        page.fill(f"input[name='{auth.password_field}']", auth.password)
-        try:
-            page.click("button[type='submit']", timeout=2000)
-        except Exception:
-            page.press(f"input[name='{auth.password_field}']", "Enter")
+        mode_kind = auth.effective_mode() if hasattr(auth, "effective_mode") else "form"
+        if mode_kind == "json":
+            from challenger.discovery.auth import _build_json_login_payload
+
+            body_bytes = _build_json_login_payload(auth, None)
+            page.evaluate(
+                """async ([url, method, bodyStr]) => {
+                    const r = await fetch(url, {
+                        method,
+                        headers: {"Content-Type": "application/json", "Accept": "application/json"},
+                        body: bodyStr
+                    });
+                    return r.status;
+                }""",
+                [auth.login_url, getattr(auth, "method", "POST") or "POST", body_bytes.decode("utf-8")],
+            )
+        else:
+            page.fill(f"input[name='{auth.username_field}']", auth.username)
+            page.fill(f"input[name='{auth.password_field}']", auth.password)
+            try:
+                page.click("button[type='submit']", timeout=5000)
+            except Exception:
+                page.press(f"input[name='{auth.password_field}']", "Enter")
         try:
             page.wait_for_load_state("networkidle", timeout=5000)
         except Exception:
             pass
+        if auth.success_regex is not None:
+            for _ in range(20):
+                if any(re.search(auth.success_regex, h) for h in (page.url, page.content())):
+                    break
+                page.wait_for_timeout(100)
     except Exception as exc:
-        evidence.update(success=False, detail=f"browser login failed: {type(exc).__name__}")
-        return evidence
+        sess = AuthSession(
+            success=False,
+            mode="browser",
+            origin=login_origin,
+            detail=f"browser login failed: {type(exc).__name__}",
+        )
+        return sess.evidence(), sess
 
-    cookie_names = sorted({c.get("name", "") for c in context.cookies() if c.get("name")})
+    raw_cookies = context.cookies() or []
+    cookie_pairs: list[str] = []
+    cookie_names: list[str] = []
+    seen_c: set[str] = set()
+    for c in raw_cookies:
+        cname = str(c.get("name") or "").strip()
+        cval = str(c.get("value") or "")
+        if cname and cname not in seen_c:
+            seen_c.add(cname)
+            cookie_names.append(cname)
+            cookie_pairs.append(f"{cname}={cval}")
+    cookie_header = "; ".join(cookie_pairs)
+
+    storage_keys_found: list[str] = []
+    captured_token: str | None = None
+    token_source: str | None = None
+    try:
+        storage_dump = page.evaluate(
+            """() => ({
+                local: Object.entries(window.localStorage || {}),
+                session: Object.entries(window.sessionStorage || {})
+            })"""
+        ) or {}
+    except Exception:
+        storage_dump = {}
+
+    preferred_keys = {str(k).lower() for k in (getattr(auth, "storage_keys", None) or [])}
+    jwt_re = re.compile(r"^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+    for bucket_name in ("local", "session"):
+        store_label = "localStorage" if bucket_name == "local" else "sessionStorage"
+        for pair in storage_dump.get(bucket_name) or []:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                continue
+            sk, sv = str(pair[0]), str(pair[1] or "")
+            if not sk:
+                continue
+            storage_keys_found.append(f"{store_label}:{sk}")
+            if sv and (sk.lower() in preferred_keys or jwt_re.match(sv)):
+                if captured_token is None:
+                    captured_token = sv
+                    token_source = f"{store_label}:{sk}"
+
+    auth_headers: dict[str, str] = {}
+    if captured_token:
+        tok_hdr = getattr(auth, "token_header_name", "Authorization") or "Authorization"
+        tok_pref = getattr(auth, "token_prefix", "Bearer ")
+        if tok_pref is None:
+            tok_pref = ""
+        auth_headers[tok_hdr] = (
+            captured_token
+            if (tok_pref and captured_token.lower().startswith(tok_pref.lower()))
+            else f"{tok_pref}{captured_token}"
+        )
+
     if auth.success_regex is not None:
         haystacks = [page.url, page.content()]
         success = any(re.search(auth.success_regex, h) for h in haystacks)
         detail = "success indicator matched" if success else "success indicator not found"
     else:
-        success = bool(cookie_names)
+        success = bool(cookie_names or captured_token)
         detail = (
-            f"session cookies present ({len(cookie_names)})"
+            f"session captured (cookies={len(cookie_names)}, token={bool(captured_token)})"
             if success
-            else "no session cookies after login submit"
+            else "no session cookies or tokens after login submit"
         )
-    evidence.update(
+
+    sess = AuthSession(
         success=success,
         detail=detail,
-        cookie_names=cookie_names,
-        cookies_obtained=len(cookie_names),
+        mode="browser",
+        origin=login_origin,
+        cookie_header=cookie_header if success else "",
+        cookie_names=cookie_names if success else [],
+        auth_headers=auth_headers if success else {},
+        captured_token=captured_token if success else None,
+        token_source=token_source if success else None,
+        storage_keys_found=storage_keys_found,
         final_url=page.url,
     )
-    return evidence
+    return sess.evidence(), sess
 
 
 def _prepare_browser_environment() -> None:
@@ -179,6 +282,7 @@ def crawl_headless(
 
     attack_surface = AttackSurface()
     pages: list[CrawledPage] = []
+    warnings: list[dict[str, str]] = []
     visited: set[str] = set()
     queue: deque[tuple[str, int]] = deque([(clean_seed_url, 0)])
     last_load = 0.0
@@ -186,44 +290,102 @@ def crawl_headless(
     with sync_playwright() as pw:
         launch_args: list[str] = []
         if resolver is not None:
-            try:
-                answers = resolver.resolve(seed_host, seed_port)
-                if answers:
-                    launch_args.append(f"--host-resolver-rules=MAP {seed_host} {answers[0]}")
-            except Exception:
-                pass
+            map_rules: list[str] = []
+            for host in sorted({seed_host, *allowed_hosts}):
+                if not host:
+                    continue
+                try:
+                    answers = resolver.resolve(host, seed_port)
+                    if answers:
+                        map_rules.append(f"MAP {host} {answers[0]}")
+                except Exception:
+                    continue
+            if map_rules:
+                launch_args.append(f"--host-resolver-rules={', '.join(map_rules)}")
         launch_kwargs: dict[str, Any] = {"headless": True}
         if launch_args:
             launch_kwargs["args"] = launch_args
         browser = pw.chromium.launch(**launch_kwargs)
+        context = None
         try:
             context = browser.new_context(ignore_https_errors=True)
             context.set_default_timeout(nav_timeout_ms)
+            scope_state: dict[str, Any] = {"seed_host": seed_host, "seed_adopted": False}
 
             def _route_handler(route):
                 url = route.request.url
-                if is_browser_request_allowed(url, seed_host, allowed_hosts, same_host_only):
+                req_host = (urllib.parse.urlsplit(url).hostname or "").lower()
+                # Allow in-scope redirects from the initial seed navigation (e.g. apex -> www)
+                # and update the tracked canonical seed host before subsequent pages load.
+                if (
+                    not scope_state["seed_adopted"]
+                    and route.request.is_navigation_request()
+                    and route.request.redirected_from is not None
+                    and req_host in allowed_hosts
+                ):
+                    scope_state["seed_host"] = req_host
+                if is_browser_request_allowed(
+                    url, scope_state["seed_host"], allowed_hosts, same_host_only
+                ):
                     route.continue_()
                 else:
                     route.abort()
 
             page = context.new_page()
             page.route("**/*", _route_handler)
-            xhr_endpoints: list[str] = []
-            page.on(
-                "request",
-                lambda req: xhr_endpoints.append(req.url)
-                if req.resource_type in ("xhr", "fetch")
-                else None,
-            )
+            xhr_requests: list[tuple[str, str, list[str], str | None, dict[str, Any]]] = []
+
+            def _record_xhr(req: Any) -> None:
+                if req.resource_type not in ("xhr", "fetch"):
+                    return
+                param_names: list[str] = []
+                body_defaults: dict[str, Any] = {}
+                content_type: str | None = None
+                try:
+                    raw_ct = ""
+                    if hasattr(req, "headers") and isinstance(req.headers, dict):
+                        raw_ct = str(req.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                    content_type = raw_ct or None
+                    post_data = req.post_data
+                    if post_data:
+                        stripped = post_data.strip()
+                        if stripped.startswith("{"):
+                            import json as _json
+                            parsed_json = _json.loads(stripped)
+                            if isinstance(parsed_json, dict):
+                                param_names = [str(k) for k in parsed_json.keys()]
+                                for k, v in parsed_json.items():
+                                    if isinstance(v, (str, int, float, bool)) and v != "":
+                                        body_defaults[str(k)] = v
+                                if not content_type:
+                                    content_type = "application/json"
+                        elif "=" in stripped:
+                            pairs = urllib.parse.parse_qsl(stripped, keep_blank_values=True)
+                            param_names = [k for k, _ in pairs if k]
+                            for k, v in pairs:
+                                if k and v and k not in body_defaults:
+                                    body_defaults[k] = v
+                            if not content_type:
+                                content_type = "application/x-www-form-urlencoded"
+                except Exception:
+                    param_names = []
+                    body_defaults = {}
+                xhr_requests.append(
+                    (req.url, (req.method or "GET").upper(), param_names, content_type, body_defaults)
+                )
+
+            page.on("request", _record_xhr)
 
             # Interactive form login before crawling. The session lives in the
             # browser context (cookies/storage), so all later pages and XHRs
             # are authenticated. Failure records honest evidence and the crawl
             # proceeds anonymous.
             auth_evidence: dict | None = None
+            auth_session: Any = None
             if auth is not None and getattr(auth, "enabled", False):
-                auth_evidence = _perform_browser_login(page, context, auth, seed_host, allowed_hosts, same_host_only)
+                auth_evidence, auth_session = _perform_browser_login(
+                    page, context, auth, scope_state["seed_host"], allowed_hosts, same_host_only
+                )
 
             while queue and len(pages) < max_pages:
                 current_url, depth = queue.popleft()
@@ -236,6 +398,7 @@ def crawl_headless(
                 if wait > 0:
                     time.sleep(wait)
 
+                is_seed_step = len(pages) == 0
                 error_msg: str | None = None
                 try:
                     page.goto(current_url, wait_until="domcontentloaded")
@@ -251,21 +414,55 @@ def crawl_headless(
                     html_text = ""
                     final_url = current_url
                     error_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    record_crawler_warning(warnings, current_url, exc, "headless_goto")
                 last_load = time.monotonic()
+
+                page_record_url = current_url
+                if is_seed_step and final_url and error_msg is None:
+                    ok, adopted = is_in_scope_and_same_origin(
+                        final_url, seed_target, config, same_host_only=False
+                    )
+                    if ok and adopted is not None and (
+                        adopted.hostname,
+                        adopted.port,
+                        adopted.path,
+                    ) != (seed_target.hostname, seed_target.port, seed_target.path):
+                        seed_target = adopted
+                        seed_host = adopted.hostname
+                        scope_state["seed_host"] = adopted.hostname
+                        clean_seed_url = urllib.parse.urlunsplit(
+                            (
+                                seed_target.scheme,
+                                seed_target.hostname
+                                if seed_target.port in (80, 443)
+                                else f"{seed_target.hostname}:{seed_target.port}",
+                                seed_target.path,
+                                seed_target.query,
+                                "",
+                            )
+                        )
+                        page_record_url = clean_seed_url
+                        visited.add(clean_seed_url)
+                if is_seed_step:
+                    scope_state["seed_adopted"] = True
 
                 # Map the browser URL back onto a Target for scope-aware parsing.
                 final_parts = urllib.parse.urlsplit(final_url)
+                try:
+                    final_norm_host = normalize_hostname(final_parts.hostname or seed_target.hostname)
+                except ValueError:
+                    final_norm_host = seed_target.hostname
                 page_target = Target(
                     scheme=final_parts.scheme or seed_target.scheme,
-                    hostname=seed_target.hostname,
+                    hostname=final_norm_host,
                     port=final_parts.port or seed_target.port,
                     path=final_parts.path or "/",
                     query=final_parts.query or "",
                 )
                 pages.append(
-                    CrawledPage(url=current_url, target=page_target, depth=depth, response=None, error=error_msg)
+                    CrawledPage(url=page_record_url, target=page_target, depth=depth, response=None, error=error_msg)
                 )
-                attack_surface.add_url(current_url)
+                attack_surface.add_url(page_record_url)
                 if not html_text:
                     continue
 
@@ -276,8 +473,8 @@ def crawl_headless(
                         form_ex.close()
                         for form in form_ex.forms:
                             attack_surface.add_form(form)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        record_crawler_warning(warnings, final_url, exc, "headless_forms")
 
                 if depth < max_depth:
                     try:
@@ -293,20 +490,38 @@ def crawl_headless(
                             if ok and next_target is not None:
                                 if len(visited) + len(queue) < max_pages * 5:
                                     queue.append((candidate, depth + 1))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        record_crawler_warning(warnings, final_url, exc, "headless_link_extract")
 
             # XHR/fetch endpoints the app called while rendering (SPA surface).
-            for endpoint in xhr_endpoints:
+            for endpoint, req_method, req_params, req_ct, req_defaults in xhr_requests:
                 ok, _ = is_in_scope_and_same_origin(
                     endpoint, seed_target, config, same_host_only=same_host_only
                 )
                 if ok:
-                    attack_surface.add_js_endpoints([endpoint])
-
-            context.close()
+                    if endpoint not in attack_surface.js_endpoints:
+                        attack_surface.js_endpoints.append(endpoint)
+                    attack_surface.add_url(endpoint)
+                    is_body = req_method in ("POST", "PUT", "PATCH", "DELETE")
+                    attack_surface.add_endpoint(
+                        endpoint,
+                        method=req_method,
+                        content_type=req_ct,
+                        body_params=req_params if is_body else None,
+                        query_params=None if is_body else req_params,
+                        body_defaults=req_defaults if is_body else None,
+                        source="headless",
+                    )
         finally:
-            browser.close()
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
+            try:
+                browser.close()
+            except Exception:
+                pass
 
     return CrawlResult(
         seed_url=clean_seed_url,
@@ -314,4 +529,6 @@ def crawl_headless(
         discovered_urls=[p.url for p in pages],
         attack_surface=attack_surface,
         auth_evidence=auth_evidence,
+        auth_session=auth_session,
+        warnings=warnings,
     )

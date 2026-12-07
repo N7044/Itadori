@@ -1,0 +1,36 @@
+id: zip-backup-exposure
+info:
+  name: Exposed ZIP backup archive
+  severity: high
+  description: A ZIP archive at a common backup path was verified via PK magic bytes
+    using a capped byte-range read.
+  tags:
+  - backup
+  - archive
+  - exposure
+  references:
+  - CWE-530
+  cwe_id: CWE-530
+phase: delivery
+max_requests: 5
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/backup.zip'
+  - '{{BaseURL}}/site.zip'
+  - '{{BaseURL}}/www.zip'
+  - '{{BaseURL}}/archive.zip'
+  - '{{BaseURL}}/src.zip'
+  headers:
+    Range: bytes=0-4095
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - startswith(body_hex, '504b0304')
+    - not contains(tolower(body), '<html')
+    condition: and

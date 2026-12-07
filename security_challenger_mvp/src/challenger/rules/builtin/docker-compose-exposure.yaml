@@ -1,0 +1,39 @@
+id: docker-compose-exposure
+info:
+  name: Exposed Docker Compose service manifest
+  severity: medium
+  description: A docker-compose YAML file is publicly readable, exposing internal
+    topology, images, and ports.
+  tags:
+  - docker
+  - config
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/docker-compose.yml'
+  - '{{BaseURL}}/docker-compose.yaml'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - '(?m)^services:'
+  - type: word
+    part: body
+    words:
+    - 'image:'
+    - 'build:'
+    - 'ports:'
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

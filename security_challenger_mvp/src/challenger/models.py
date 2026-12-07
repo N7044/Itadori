@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from challenger.config import StrictModel
@@ -26,6 +26,9 @@ class Confidence(str, Enum):
     low = "low"
     medium = "medium"
     high = "high"
+
+
+AuthContext = Literal["unauthenticated", "authenticated", "cross_account"]
 
 
 class Observation(StrictModel):
@@ -77,8 +80,10 @@ class Finding(StrictModel):
     target_url: str | None = None
     stable_key: str | None = None
     fingerprint: str | None = None
+    group_id: str | None = None
     references: list[str] = Field(default_factory=list)
     kill_chain_phase: KillChainPhase | None = None
+    auth_context: AuthContext | None = None
 
     @model_validator(mode="after")
     def validate_severity(self) -> "Finding":
@@ -99,6 +104,19 @@ class Finding(StrictModel):
                 stable_key=self.stable_key,
             )
 
+        if self.group_id is None:
+            from challenger.shared.findings import compute_group_id
+
+            self.group_id = compute_group_id(
+                {
+                    "kind": self.check,
+                    "rule": self.rule_id or self.reason_code or self.check,
+                    "target_origin": self.target_origin or "",
+                    "target_url": self.target_url or "",
+                    "excerpt": self.stable_key or "",
+                }
+            )
+
         # Auto-populate references from taxonomy if not set
         if not self.references and self.rule_id:
             from challenger.taxonomy import get_references_for_rule
@@ -115,6 +133,8 @@ class Finding(StrictModel):
         new_status: FindingStatus,
         *,
         severity: Severity | None = None,
+        confidence: Confidence | None = None,
+        auth_context: AuthContext | None = None,
         rationale: str | None = None,
         reason_code: str | None = None,
         timestamp: str | None = None,
@@ -148,7 +168,7 @@ class Finding(StrictModel):
             check=self.check,
             status=new_status,
             severity=new_severity,
-            confidence=self.confidence,
+            confidence=confidence if confidence is not None else self.confidence,
             rationale=rationale if rationale is not None else self.rationale,
             verification_predicate=self.verification_predicate,
             observation_ids=list(self.observation_ids),
@@ -161,4 +181,5 @@ class Finding(StrictModel):
             fingerprint=new_fp,
             references=list(self.references),
             kill_chain_phase=self.kill_chain_phase,
+            auth_context=auth_context if auth_context is not None else self.auth_context,
         )

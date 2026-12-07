@@ -265,3 +265,13 @@ def test_token_auth_gate(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_dashboard_does_not_claim_rejected_probes_proven_safe(server):
+    """Rejected probes mean the probe did not trigger, never proof of safety."""
+    status, _, body = _get(server + "/")
+    assert status == 200
+    html = body.decode("utf-8", errors="replace").lower()
+    assert "probes proven safe" not in html
+    assert "disproven" not in html
+

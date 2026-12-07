@@ -62,6 +62,7 @@ class ResponseView:
             "content_length": len(self.body),
             "content_type": content_type,
             "body": self.body_text,
+            "body_hex": self.body[:4096].hex(),
             "header": self.header_text,
             "raw": self.raw_text,
         }

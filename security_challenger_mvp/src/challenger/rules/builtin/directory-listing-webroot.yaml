@@ -1,0 +1,40 @@
+id: directory-listing-webroot
+info:
+  name: Directory listing enabled on auxiliary directory
+  severity: medium
+  description: Automatic web directory indexing discloses files under icons, media,
+    downloads, public, or logs folders.
+  tags:
+  - directory-listing
+  - misconfig
+  - exposure
+  references:
+  - CWE-548
+  cwe_id: CWE-548
+phase: delivery
+max_requests: 5
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/icons/'
+  - '{{BaseURL}}/media/'
+  - '{{BaseURL}}/downloads/'
+  - '{{BaseURL}}/public/'
+  - '{{BaseURL}}/logs/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Index of /
+    - Directory listing for /
+    condition: or
+  - type: word
+    part: body
+    words:
+    - <a href=
+    - Parent Directory
+    condition: or

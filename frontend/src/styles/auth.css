@@ -1,0 +1,259 @@
+/* Shared auth gate, user role pill, and dashboard admin strip */
+.auth-gate {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: radial-gradient(circle at 80% 10%, rgba(124, 92, 255, .18), transparent 45%),
+              radial-gradient(circle at 15% 85%, rgba(255, 49, 49, .12), transparent 45%),
+              var(--void, #060309);
+  color: var(--fg, #f4f1fa);
+  font-family: var(--display, "Space Grotesk", sans-serif);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: rgba(15, 11, 24, .92);
+  border: 1px solid rgba(124, 92, 255, .28);
+  border-radius: 18px;
+  padding: 32px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .65);
+  backdrop-filter: blur(18px);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono, monospace);
+  font-weight: 600;
+  letter-spacing: .24em;
+  font-size: 13px;
+  margin-bottom: 18px;
+}
+.auth-brand .kj { font-family: var(--jp, serif); font-size: 18px; color: var(--flash, #ff3131); letter-spacing: .08em; }
+.auth-brand em { color: var(--cursed, #7c5cff); font-style: normal; }
+.auth-hosted-tag {
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: .12em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 191, 36, .4);
+  color: #fbbf24;
+  background: rgba(251, 191, 36, .08);
+}
+
+.auth-card h2 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  margin-bottom: 8px;
+}
+.auth-sub {
+  font-size: 13px;
+  color: var(--muted, #9a93b0);
+  line-height: 1.55;
+  margin-bottom: 22px;
+}
+
+.auth-roles-info {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.auth-role-box {
+  background: rgba(255, 255, 255, .025);
+  border: 1px solid var(--line, rgba(255, 255, 255, .08));
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 11px;
+  color: var(--muted, #9a93b0);
+  line-height: 1.45;
+}
+.auth-role-box strong {
+  display: block;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.auth-role-box.u strong { color: #60a5fa; }
+.auth-role-box.a strong { color: #f0b429; }
+
+.auth-field {
+  margin-bottom: 14px;
+}
+.auth-field label {
+  display: block;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--muted, #9a93b0);
+  margin-bottom: 6px;
+}
+.auth-field input {
+  width: 100%;
+  background: #0a0714;
+  border: 1px solid var(--line, rgba(255, 255, 255, .1));
+  border-radius: 9px;
+  padding: 11px 13px;
+  color: var(--fg, #f4f1fa);
+  font-family: var(--mono, monospace);
+  font-size: 13px;
+  outline: none;
+  transition: border-color .15s;
+}
+.auth-field input:focus { border-color: var(--cursed, #7c5cff); }
+
+.auth-err {
+  background: rgba(255, 49, 49, .1);
+  border: 1px solid rgba(255, 49, 49, .4);
+  color: #fca5a5;
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+}
+
+.auth-submit {
+  width: 100%;
+  background: linear-gradient(135deg, #7c5cff, #ff3131);
+  color: #fff;
+  border: 0;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  cursor: pointer;
+  transition: opacity .15s, transform .15s;
+}
+.auth-submit:hover { opacity: .94; transform: translateY(-1px); }
+.auth-submit:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+
+.auth-token-toggle {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, .08));
+}
+.auth-link-btn {
+  background: none;
+  border: 0;
+  color: var(--muted, #9a93b0);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+.auth-link-btn:hover { color: var(--fg, #f4f1fa); }
+
+/* Nav session pill + admin link */
+.nav-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 16px;
+}
+.role-chip {
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  letter-spacing: .08em;
+  padding: 4px 10px;
+  border-radius: 20px;
+  border: 1px solid rgba(96, 165, 250, .35);
+  background: rgba(96, 165, 250, .1);
+  color: #93c5fd;
+  text-transform: uppercase;
+}
+.role-chip.admin {
+  border-color: rgba(240, 180, 41, .45);
+  background: rgba(240, 180, 41, .12);
+  color: #fcd34d;
+}
+.pill.admin-pill {
+  border-color: rgba(240, 180, 41, .55);
+  color: #fcd34d;
+  margin-left: 8px;
+}
+.pill.admin-pill:hover {
+  background: #f0b429;
+  color: #140f04;
+  box-shadow: 0 0 24px rgba(240, 180, 41, .4);
+}
+.logout-btn {
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  background: rgba(255, 255, 255, .04);
+  color: var(--muted, #9a93b0);
+  border: 1px solid var(--line, rgba(255, 255, 255, .12));
+  border-radius: 20px;
+  padding: 5px 11px;
+  cursor: pointer;
+  transition: all .2s;
+}
+.logout-btn:hover { color: #fff; border-color: rgba(255, 49, 49, .6); background: rgba(255, 49, 49, .15); }
+
+/* Dashboard inline admin run-types tally strip */
+.runtype-admin-strip {
+  margin: 0 0 26px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(240, 180, 41, .32);
+  background: linear-gradient(135deg, rgba(240, 180, 41, .06), rgba(124, 92, 255, .05));
+}
+.runtype-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.runtype-strip-title {
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: #fcd34d;
+}
+.runtype-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+.runtype-mini {
+  background: rgba(10, 7, 20, .7);
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.runtype-mini.has-runs { border-color: rgba(124, 92, 255, .35); }
+.runtype-mini .rt-name {
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  color: var(--muted, #9a93b0);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.runtype-mini .rt-cnt {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--fg, #f4f1fa);
+  line-height: 1.1;
+}
+.runtype-mini .rt-sub {
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  color: #9a93b0;
+}

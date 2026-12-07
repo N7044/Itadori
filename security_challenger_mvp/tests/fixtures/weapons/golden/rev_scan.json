@@ -1,0 +1,42 @@
+{
+  "counts_by_kind": {
+    "anti_analysis": 1,
+    "crypto": 1,
+    "decompile": 1
+  },
+  "counts_by_severity": {
+    "informational": 2,
+    "medium": 1
+  },
+  "finding_count": 3,
+  "findings": [
+    {
+      "confidence": "medium",
+      "file": "",
+      "kind": "anti_analysis",
+      "line": 0,
+      "rule": "rev.antidebug.rdtsc",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "",
+      "kind": "crypto",
+      "line": 0,
+      "rule": "rev.crypto.sha256",
+      "severity": "informational",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "",
+      "kind": "decompile",
+      "line": 0,
+      "rule": "rev.decompile.pseudocode",
+      "severity": "informational",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-rev-scan"
+}

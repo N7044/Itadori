@@ -535,3 +535,56 @@ def test_cors_preflight_missing_variant(pki):
             assert obs.evidence["preflight_status"] == "missing"
     finally:
         server.close()
+
+
+def test_cors_regex_bypass_suffix_and_prefix_with_credentials():
+    deny_resp = NetworkResponse(status_code=200, headers=[], body=b"OK", final_url="https://lab.test/")
+    for bypass_origin in (
+        "https://lab.test.evil.invalid",
+        "https://evil-lab.test",
+        "https://labxtest",
+    ):
+        bypass_resp = NetworkResponse(
+            status_code=200,
+            headers=[
+                ("Access-Control-Allow-Origin", bypass_origin),
+                ("Access-Control-Allow-Credentials", "true"),
+                ("Vary", "Origin"),
+            ],
+            body=b"OK",
+            final_url="https://lab.test/",
+        )
+        transport = make_mock_transport({
+            "https://evil.invalid": deny_resp,
+            "https://attacker.invalid": deny_resp,
+            "null": deny_resp,
+            bypass_origin: bypass_resp,
+        })
+        res = CorsCheck().run(make_context(transport))
+        regex_f = [f for f in res.findings if f.stable_key == "regex_bypass_reflection"]
+        assert len(regex_f) == 1, f"expected regex_bypass finding for {bypass_origin}"
+        assert regex_f[0].status == FindingStatus.confirmed
+        assert regex_f[0].severity == Severity.high
+        assert regex_f[0].reason_code == "regex_bypass_with_credentials"
+
+
+def test_cors_regex_bypass_no_credentials_is_low():
+    deny_resp = NetworkResponse(status_code=200, headers=[], body=b"OK", final_url="https://lab.test/")
+    bypass_resp = NetworkResponse(
+        status_code=200,
+        headers=[("Access-Control-Allow-Origin", "https://evil-lab.test")],
+        body=b"OK",
+        final_url="https://lab.test/",
+    )
+    transport = make_mock_transport({
+        "https://evil.invalid": deny_resp,
+        "https://attacker.invalid": deny_resp,
+        "null": deny_resp,
+        "https://evil-lab.test": bypass_resp,
+    })
+    res = CorsCheck().run(make_context(transport))
+    regex_f = [f for f in res.findings if f.stable_key == "regex_bypass_reflection"]
+    assert len(regex_f) == 1
+    assert regex_f[0].status == FindingStatus.confirmed
+    assert regex_f[0].severity == Severity.low
+    assert regex_f[0].reason_code == "regex_bypass_no_credentials"

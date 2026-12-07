@@ -15,10 +15,12 @@ commit list proving where it lived.
 """
 
 from collections.abc import Iterator
+import os
 from pathlib import Path
 from typing import Any
 import re
 import subprocess
+from urllib.parse import urlsplit
 
 from challenger.secrets.engine import collect_rule_matches
 from challenger.secrets.model import SecretRule, rule_applies_to_path
@@ -73,6 +75,42 @@ def verify_git_repo(repo: Path) -> None:
     out = _run_git(repo, ["rev-parse", "--is-inside-work-tree"])
     if out.strip() != "true":
         raise GitHistoryError(f"'{repo}' is not inside a git work tree")
+
+
+def is_remote_git_url(value: str) -> bool:
+    return bool(re.match(r"^https?://", value.strip(), re.IGNORECASE))
+
+
+def clone_remote_git_repo(url: str, dest: Path, *, max_commits: int = DEFAULT_MAX_COMMITS) -> Path:
+    """Shallow-clone a remote http(s) Git repository into dest without checking out files."""
+    cleaned = url.strip()
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise GitHistoryError(f"invalid git URL: {url!r}")
+    if parsed.username or parsed.password:
+        raise GitHistoryError("git URL must not contain credentials")
+    if any(ch.isspace() for ch in cleaned):
+        raise GitHistoryError("git URL must not contain whitespace")
+
+    depth = max(1, min(int(max_commits), 10000))
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        proc = subprocess.run(
+            ["git", "clone", "--no-checkout", "--quiet", f"--depth={depth}", "--", cleaned, str(dest)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120.0,
+            env=env,
+        )
+    except FileNotFoundError as exc:
+        raise GitHistoryError("git executable not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GitHistoryError("git clone timed out") from exc
+    if proc.returncode != 0:
+        raise GitHistoryError(f"git clone failed: {proc.stderr.strip()[:240]}")
+    return dest
 
 
 def list_commits(repo: Path, max_commits: int) -> list[str]:

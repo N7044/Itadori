@@ -266,3 +266,134 @@ def test_tls_check_inspection_failed_error():
     f = res.findings[0]
     assert f.status == FindingStatus.error
     assert f.reason_code == "inspection_failed"
+
+
+def test_pinned_transport_records_protocol_and_cipher(pki):
+    cert, key = pki.cert_files["valid"]
+    server = ThreadedTLSServer(cert, key)
+    try:
+        ctx = run_tls_check_with_server(server, pki.ca_cert_path)
+        insp = ctx.transport.inspect_tls(ctx.target)
+        assert insp.protocol_version in ("TLSv1.2", "TLSv1.3")
+        assert isinstance(insp.cipher_name, str) and len(insp.cipher_name) > 0
+        assert isinstance(insp.cipher_bits, int) and insp.cipher_bits >= 128
+
+        res = TLSCertCheck().run(ctx)
+        assert len(res.findings) == 1
+        assert res.findings[0].status == FindingStatus.rejected
+        obs = res.observations[0]
+        assert obs.evidence["protocol_version"] == insp.protocol_version
+        assert obs.evidence["cipher_name"] == insp.cipher_name
+        assert obs.evidence["cipher_bits"] == insp.cipher_bits
+    finally:
+        server.close()
+
+
+def test_tls_weak_protocol_confirmed():
+    transport = MagicMock(spec=PinnedTransport)
+    transport.inspect_tls.return_value = TLSInspection(
+        hostname="lab.test",
+        port=443,
+        chain_trusted=True,
+        hostname_matches=True,
+        not_before="2026-01-01T00:00:00Z",
+        not_after="2027-01-01T00:00:00Z",
+        certificate_fingerprint="abc123",
+        verification_error_code=None,
+        verification_error=None,
+        cause="ok",
+        trust_source="system",
+        protocol_version="TLSv1.0",
+        cipher_name="ECDHE-RSA-AES128-SHA",
+        cipher_bits=128,
+    )
+    config = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"]),
+    )
+    ctx = CheckContext(
+        run_id="weak-proto-run",
+        target=Target("https", "lab.test", 443),
+        response=None,
+        config=config,
+        transport=transport,
+    )
+    res = TLSCertCheck().run(ctx)
+    proto_findings = [f for f in res.findings if f.rule_id == "tls_weak_protocol"]
+    assert len(proto_findings) == 1
+    pf = proto_findings[0]
+    assert pf.status == FindingStatus.confirmed
+    assert pf.severity == Severity.medium
+    assert pf.reason_code == "deprecated_tls_protocol"
+
+
+def test_tls_weak_cipher_confirmed():
+    transport = MagicMock(spec=PinnedTransport)
+    transport.inspect_tls.return_value = TLSInspection(
+        hostname="lab.test",
+        port=443,
+        chain_trusted=True,
+        hostname_matches=True,
+        not_before="2026-01-01T00:00:00Z",
+        not_after="2027-01-01T00:00:00Z",
+        certificate_fingerprint="abc123",
+        verification_error_code=None,
+        verification_error=None,
+        cause="ok",
+        trust_source="system",
+        protocol_version="TLSv1.2",
+        cipher_name="DES-CBC3-SHA",
+        cipher_bits=112,
+    )
+    config = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"]),
+    )
+    ctx = CheckContext(
+        run_id="weak-cipher-run",
+        target=Target("https", "lab.test", 443),
+        response=None,
+        config=config,
+        transport=transport,
+    )
+    res = TLSCertCheck().run(ctx)
+    cipher_findings = [f for f in res.findings if f.rule_id == "tls_weak_cipher"]
+    assert len(cipher_findings) == 1
+    cf = cipher_findings[0]
+    assert cf.status == FindingStatus.confirmed
+    assert cf.severity == Severity.medium
+    assert cf.reason_code == "weak_tls_cipher"
+
+
+def test_tls_strong_protocol_and_cipher_clean():
+    transport = MagicMock(spec=PinnedTransport)
+    transport.inspect_tls.return_value = TLSInspection(
+        hostname="lab.test",
+        port=443,
+        chain_trusted=True,
+        hostname_matches=True,
+        not_before="2026-01-01T00:00:00Z",
+        not_after="2027-01-01T00:00:00Z",
+        certificate_fingerprint="abc123",
+        verification_error_code=None,
+        verification_error=None,
+        cause="ok",
+        trust_source="system",
+        protocol_version="TLSv1.3",
+        cipher_name="TLS_AES_256_GCM_SHA384",
+        cipher_bits=256,
+    )
+    config = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"]),
+    )
+    ctx = CheckContext(
+        run_id="strong-tls-run",
+        target=Target("https", "lab.test", 443),
+        response=None,
+        config=config,
+        transport=transport,
+    )
+    res = TLSCertCheck().run(ctx)
+    assert len(res.findings) == 1
+    assert res.findings[0].status == FindingStatus.rejected

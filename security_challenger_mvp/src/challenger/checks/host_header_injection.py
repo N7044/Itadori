@@ -2,23 +2,19 @@
 
 Detection principle: many applications build absolute URLs (password-reset
 links, canonical links, redirects) from the Host or X-Forwarded-Host header.
-We send a request with a UNIQUE marker host and confirm only when the marker
-appears in:
-  - response headers (Location, Refresh), or
-  - response body absolute URLs (href/src/action attributes)
-
-The marker host is always a .invalid subdomain — it can never resolve to a
-real attacker server, so a confirmed finding is proof of reflection without
-any live callback.
-
-SAFETY & OPERATIONAL GUARANTEES:
-- Disabled by default; requires checks.host_header_injection.enabled +
-  authorization.acknowledged.
-- Marker host is a RFC-2606 .invalid domain — non-routable by design.
-- One probe per header variant (Host, X-Forwarded-Host); read-only GET.
-- Evidence stores the reflection channel and marker host, never bodies.
+We send a request with a UNIQUE non-routable .invalid marker host:
+  - CONFIRMED (medium): only when the marker is reflected into a ``Location``
+    response header OR a generated link / absolute URL in the response body
+    (e.g. ``href``, ``src``, ``action``, or ``https://<marker>``).
+  - CANDIDATE (severity=None): when only bare reflection occurs in a
+    non-Location header or plain text / echo body without forming a redirect
+    target or generated link.
+  - REJECTED: when the marker is not reflected at all.
 """
 
+from __future__ import annotations
+
+import re
 import uuid
 
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
@@ -26,11 +22,20 @@ from challenger.checks.injection_common import get_baseline_response, injection_
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 
 
+def _body_has_generated_link(body_text: str, marker_host: str) -> bool:
+    escaped = re.escape(marker_host)
+    link_re = re.compile(
+        rf"""(?:https?:)?//[^\s"'<>]*{escaped}|"""
+        rf"""(?:href|src|action)\s*=\s*["']?[^"'>\s]*{escaped}""",
+        re.IGNORECASE,
+    )
+    return bool(link_re.search(body_text or ""))
+
+
 class HostHeaderInjectionCheck(Check):
     """Host header injection check.
 
-    Kill-chain phase: delivery — bounded configuration probe (the reflection
-    itself is observed; downstream abuse like reset poisoning is not tested).
+    Kill-chain phase: delivery — bounded configuration probe.
     """
 
     name: str = "host_header_injection"
@@ -59,7 +64,8 @@ class HostHeaderInjectionCheck(Check):
             ("x_forwarded_host", [("X-Forwarded-Host", marker_host)]),
         ]
 
-        hit: tuple[str, str] | None = None  # (variant, channel)
+        confirmed_hit: tuple[str, str] | None = None
+        bare_hit: tuple[str, str] | None = None
 
         for variant, headers in variants:
             try:
@@ -83,27 +89,33 @@ class HostHeaderInjectionCheck(Check):
                         observation_ids=[err_obs.id],
                     )
                 )
-                break
+                return CheckResult(observations=observations, findings=findings)
 
             probe_text = probe.body.decode("utf-8", errors="replace")
 
-            # Channel 1: response headers (Location/Refresh etc.)
             for hname, hval in probe.headers:
                 if marker_host in hval and marker_host not in str(baseline_headers.get(hname.lower(), "")):
-                    hit = (variant, f"response_header:{hname.lower()}")
-                    break
-            # Channel 2: body absolute URLs
-            if hit is None and marker_host in probe_text and marker_host not in baseline_text:
-                hit = (variant, "body_absolute_url")
-            if hit is not None:
+                    if hname.lower() == "location":
+                        confirmed_hit = (variant, "response_header:location")
+                        break
+                    elif bare_hit is None:
+                        bare_hit = (variant, f"response_header:{hname.lower()}")
+
+            if confirmed_hit is None and marker_host in probe_text and marker_host not in baseline_text:
+                if _body_has_generated_link(probe_text, marker_host):
+                    confirmed_hit = (variant, "body_absolute_url")
+                elif bare_hit is None:
+                    bare_hit = (variant, "body_bare_reflection")
+
+            if confirmed_hit is not None:
                 break
 
         obs_id = f"{ctx.run_id}-obs-hosthdr-{uuid.uuid4().hex[:6]}"
         finding_id = f"{ctx.run_id}-find-hosthdr"
         stable_key = "host_header_injection"
 
-        if hit is not None:
-            variant, channel = hit
+        if confirmed_hit is not None:
+            variant, channel = confirmed_hit
             obs = Observation(
                 id=obs_id,
                 run_id=ctx.run_id,
@@ -113,6 +125,7 @@ class HostHeaderInjectionCheck(Check):
                     "header_variant": variant,
                     "reflection_channel": channel,
                     "marker_host": marker_host,
+                    "bare_only": False,
                 },
                 timestamp=ctx.current_iso_timestamp,
             )
@@ -127,14 +140,51 @@ class HostHeaderInjectionCheck(Check):
                     confidence=Confidence.high,
                     rationale=(
                         f"The {variant.replace('_', '-')} header value was reflected into the "
-                        f"{channel.replace('_', ' ')} with a non-routable marker host. The application "
-                        "trusts attacker-controlled host headers when generating URLs — enabling "
-                        "password-reset poisoning and cache poisoning scenarios. Marker used a .invalid "
-                        "domain; no external server was contacted. (CWE-644)"
+                        f"{channel.replace('_', ' ')} as a redirect or generated URL using a "
+                        "non-routable marker host. Marker used a .invalid domain; no external "
+                        "server was contacted. (CWE-644)"
                     ),
-                    verification_predicate="marker_host_reflected == True",
+                    verification_predicate="marker_host_in_location_or_generated_link == True",
                     observation_ids=[obs_id],
                     reason_code="host_header_reflected",
+                    timestamp=ctx.current_iso_timestamp,
+                    rule_id="host_header_injection",
+                    target_origin=ctx.target.origin,
+                    stable_key=stable_key,
+                )
+            )
+        elif bare_hit is not None:
+            variant, channel = bare_hit
+            obs = Observation(
+                id=obs_id,
+                run_id=ctx.run_id,
+                check=self.name,
+                kind="host_header_reflected",
+                evidence={
+                    "header_variant": variant,
+                    "reflection_channel": channel,
+                    "marker_host": marker_host,
+                    "bare_only": True,
+                },
+                timestamp=ctx.current_iso_timestamp,
+            )
+            observations.append(obs)
+            findings.append(
+                Finding(
+                    id=finding_id,
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    status=FindingStatus.candidate,
+                    severity=None,
+                    confidence=Confidence.medium,
+                    rationale=(
+                        f"The {variant.replace('_', '-')} header marker appeared as a bare reflection "
+                        f"({channel}), not in a Location redirect or generated link — reported as "
+                        "candidate pending impact verification. (CWE-644)"
+                    ),
+                    verification_predicate="marker_host_in_location_or_generated_link == True",
+                    observation_ids=[obs_id],
+                    reason_code="host_header_bare_reflection",
                     timestamp=ctx.current_iso_timestamp,
                     rule_id="host_header_injection",
                     target_origin=ctx.target.origin,

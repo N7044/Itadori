@@ -1,0 +1,40 @@
+id: swagger-ui-exposure
+info:
+  name: Exposed Swagger UI documentation interface
+  severity: informational
+  description: Interactive Swagger UI documentation page is publicly accessible.
+  tags:
+  - swagger
+  - api-docs
+  - panel
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/swagger-ui.html'
+  - '{{BaseURL}}/swagger-ui/'
+  - '{{BaseURL}}/swagger/'
+  - '{{BaseURL}}/api-docs/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Swagger UI
+    - swagger-ui
+    condition: or
+  - type: word
+    part: body
+    words:
+    - SwaggerUIBundle
+    - swagger-ui.css
+    - swagger-ui-bundle.js
+    condition: or

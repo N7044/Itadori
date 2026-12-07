@@ -1,0 +1,31 @@
+id: go-pprof-exposure
+info:
+  name: Exposed Go net/http/pprof profiling endpoint
+  severity: medium
+  description: Go runtime pprof profiling index is accessible, exposing goroutines,
+    heap, and symbols.
+  tags:
+  - go
+  - debug
+  - pprof
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/debug/pprof/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - /debug/pprof/
+    - goroutine
+    - heap
+    condition: and

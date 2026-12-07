@@ -1,0 +1,80 @@
+{
+  "baseline_sprint": "sprint2_p4",
+  "recorded_at": "2026-12-06",
+  "notes": "Previous-sprint live benchmark baseline across all 4 Docker targets (crapi, dvwa, juiceshop, vampi). Any unstated drop in discovered_urls, confirmed_findings, or precision blocks phase completion.",
+  "targets": {
+    "crapi": {
+      "docker_port": 8888,
+      "discovered_urls": 1,
+      "confirmed_findings": 7,
+      "precision": 1.0,
+      "baseline_signatures": [
+        "sensitive_paths/sensitive_path_exposed",
+        "headers/content_security_policy",
+        "headers/strict_transport_security",
+        "headers/x_content_type_options",
+        "headers/frame_protection",
+        "headers/referrer_policy",
+        "rule_engine/env-file-exposure"
+      ],
+      "known_fp_path_substrings": [
+        "#/administration",
+        "/definitely-nonexistent-catchall"
+      ]
+    },
+    "dvwa": {
+      "docker_port": 8081,
+      "discovered_urls": 2,
+      "confirmed_findings": 11,
+      "precision": 1.0,
+      "baseline_signatures": [
+        "cookies/cookie_secure",
+        "cookies/cookie_httponly",
+        "cookies/cookie_samesite",
+        "headers/content_security_policy",
+        "headers/strict_transport_security",
+        "headers/x_content_type_options",
+        "headers/frame_protection",
+        "headers/referrer_policy"
+      ],
+      "known_fp_path_substrings": []
+    },
+    "juiceshop": {
+      "docker_port": 3000,
+      "discovered_urls": 7,
+      "confirmed_findings": 8,
+      "precision": 1.0,
+      "baseline_signatures": [
+        "cors/cors_preflight",
+        "headers/content_security_policy",
+        "headers/strict_transport_security",
+        "headers/referrer_policy",
+        "sensitive_paths/sensitive_path_exposed",
+        "rule_engine/prometheus-metrics-exposure",
+        "rule_engine/security-txt",
+        "rule_engine/swagger-ui-exposure"
+      ],
+      "known_fp_path_substrings": [
+        "#/administration"
+      ]
+    },
+    "vampi": {
+      "docker_port": 5000,
+      "discovered_urls": 1,
+      "confirmed_findings": 9,
+      "precision": 1.0,
+      "baseline_signatures": [
+        "sensitive_paths/sensitive_path_exposed",
+        "headers/content_security_policy",
+        "headers/strict_transport_security",
+        "headers/x_content_type_options",
+        "headers/frame_protection",
+        "headers/referrer_policy",
+        "rule_engine/openapi-json-exposure",
+        "rule_engine/openapi-yaml-exposure",
+        "rule_engine/werkzeug-console-exposure"
+      ],
+      "known_fp_path_substrings": []
+    }
+  }
+}

@@ -1,0 +1,33 @@
+id: idea-workspace-exposure
+info:
+  name: Exposed JetBrains .idea project metadata
+  severity: low
+  description: JetBrains IDE configuration files are served publicly, disclosing local
+    paths and project layout.
+  tags:
+  - ide
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.idea/workspace.xml'
+  - '{{BaseURL}}/.idea/misc.xml'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <project version=
+    - <component name=
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

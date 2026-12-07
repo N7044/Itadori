@@ -10,7 +10,7 @@ from challenger.audit import AuditEvent
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
 from challenger.report import PolicyBlock, ScanReport
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 6
 
 MIGRATION_1_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -106,6 +106,15 @@ MIGRATION_4_SQL = """
 ALTER TABLE findings ADD COLUMN target_url TEXT;
 """
 
+MIGRATION_5_SQL = """
+ALTER TABLE findings ADD COLUMN auth_context TEXT;
+"""
+
+MIGRATION_6_SQL = """
+ALTER TABLE scan_runs ADD COLUMN kill_chain_json TEXT DEFAULT '{}';
+ALTER TABLE scan_runs ADD COLUMN enrichment_json TEXT;
+"""
+
 
 class StorageError(Exception):
     """Base exception for challenger storage operations."""
@@ -156,6 +165,8 @@ class Storage:
                 self._apply_migration_2(cursor)
                 self._apply_migration_3(cursor)
                 self._apply_migration_4(cursor)
+                self._apply_migration_5(cursor)
+                self._apply_migration_6(cursor)
             else:
                 cursor.execute("SELECT MAX(version) AS max_v FROM schema_version;")
                 row = cursor.fetchone()
@@ -173,6 +184,10 @@ class Storage:
                     self._apply_migration_3(cursor)
                 if current_ver < 4:
                     self._apply_migration_4(cursor)
+                if current_ver < 5:
+                    self._apply_migration_5(cursor)
+                if current_ver < 6:
+                    self._apply_migration_6(cursor)
 
     def _apply_migration_1(self, cursor: sqlite3.Cursor) -> None:
         cursor.executescript(MIGRATION_1_SQL)
@@ -206,6 +221,22 @@ class Storage:
             (4, now_iso),
         )
 
+    def _apply_migration_5(self, cursor: sqlite3.Cursor) -> None:
+        cursor.executescript(MIGRATION_5_SQL)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?);",
+            (5, now_iso),
+        )
+
+    def _apply_migration_6(self, cursor: sqlite3.Cursor) -> None:
+        cursor.executescript(MIGRATION_6_SQL)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?);",
+            (6, now_iso),
+        )
+
     def save_report(self, report: ScanReport) -> None:
         """Atomically persist a ScanReport.
         
@@ -229,8 +260,9 @@ class Storage:
                 INSERT INTO scan_runs (
                     run_id, started_at, finished_at, tool_version,
                     trust_source, targets_scanned, unsupported_checks,
-                    limitations, config_summary, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    limitations, config_summary, created_at,
+                    kill_chain_json, enrichment_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     report.run_id,
@@ -243,6 +275,8 @@ class Storage:
                     json.dumps(report.limitations),
                     json.dumps(report.config_summary),
                     now_iso,
+                    json.dumps(report.kill_chain or {}),
+                    json.dumps(report.enrichment) if report.enrichment is not None else None,
                 ),
             )
 
@@ -292,6 +326,7 @@ class Storage:
                         f.fingerprint,
                         json.dumps(f.references),
                         getattr(f.kill_chain_phase, "value", f.kill_chain_phase),
+                        f.auth_context,
                     )
                     for f in report.findings
                 ]
@@ -301,8 +336,8 @@ class Storage:
                         id, run_id, check_name, status, severity, confidence,
                         rationale, verification_predicate, reason_code,
                         observation_ids, timestamp, rule_id, target_origin,
-                        target_url, stable_key, fingerprint, references_json, kill_chain_phase
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        target_url, stable_key, fingerprint, references_json, kill_chain_phase, auth_context
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """,
                     find_rows,
                 )
@@ -409,6 +444,7 @@ class Storage:
                     "fingerprint": f["fingerprint"] if "fingerprint" in f.keys() else None,
                     "references": json.loads(f["references_json"]) if "references_json" in f.keys() and f["references_json"] else [],
                     "kill_chain_phase": f["kill_chain_phase"] if "kill_chain_phase" in f.keys() else None,
+                    "auth_context": f["auth_context"] if "auth_context" in f.keys() else None,
                 }
                 for f in find_rows
             ]
@@ -451,6 +487,16 @@ class Storage:
                 "findings": findings,
                 "audit_events": audit_events,
                 "policy_blocks": policy_blocks,
+                "kill_chain": (
+                    json.loads(run_row["kill_chain_json"])
+                    if "kill_chain_json" in run_row.keys() and run_row["kill_chain_json"]
+                    else {}
+                ),
+                "enrichment": (
+                    json.loads(run_row["enrichment_json"])
+                    if "enrichment_json" in run_row.keys() and run_row["enrichment_json"]
+                    else None
+                ),
             }
 
     def list_runs(self) -> list[dict[str, Any]]:
@@ -542,6 +588,7 @@ class Storage:
                     "fingerprint": f["fingerprint"] if "fingerprint" in f.keys() else None,
                     "references": json.loads(f["references_json"]) if "references_json" in f.keys() and f["references_json"] else [],
                     "kill_chain_phase": f["kill_chain_phase"] if "kill_chain_phase" in f.keys() else None,
+                    "auth_context": f["auth_context"] if "auth_context" in f.keys() else None,
                 }
                 for f in rows
             ]

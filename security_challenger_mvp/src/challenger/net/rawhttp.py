@@ -69,16 +69,28 @@ def build_http_request(
     return head.encode("iso-8859-1") + body
 
 
-def read_until_idle(sock: socket.socket, *, idle_timeout: float = 2.0,
-                    max_bytes: int = 65536) -> bytes:
-    """Read until the peer goes quiet, closes, or the cap is hit."""
+def _read_until_idle_with_status(
+    sock: socket.socket,
+    *,
+    idle_timeout: float = 2.0,
+    max_bytes: int = 65536,
+) -> tuple[bytes, bool]:
+    """Read until the peer goes quiet, closes, or the cap is hit.
+
+    Returns ``(data, timed_out_empty)`` where ``timed_out_empty`` is True
+    only when ``socket.timeout`` / ``TimeoutError`` occurred before any bytes
+    were received.
+    """
     sock.settimeout(idle_timeout)
     chunks: list[bytes] = []
     total = 0
+    timed_out_empty = False
     while total < max_bytes:
         try:
             data = sock.recv(4096)
         except (socket.timeout, TimeoutError):
+            if total == 0:
+                timed_out_empty = True
             break
         except (ConnectionError, OSError):
             break
@@ -86,7 +98,16 @@ def read_until_idle(sock: socket.socket, *, idle_timeout: float = 2.0,
             break
         chunks.append(data)
         total += len(data)
-    return b"".join(chunks)
+    return b"".join(chunks), timed_out_empty
+
+
+def read_until_idle(sock: socket.socket, *, idle_timeout: float = 2.0,
+                    max_bytes: int = 65536) -> bytes:
+    """Read until the peer goes quiet, closes, or the cap is hit."""
+    data, _ = _read_until_idle_with_status(
+        sock, idle_timeout=idle_timeout, max_bytes=max_bytes
+    )
+    return data
 
 
 def roundtrip(
@@ -100,7 +121,9 @@ def roundtrip(
     timed_out = False
     try:
         sock.sendall(request)
-        raw = read_until_idle(sock, idle_timeout=idle_timeout)
+        raw, read_timed_out = _read_until_idle_with_status(sock, idle_timeout=idle_timeout)
+        if read_timed_out and not raw:
+            timed_out = True
     except (socket.timeout, TimeoutError):
         timed_out = True
         raw = b""

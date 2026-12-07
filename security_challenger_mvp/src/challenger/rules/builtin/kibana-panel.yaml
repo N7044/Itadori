@@ -1,0 +1,31 @@
+id: kibana-panel
+info:
+  name: Kibana / Elastic interface detected
+  severity: informational
+  description: A Kibana / Elastic web interface was detected passively.
+  tags:
+  - panel
+  - monitoring
+  - kibana
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/app/kibana'
+  - '{{BaseURL}}/kibana'
+  - '{{BaseURL}}/app/login'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - kbn-injected-metadata
+    - <title>Elastic
+    condition: or

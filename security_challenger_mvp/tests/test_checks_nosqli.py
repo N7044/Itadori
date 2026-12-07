@@ -103,7 +103,7 @@ def test_rejected_when_safe():
 
 
 def test_operator_probe_skipped_when_baseline_not_auth_failure():
-    # baseline 200 -> operator bypass technique not applicable; only error probe runs
+    # baseline 200 without matching 200 operator differential -> rejected
     ctx = CheckContext(
         run_id="t",
         target=Target("https", "lab.test", 443, "/api/items", "q=x"),
@@ -115,3 +115,97 @@ def test_operator_probe_skipped_when_baseline_not_auth_failure():
     f = next(f for f in res.findings if f.rule_id == "nosql_operator_injection")
     assert f.status == FindingStatus.rejected
     assert f.reason_code == "no_nosql_evidence"
+
+
+def _diff_cfg(refute: bool = True) -> AppConfig:
+    from challenger.config import VerificationConfig
+
+    return AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["lab.test"]),
+        checks=ChecksConfig(nosqli=ParamProbeCheckConfig(enabled=True, parameters=["category"])),
+        verification=VerificationConfig(refute_votes_enabled=refute),
+        targets=["https://lab.test/"],
+    )
+
+
+def test_operator_diff_200_confirmed_when_refute_passes():
+    class DiffTransport:
+        def request(self, method, target, **kw):
+            q = target.query or ""
+            if "[$ne]=" in q:
+                return _resp(b'{"items":[{"id":1,"name":"widget"},{"id":2,"name":"secret"},{"id":3,"name":"internal"}]}', 200)
+            if "[$eq]=" in q:
+                return _resp(b'{"items":[]}', 200)
+            return _resp(b'{"items":[]}', 200)
+
+        def inspect_tls(self, target):
+            return None
+
+    ctx = CheckContext(
+        run_id="d4-diff-pass",
+        target=Target("https", "lab.test", 443, "/api/items", "category=none"),
+        response=_resp(b'{"items":[]}', 200),
+        config=_diff_cfg(refute=True),
+        transport=DiffTransport(),
+    )
+    res = NoSQLiCheck().run(ctx)
+    f = next(f for f in res.findings if f.rule_id == "nosql_operator_injection")
+    assert f.status == FindingStatus.confirmed
+    assert f.severity.value == "medium"
+    assert f.reason_code == "nosql_operator_differential"
+    obs = next(o for o in res.observations if o.kind == "nosqli_probe_result")
+    assert obs.evidence["technique"] == "operator_differential"
+    assert "refute_votes" in obs.evidence
+
+
+def test_operator_diff_refuted_when_neutral_produces_same_response():
+    class FlakyTransport:
+        def request(self, method, target, **kw):
+            if target.path != "/api/items":
+                return _resp(b"not found", 404)
+            q = target.query or ""
+            if "[$eq]=" in q:
+                return _resp(b'{"items":[]}', 200)
+            # Both [$ne] and challenger-neutral return the full list
+            return _resp(b'{"items":[{"id":1,"name":"widget"},{"id":2,"name":"secret"},{"id":3,"name":"internal"}]}', 200)
+
+        def inspect_tls(self, target):
+            return None
+
+    ctx = CheckContext(
+        run_id="d4-diff-refute",
+        target=Target("https", "lab.test", 443, "/api/items", "category=none"),
+        response=_resp(b'{"items":[]}', 200),
+        config=_diff_cfg(refute=True),
+        transport=FlakyTransport(),
+    )
+    res = NoSQLiCheck().run(ctx)
+    f = next(f for f in res.findings if f.rule_id == "nosql_operator_injection")
+    assert f.status == FindingStatus.rejected
+    assert f.severity is None
+    assert "refuted" in f.reason_code
+
+
+def test_operator_bypass_and_driver_error_refuted_by_neutral():
+    from challenger.config import VerificationConfig
+
+    class AlwaysBypassTransport:
+        def request(self, method, target, **kw):
+            if target.path != "/api/login":
+                return _resp(b"not found", 404)
+            q = target.query or ""
+            if "user=guest" in q:
+                return _resp(b'{"error":"unauthorized"}', 401)
+            return _resp(b'{"user":"admin"}', 200)
+
+        def inspect_tls(self, target):
+            return None
+
+    cfg = _cfg().model_copy(
+        update={"verification": VerificationConfig(refute_votes_enabled=True)}
+    )
+    res = NoSQLiCheck().run(_ctx(cfg, AlwaysBypassTransport()))
+    f = next(f for f in res.findings if f.rule_id == "nosql_operator_injection")
+    assert f.status == FindingStatus.rejected
+    assert "refuted" in f.reason_code

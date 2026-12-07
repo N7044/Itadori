@@ -156,7 +156,10 @@ def test_request_clustering_dedupes_network_fetches():
     second = GIT_RULE.replace("id: git-config-exposure", "id: git-config-exposure-copy")
     routes = {("GET", "/.git/config"): (200, [], GIT_BODY)}
     result, transport = _run([GIT_RULE, second], routes)
-    assert len(transport.calls) == 1
+    rule_calls = [c for c in transport.calls if not c[1].startswith("/__challenger_soft404_")]
+    baseline_calls = [c for c in transport.calls if c[1].startswith("/__challenger_soft404_")]
+    assert len(rule_calls) == 1
+    assert len(baseline_calls) == 1
     summary = next(o for o in result.observations if o.kind == "rule_engine_summary")
     assert summary.evidence["requests_fired"] == 1
     assert summary.evidence["cache_hits"] == 1
@@ -371,3 +374,190 @@ def test_security_txt_rejected_on_spa_html_fallback():
     result = RuleEngineCheck().run(ctx)
     finding = _finding_for(result, "security-txt")
     assert finding.status == FindingStatus.rejected
+
+
+class _CatchAllTransport:
+    """Mock transport returning identical 200 catch-all HTML for every path."""
+
+    def __init__(self, html_body: bytes, overrides: dict[tuple[str, str], tuple[int, list, bytes]] | None = None):
+        self.html_body = html_body
+        self.overrides = overrides or {}
+        self.calls: list[tuple[str, str]] = []
+
+    def request(self, method, target, *, headers=None, body=None, follow_redirects=False):
+        self.calls.append((method, target.path))
+        key = (method, target.path)
+        if key in self.overrides:
+            status, hdrs, resp_body = self.overrides[key]
+        else:
+            status, hdrs, resp_body = 200, [("Content-Type", "text/html")], self.html_body
+        return NetworkResponse(
+            status_code=status,
+            headers=list(hdrs),
+            body=resp_body,
+            final_url=f"https://lab.test:443{target.path}",
+        )
+
+    def inspect_tls(self, target):
+        return None
+
+
+def test_soft404_catchall_blocks_content_only_rule_and_is_cached_per_origin():
+    """Item 2.1: Shared soft-404 baseline suppresses catch-all matches and caches once per origin."""
+    from challenger.net.soft404 import Soft404Cache
+
+    content_only_rule = parse_rule(
+        """
+id: content-only-catchall-test
+info: {name: Content signature only, severity: medium}
+requests:
+  - method: GET
+    paths: ["{{BaseURL}}/anything"]
+    matchers_condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["SPA fallback"]
+"""
+    )
+
+    catchall = b'<html><body><div id="root">SPA fallback</div><pre>[core]\nPHP Version\nApache Status</pre></body></html>'
+    transport = _CatchAllTransport(catchall)
+    cfg = _cfg()
+    cache = Soft404Cache()
+
+    ctx1 = CheckContext(run_id="r1", target=Target("https", "lab.test", 443), response=None, config=cfg, transport=transport, soft_404_cache=cache)
+    res1 = RuleEngineCheck(rules=[content_only_rule]).run(ctx1)
+    assert _finding_for(res1, "content-only-catchall-test").status == FindingStatus.rejected
+
+    calls_after_first = len(transport.calls)
+    baseline_calls_1 = [c for c in transport.calls if "soft404" in c[1]]
+    assert len(baseline_calls_1) == 1
+
+    # Second CheckContext sharing the same cache must NOT issue another baseline probe
+    ctx2 = CheckContext(run_id="r2", target=Target("https", "lab.test", 443, "/sub"), response=None, config=cfg, transport=transport, soft_404_cache=cache)
+    res2 = RuleEngineCheck(rules=[content_only_rule]).run(ctx2)
+    assert _finding_for(res2, "content-only-catchall-test").status == FindingStatus.rejected
+    baseline_calls_2 = [c for c in transport.calls[calls_after_first:] if "soft404" in c[1]]
+    assert baseline_calls_2 == []
+
+
+def test_phpinfo_and_server_status_positive_and_catchall_negative():
+    """Item 2.1: phpinfo-exposure and server-status-exposure allow real HTML output without HTML exclusion, yet reject catch-all pages."""
+    phpinfo_html = (
+        b"<!DOCTYPE html><html><head><title>phpinfo()</title></head>"
+        b'<body><h1 class="p">PHP Version 8.2.10</h1>'
+        b"<table><tr><td class='e'>System</td><td class='v'>Linux</td></tr>"
+        b"<tr><td class='e'>Zend Engine</td><td class='v'>4.2.10</td></tr></table></body></html>"
+    )
+    apache_status_html = (
+        b"<!DOCTYPE HTML><html><head><title>Apache Status</title></head>"
+        b"<body><h1>Apache Server Status for lab.test</h1>"
+        b"<dt>Server uptime: 3 hours 12 minutes</dt>"
+        b"<dt>Total accesses: 42 - requests/sec: 0.5</dt></body></html>"
+    )
+    nginx_status_txt = (
+        b"Active connections: 7 \n"
+        b"server accepts handled requests\n"
+        b" 100 100 250 \n"
+        b"Reading: 0 Writing: 1 Waiting: 6 \n"
+    )
+
+    # 1. Real HTML phpinfo & Apache status must confirm cleanly (404 fallback baseline)
+    t_pos = _CatchAllTransport(
+        b"<html><body>Not Found</body></html>",
+        overrides={
+            ("GET", "/phpinfo.php"): (200, [("Content-Type", "text/html")], phpinfo_html),
+            ("GET", "/server-status"): (200, [("Content-Type", "text/html")], apache_status_html),
+        },
+    )
+    # Give baseline an actual 404
+    orig_req = t_pos.request
+
+    def _req_with_404(method, target, **kwargs):
+        if "soft404" in target.path:
+            t_pos.calls.append((method, target.path))
+            return NetworkResponse(status_code=404, headers=[("Content-Type", "text/html")], body=b"not found", final_url=f"https://lab.test:443{target.path}")
+        return orig_req(method, target, **kwargs)
+
+    t_pos.request = _req_with_404
+    res_pos = RuleEngineCheck().run(_ctx(_cfg(), t_pos))
+    assert _finding_for(res_pos, "phpinfo-exposure").status == FindingStatus.confirmed
+    assert _finding_for(res_pos, "server-status-exposure").status == FindingStatus.confirmed
+
+    # 2. Nginx plaintext status must also confirm
+    t_nginx = _CatchAllTransport(
+        b"404",
+        overrides={("GET", "/nginx_status"): (200, [("Content-Type", "text/plain")], nginx_status_txt)},
+    )
+    res_nginx = RuleEngineCheck().run(_ctx(_cfg(), t_nginx))
+    assert _finding_for(res_nginx, "server-status-exposure").status == FindingStatus.confirmed
+
+    # 3. Catch-all returning 200 index.html everywhere (even mentioning PHP Version or Apache Status) -> zero confirmed
+    catchall_spa = b'<html><body><div id="root">SPA</div><p>PHP Version info and Apache Status monitor</p></body></html>'
+    t_neg = _CatchAllTransport(catchall_spa)
+    res_neg = RuleEngineCheck().run(_ctx(_cfg(), t_neg))
+    assert [f for f in res_neg.findings if f.status == FindingStatus.confirmed] == []
+
+
+def test_rule_budget_skip_visible_as_skipped_budget():
+    """Item 2.1: Rules stopped/skipped by max_rule_requests or max_total_requests appear as 'skipped: budget'."""
+    from challenger.report import MANDATORY_LIMITATIONS, ScanReport, render_html, render_markdown, render_sarif, render_txt, write_pdf
+    from pypdf import PdfReader
+    import tempfile
+
+    multi_rule = GIT_RULE.replace(
+        'paths: ["{{BaseURL}}/.git/config"]',
+        'paths: ["{{BaseURL}}/p1", "{{BaseURL}}/p2", "{{BaseURL}}/p3"]',
+    ).replace("info:", "max_requests: 5\ninfo:")
+    second_rule = GIT_RULE.replace("id: git-config-exposure", "id: second-rule")
+
+    routes = {
+        ("GET", "/p1"): (404, [], b""),
+        ("GET", "/p2"): (404, [], b""),
+        ("GET", "/p3"): (404, [], b""),
+        ("GET", "/.git/config"): (404, [], b""),
+    }
+
+    # Case A: per-rule max_rule_requests=1 caps a 3-path rule
+    res_a, _ = _run([multi_rule], routes, max_rule_requests=1)
+    f_a = _finding_for(res_a, "git-config-exposure")
+    assert f_a.status == FindingStatus.inconclusive
+    assert f_a.reason_code == "skipped_budget"
+    assert "skipped: budget" in f_a.rationale.lower()
+    summary_a = next(o for o in res_a.observations if o.kind == "rule_engine_summary")
+    assert summary_a.evidence["rules_skipped_budget"] == 1
+    assert any(r["rule_id"] == "git-config-exposure" for r in summary_a.evidence["skipped_budget_rules"])
+
+    # Case B: total budget max_total_requests=1 leaves second_rule unexecuted cleanly (not vanished)
+    res_b, _ = _run([GIT_RULE, second_rule], routes, max_total_requests=1)
+    f_b = _finding_for(res_b, "second-rule")
+    assert f_b.status == FindingStatus.inconclusive
+    assert f_b.reason_code == "skipped_budget"
+    assert "skipped: budget" in f_b.rationale.lower()
+
+    rep = ScanReport(
+        run_id="r-budget",
+        started_at="2026-11-30T00:00:00Z",
+        finished_at="2026-11-30T00:00:01Z",
+        targets_scanned=["https://lab.test/"],
+        observations=res_b.observations,
+        findings=res_b.findings,
+        unsupported_checks=[],
+        policy_blocks=[],
+        audit_events=[],
+        limitations=list(MANDATORY_LIMITATIONS),
+        config_summary={},
+    )
+    for rendered in (render_html(rep), render_markdown(rep), render_txt(rep)):
+        assert "skipped: budget" in rendered.lower()
+    sarif = render_sarif(rep)
+    inconc = sarif["runs"][0]["properties"]["inconclusive_findings"]
+    assert any("skipped: budget" in item["rationale"].lower() for item in inconc)
+    with tempfile.TemporaryDirectory() as td:
+        sdir = Path(td)
+        pdf_path = write_pdf(rep, sdir / "budget.pdf", storage_directory=sdir)
+        pdf_text = "\n".join(p.extract_text() or "" for p in PdfReader(str(pdf_path)).pages)
+        assert "skipped: budget" in pdf_text.lower()
+

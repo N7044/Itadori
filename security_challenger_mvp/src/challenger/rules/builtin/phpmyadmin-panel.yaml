@@ -1,0 +1,29 @@
+id: phpmyadmin-panel
+info:
+  name: phpMyAdmin database panel detected
+  severity: low
+  description: A phpMyAdmin web database interface was detected passively.
+  tags:
+  - panel
+  - database
+  - phpmyadmin
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/phpmyadmin/'
+  - '{{BaseURL}}/pma/'
+  - '{{BaseURL}}/phpmyadmin/index.php'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, 'phpMyAdmin') and (contains(body, 'pma_username') or contains(body,
+      'PMA_token'))

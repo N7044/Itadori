@@ -1,0 +1,34 @@
+id: env-variant-exposure
+info:
+  name: Exposed environment variant file
+  severity: high
+  description: An environment-specific dotenv file (.env.local/.env.development/.env.staging/.env.test)
+    is publicly readable.
+  tags:
+  - config
+  - env
+  - credentials
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.env.local'
+  - '{{BaseURL}}/.env.development'
+  - '{{BaseURL}}/.env.staging'
+  - '{{BaseURL}}/.env.test'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - (?m)^[A-Z][A-Z0-9_]{2,}=\S+
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

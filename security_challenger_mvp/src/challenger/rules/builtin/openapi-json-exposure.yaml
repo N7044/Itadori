@@ -1,0 +1,39 @@
+id: openapi-json-exposure
+info:
+  name: Exposed OpenAPI 3 JSON specification
+  severity: informational
+  description: An OpenAPI 3.x specification JSON document is publicly readable, mapping
+    the API surface.
+  tags:
+  - openapi
+  - api-docs
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/openapi.json'
+  - '{{BaseURL}}/api/openapi.json'
+  - '{{BaseURL}}/v1/openapi.json'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - '"openapi"\s*:\s*"3\.[0-9]'
+  - type: word
+    part: body
+    words:
+    - '"paths"'
+    - '"components"'
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

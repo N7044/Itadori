@@ -23,6 +23,7 @@ class FormInfo:
     method: str = "GET"
     inputs: list[InputField] = field(default_factory=list)
     source_url: str = ""
+    enctype: str = "application/x-www-form-urlencoded"
 
     def field_names(self) -> list[str]:
         return [i.name for i in self.inputs]
@@ -52,7 +53,16 @@ class FormExtractor(HTMLParser):
                 except Exception:
                     action = self.source_url
             method = attr_map.get("method", "GET").strip().upper() or "GET"
-            self._current = FormInfo(action=action, method=method, source_url=self.source_url)
+            enctype = (
+                attr_map.get("enctype", "application/x-www-form-urlencoded").strip().lower()
+                or "application/x-www-form-urlencoded"
+            )
+            self._current = FormInfo(
+                action=action,
+                method=method,
+                source_url=self.source_url,
+                enctype=enctype,
+            )
             return
 
         if self._current is None:

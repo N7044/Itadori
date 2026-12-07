@@ -22,9 +22,17 @@ class StubTransport:
         if method == "POST" and body:
             self.bodies.append(body)
             if self.mode == "file_read":
-                return _resp(b"<challenger>root:x:0:0:root:/root:/bin/bash\n</challenger>")
+                if b"<!ENTITY" in body:
+                    return _resp(b"<challenger>root:x:0:0:root:/root:/bin/bash\n</challenger>")
+                return _resp(b"<challenger>challenger-neutral</challenger>")
             if self.mode == "entity_error":
-                return _resp(b"XMLSyntaxError: failed to load external entity", 500)
+                if b"<!ENTITY" in body:
+                    return _resp(b"XMLSyntaxError: failed to load external entity", 500)
+                return _resp(b"<challenger>challenger-neutral</challenger>")
+            if self.mode == "generic_error":
+                return _resp(b"XMLSyntaxError: DTD declaration is not allowed; entity disabled", 400)
+            if self.mode == "always_marker":
+                return _resp(b"<challenger>root:x:0:0:root:/root:/bin/bash\n</challenger>")
             return _resp(b"<challenger></challenger>")
         return _resp(b"<html>api</html>")
 
@@ -88,12 +96,26 @@ def test_confirmed_on_file_content():
         assert "bin/bash" not in str(o.evidence)
 
 
-def test_confirmed_on_entity_error():
+def test_external_entity_parser_error_alone_is_candidate_not_confirmed():
     res = XXECheck().run(_ctx(_cfg(), StubTransport("entity_error")))
     f = next(f for f in res.findings if f.rule_id == "xxe_external_entity")
-    assert f.status == FindingStatus.confirmed
-    assert f.severity.value == "medium"
-    assert f.reason_code == "xxe_entity_processed"
+    assert f.status == FindingStatus.candidate
+    assert f.severity is None
+    assert f.reason_code == "xxe_entity_parser_error"
+
+
+def test_generic_xml_parser_errors_dtd_entity_rejected():
+    res = XXECheck().run(_ctx(_cfg(), StubTransport("generic_error")))
+    f = next(f for f in res.findings if f.rule_id == "xxe_external_entity")
+    assert f.status == FindingStatus.rejected
+    assert f.severity is None
+
+
+def test_xxe_refuted_when_neutral_xml_also_returns_marker():
+    res = XXECheck().run(_ctx(_cfg(), StubTransport("always_marker")))
+    f = next(f for f in res.findings if f.rule_id == "xxe_external_entity")
+    assert f.status == FindingStatus.rejected
+    assert f.severity is None
 
 
 def test_rejected_when_safe():

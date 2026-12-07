@@ -24,19 +24,34 @@ Security model:
 from __future__ import annotations
 
 import hmac
+import importlib.util
 import json
+import mimetypes
+import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from challenger.auth_store import AuthError, AuthStore, Principal
 from challenger.storage import Storage
+from challenger.ui_forge import (
+    DEFAULT_MAX_UPLOAD_BYTES,
+    ForgeError,
+    UiJobManager,
+    UploadStore,
+    build_custom_config,
+    custom_config_warnings,
+)
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _MUTATION_CLIENT_HEADER = "challenger-dashboard"
@@ -154,7 +169,7 @@ class ScanJobManager:
             if _CONFIG_NAME_RE.match(p.name)
         )
 
-    def start(self, config_name: str) -> dict:
+    def start(self, config_name: str, *, owner: str = "system") -> dict:
         if not _CONFIG_NAME_RE.match(config_name):
             raise ValueError("invalid config name")
         if not (self.cwd / config_name).is_file():
@@ -174,6 +189,7 @@ class ScanJobManager:
         job = {
             "job_id": job_id,
             "config": config_name,
+            "owner": owner,
             "pid": proc.pid,
             "started_epoch": time.time(),
             "log_file": str(log_path),
@@ -183,6 +199,20 @@ class ScanJobManager:
         with self._lock:
             self.jobs[job_id] = job
         return self.describe(job_id)
+
+    def abort(self, job_id: str) -> dict | None:
+        with self._lock:
+            job = self.jobs.get(job_id)
+        if job is None:
+            return None
+        proc: subprocess.Popen = job["proc"]
+        if proc.poll() is None:
+            job["killed"] = True
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        return self._describe_job(job)
 
     def describe(self, job_id: str) -> dict | None:
         with self._lock:
@@ -226,7 +256,8 @@ class ScanJobManager:
         return {
             "job_id": job["job_id"],
             "config": job["config"],
-            "status": status,
+            "owner": job.get("owner") or "system",
+            "status": "aborted" if (job.get("killed") and rc is not None) else status,
             "exit_code": rc,
             "started_epoch": job["started_epoch"],
             "elapsed_seconds": round(time.time() - job["started_epoch"], 1),
@@ -296,9 +327,9 @@ _INDEX_HTML = """<!doctype html>
         <div class="stat-foot">across all runs</div>
       </div>
       <div class="stat-card ok" style="--i:2">
-        <div class="stat-label">Rejected (clean)</div>
+        <div class="stat-label">Rejected (no trigger)</div>
         <div class="stat-value" id="stat-rejected">0</div>
-        <div class="stat-foot">probes proven safe</div>
+        <div class="stat-foot">probes did not trigger (not proof of safety)</div>
       </div>
       <div class="stat-card warn" style="--i:3">
         <div class="stat-label">Needs review</div>
@@ -354,6 +385,7 @@ _INDEX_HTML = """<!doctype html>
           </div>
           <details class="targets-detail" id="run-targets-detail"><summary></summary><ul></ul></details>
           <div class="chip-row" id="run-chips"></div>
+          <div id="run-coverage" class="limitations" style="margin:8px 0 12px"></div>
           <div class="findings-toolbar">
             <div class="search-wrap slim">
               <svg viewBox="0 0 16 16" class="icon"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -1032,6 +1064,31 @@ function renderRunDetail() {
     .sort((a, b) => (STATUS_ORDER[a[0]] ?? 9) - (STATUS_ORDER[b[0]] ?? 9))
     .map(([s, n]) => `<span class="chip ${s}">${s} ${n}</span>`).join('');
 
+  const cov = r.config_summary && r.config_summary.check_coverage;
+  const covEl = $('#run-coverage');
+  if (cov && Array.isArray(cov.checks)) {
+    const covLabels = [
+      ['ran_with_findings', 'Ran with findings'],
+      ['ran_clean', 'Ran clean'],
+      ['needs_setup', 'Needs setup'],
+      ['disabled', 'Disabled'],
+      ['skipped', 'Skipped'],
+    ];
+    const cc = cov.counts || {};
+    const summaryLine = covLabels
+      .map(([k, lbl]) => `<span class="mini-chip">${esc(lbl)}: ${cc[k] ?? 0}</span>`)
+      .join(' ');
+    const setupItems = cov.checks.filter(c => c.status === 'needs_setup');
+    const setupHtml = setupItems.length
+      ? '<ul style="margin:6px 0 0;padding-left:18px;font-size:12px">' + setupItems.map(c =>
+          `<li><code>${esc(c.check)}</code>${c.detail ? ' — ' + esc(c.detail) : ''}${c.setup_hint ? ' <b>(Setup:</b> ' + esc(c.setup_hint) + '<b>)</b>' : ''}</li>`
+        ).join('') + '</ul>'
+      : '';
+    covEl.innerHTML = summaryLine + setupHtml;
+  } else {
+    covEl.innerHTML = '';
+  }
+
   // populate filters
   const statuses = [...new Set(state.findings.map(f => f.status))].sort((a, b) => (STATUS_ORDER[a] ?? 9) - (STATUS_ORDER[b] ?? 9));
   $('#f-status').innerHTML = '<option value="">all statuses</option>' + statuses.map(s => `<option>${esc(s)}</option>`).join('');
@@ -1247,6 +1304,372 @@ _SECURITY_HEADERS = [
     ("X-Frame-Options", "DENY"),
 ]
 
+_UI_SECURITY_HEADERS = [
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self'; img-src 'self' data:",
+    ),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Cache-Control", "no-store"),
+    ("X-Frame-Options", "DENY"),
+]
+
+_SIDE_WEAPONS = {
+    "source-scan",
+    "mobile-scan",
+    "binary-scan",
+    "repo-scan",
+    "git-scan",
+    "apk-scan",
+    "desktop-scan",
+    "deep-scan",
+    "runtime-scan",
+    "ipa-scan",
+    "emu-scan",
+    "rev-scan",
+    "mission",
+}
+
+_RUN_TYPE_DEFS = [
+    ("dast", "URL Domain Scan (DAST)"),
+    ("source-scan", "Source Scan (Tree + History)"),
+    ("mobile-scan", "Mobile Scan (APK + IPA)"),
+    ("binary-scan", "Binary Scan (Triage + Static)"),
+    ("repo-scan", "Repo Scan (SAST)"),
+    ("git-scan", "Git History Scan"),
+    ("apk-scan", "APK Scan"),
+    ("desktop-scan", "Desktop Scan"),
+    ("deep-scan", "Deep Scan"),
+    ("rev-scan", "Reverse Engineering"),
+    ("runtime-scan", "Runtime Scan (executes the sample)"),
+    ("emu-scan", "Emulation Scan"),
+    ("ipa-scan", "IPA Scan"),
+    ("mission", "Full Mission"),
+]
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_SESSION_COOKIE = "challenger_session"
+_SESSION_TTL = 12 * 3600
+
+
+def _iso_from_epoch(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+def _parse_job_log_summary(log_path: Path) -> dict | None:
+    """Summarize a historical job log file on disk (when not in active memory)."""
+    name = log_path.name
+    weapon = "dast"
+    job_id = log_path.stem
+    if name.startswith("scan-job-") and name.endswith(".log"):
+        job_id = name[len("scan-job-"):-len(".log")]
+    elif name.startswith("ui-") and name.endswith(".log"):
+        stem = name[len("ui-"):-len(".log")]
+        if "-" in stem:
+            weapon, job_id = stem.rsplit("-", 1)
+    else:
+        return None
+    try:
+        st = log_path.stat()
+        raw = log_path.read_bytes()[-32768:].decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    status = "unknown"
+    exit_code = None
+    m_exit = re.search(r"\]\s+(finished|aborted|exit_(-?\d+))\s+\(exit\s+(-?\d+)\)", raw)
+    if m_exit:
+        status = m_exit.group(1)
+        exit_code = int(m_exit.group(3))
+    else:
+        progress = _parse_progress(raw)
+        if progress and progress.get("finished"):
+            status = "finished"
+            exit_code = 0
+    m_rid = re.search(r"([a-z]+-scan-[0-9a-f]+|mission-[0-9a-f]+|run-[0-9a-f]+)", raw)
+    run_id = m_rid.group(1) if m_rid else None
+    lines = [l for l in raw.splitlines() if not l.startswith(_PROGRESS_PREFIX)]
+    return {
+        "job_id": job_id,
+        "weapon": weapon,
+        "owner": "historical",
+        "status": status,
+        "exit_code": exit_code,
+        "started_epoch": st.st_mtime,
+        "elapsed_seconds": None,
+        "run_id": run_id,
+        "log_tail": "\n".join(lines[-20:]),
+        "historical": True,
+    }
+
+
+def _collect_admin_overview(
+    *,
+    storage: Storage,
+    scan_jobs: ScanJobManager,
+    ui_jobs: UiJobManager,
+    uploads: UploadStore,
+    auth_store: AuthStore | None,
+    hosted: bool,
+    allow_remote: bool,
+    require_auth: bool,
+) -> dict:
+    """Build run-type counts, unified runs/jobs, storage, and system stats for Admin."""
+    data_dir = storage.db_path.parent
+    buckets = {
+        key: {
+            "type": key,
+            "label": label,
+            "count": 0,
+            "findings": 0,
+            "confirmed": 0,
+            "rejected": 0,
+            "inconclusive": 0,
+            "candidate": 0,
+            "error": 0,
+        }
+        for key, label in _RUN_TYPE_DEFS
+    }
+    sev_totals = {"critical": 0, "high": 0, "medium": 0, "low": 0, "informational": 0}
+    unified_runs: list[dict] = []
+
+    # 1. DAST runs in SQLite
+    dast_runs = storage.list_runs()
+    for r in dast_runs:
+        c = r.get("counts_by_status") or r.get("counts") or {}
+        b = buckets["dast"]
+        b["count"] += 1
+        conf = int(c.get("confirmed") or 0)
+        rej = int(c.get("rejected") or 0)
+        inc = int(c.get("inconclusive") or 0)
+        cand = int(c.get("candidate") or 0)
+        err = int(c.get("error") or 0)
+        total_f = conf + rej + inc + cand + err
+        b["findings"] += total_f
+        b["confirmed"] += conf
+        b["rejected"] += rej
+        b["inconclusive"] += inc
+        b["candidate"] += cand
+        b["error"] += err
+        targets = r.get("targets_scanned") or []
+        unified_runs.append({
+            "run_id": r.get("run_id"),
+            "type": "dast",
+            "label": buckets["dast"]["label"],
+            "target": targets[0] if targets else "unknown target",
+            "started_at": r.get("started_at") or "",
+            "finished_at": r.get("finished_at") or "",
+            "findings": total_f,
+            "confirmed": conf,
+            "candidate": cand,
+            "rejected": rej,
+            "inconclusive": inc,
+            "error": err,
+        })
+
+    # Add exact severity totals for DAST runs cleanly via SQL
+    try:
+        with storage._connect() as conn:
+            for row in conn.execute(
+                "SELECT LOWER(COALESCE(severity, '')) AS sev, COUNT(*) AS c FROM findings GROUP BY sev;"
+            ).fetchall():
+                s = row["sev"]
+                if s in sev_totals:
+                    sev_totals[s] += int(row["c"])
+    except sqlite3.Error:
+        pass
+
+    # 2. Side-weapon JSON reports in data_dir
+    reports_count = len(list(data_dir.glob("scan-run-*.json")))
+    for weapon in sorted(_SIDE_WEAPONS):
+        pattern = f"{weapon}-*.json"
+        for p in data_dir.glob(pattern):
+            if not p.is_file():
+                continue
+            reports_count += 1
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            b = buckets[weapon]
+            b["count"] += 1
+            findings = raw.get("findings") if isinstance(raw.get("findings"), list) else []
+            conf = rej = inc = cand = err = 0
+            for f in findings:
+                if not isinstance(f, dict):
+                    continue
+                st = (f.get("status") or ("confirmed" if f.get("confirmed") else "candidate")).lower()
+                if st == "confirmed":
+                    conf += 1
+                elif st == "rejected":
+                    rej += 1
+                elif st == "inconclusive":
+                    inc += 1
+                elif st == "error":
+                    err += 1
+                else:
+                    cand += 1
+                sev = str(f.get("severity") or "").lower()
+                if sev in sev_totals:
+                    sev_totals[sev] += 1
+            b["findings"] += len(findings)
+            b["confirmed"] += conf
+            b["rejected"] += rej
+            b["inconclusive"] += inc
+            b["candidate"] += cand
+            b["error"] += err
+            try:
+                fallback_iso = _iso_from_epoch(p.stat().st_mtime)
+            except OSError:
+                fallback_iso = ""
+            started_at = raw.get("started_at") or fallback_iso
+            report_id = raw.get("report_id") or p.stem
+            target = raw.get("target") or raw.get("repo") or report_id
+            unified_runs.append({
+                "run_id": report_id,
+                "type": weapon,
+                "label": b["label"],
+                "target": str(target),
+                "started_at": started_at,
+                "finished_at": raw.get("finished_at") or started_at,
+                "findings": len(findings),
+                "confirmed": conf,
+                "candidate": cand,
+                "rejected": rej,
+                "inconclusive": inc,
+                "error": err,
+            })
+
+    unified_runs.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+
+    # 3. Unified jobs (live memory + historical log files)
+    seen_jobs: set[str] = set()
+    jobs_list: list[dict] = []
+    for j in scan_jobs.list():
+        seen_jobs.add(j["job_id"])
+        jobs_list.append({**j, "weapon": "dast", "historical": False})
+    for j in ui_jobs.list():
+        seen_jobs.add(j["job_id"])
+        jobs_list.append({**j, "historical": False})
+    log_dir = data_dir / "jobs"
+    jobs_bytes = 0
+    jobs_count = 0
+    if log_dir.is_dir():
+        for lp in log_dir.glob("*.log"):
+            try:
+                jobs_bytes += lp.stat().st_size
+                jobs_count += 1
+            except OSError:
+                continue
+            parsed_j = _parse_job_log_summary(lp)
+            if parsed_j and parsed_j["job_id"] not in seen_jobs:
+                seen_jobs.add(parsed_j["job_id"])
+                jobs_list.append(parsed_j)
+    jobs_list.sort(key=lambda j: float(j.get("started_epoch") or 0.0), reverse=True)
+
+    upload_slots = uploads.list_slots() if uploads else []
+    uploads_bytes = sum(s["size_bytes"] for s in upload_slots)
+    db_bytes = storage.db_path.stat().st_size if storage.db_path.is_file() else 0
+    baseline_count = len(storage.list_baseline())
+    users_count = len(auth_store.list_users()) if auth_store else 0
+
+    run_type_list = [buckets[k] for k, _ in _RUN_TYPE_DEFS]
+    totals = {
+        "runs": sum(b["count"] for b in run_type_list),
+        "findings": sum(b["findings"] for b in run_type_list),
+        "confirmed": sum(b["confirmed"] for b in run_type_list),
+        "rejected": sum(b["rejected"] for b in run_type_list),
+        "inconclusive": sum(b["inconclusive"] for b in run_type_list),
+        "candidate": sum(b["candidate"] for b in run_type_list),
+        "error": sum(b["error"] for b in run_type_list),
+        "high_critical": sev_totals["critical"] + sev_totals["high"],
+        "running_jobs": sum(1 for j in jobs_list if j.get("status") == "running"),
+        "users": users_count,
+        "baseline": baseline_count,
+        "uploads_bytes": uploads_bytes,
+    }
+    return {
+        "run_types": run_type_list,
+        "counts_by_type": {b["type"]: b["count"] for b in run_type_list},
+        "totals": totals,
+        "severities": sev_totals,
+        "recent_runs": unified_runs[:80],
+        "jobs": jobs_list[:60],
+        "storage": {
+            "db_bytes": db_bytes,
+            "uploads_bytes": uploads_bytes,
+            "uploads_count": len(upload_slots),
+            "uploads": upload_slots[:30],
+            "jobs_bytes": jobs_bytes,
+            "jobs_count": jobs_count,
+            "reports_count": reports_count,
+        },
+        "system": {
+            "hosted": hosted,
+            "allow_remote": allow_remote,
+            "auth_required": require_auth,
+            "allow_local_paths": not hosted,
+            "runtime_scan_enabled": not hosted,
+            "runtime_scan_executes_sample": True,
+            "runtime_scan_warning": "executes the sample",
+            "tools": {
+                "git": shutil.which("git") is not None,
+                "frida": importlib.util.find_spec("frida") is not None,
+                "unicorn": importlib.util.find_spec("unicorn") is not None,
+                "capstone": importlib.util.find_spec("capstone") is not None,
+            },
+        },
+    }
+
+
+def _read_job_log_any(job_id: str, scan_jobs: ScanJobManager, ui_jobs: UiJobManager) -> str | None:
+    if not _JOB_ID_RE.match(job_id or ""):
+        return None
+    txt = scan_jobs.job_log_text(job_id)
+    if txt is not None:
+        return txt
+    u = ui_jobs.describe(job_id)
+    if u is not None:
+        try:
+            return Path(u["log_file"]).read_bytes()[-4 * 1024 * 1024:].decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+    log_dir = scan_jobs.log_dir.resolve()
+    if log_dir.is_dir():
+        for lp in log_dir.glob(f"*{job_id}.log"):
+            resolved = lp.resolve()
+            if log_dir in resolved.parents and resolved.is_file():
+                try:
+                    return resolved.read_bytes()[-4 * 1024 * 1024:].decode("utf-8", errors="replace")
+                except OSError:
+                    return ""
+    return None
+
+
+def _purge_finished_job_logs(scan_jobs: ScanJobManager, ui_jobs: UiJobManager) -> int:
+    active_files: set[Path] = set()
+    for j in scan_jobs.list():
+        if j.get("status") == "running":
+            raw = scan_jobs.jobs.get(j["job_id"], {}).get("log_file")
+            if raw:
+                active_files.add(Path(raw).resolve())
+    for j in ui_jobs.list():
+        if j.get("status") == "running" and j.get("log_file"):
+            active_files.add(Path(j["log_file"]).resolve())
+    log_dir = scan_jobs.log_dir
+    if not log_dir.is_dir():
+        return 0
+    removed = 0
+    for lp in list(log_dir.glob("*.log")):
+        if lp.resolve() in active_files:
+            continue
+        try:
+            lp.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
 _CONTENT_TYPES = {
     "/": ("text/html; charset=utf-8", _INDEX_HTML),
     "/static/style.css": ("text/css; charset=utf-8", _STYLE_CSS),
@@ -1257,20 +1680,77 @@ _CONTENT_TYPES = {
 class _DashboardHandler(BaseHTTPRequestHandler):
     storage: Storage  # set by make_server
     auth_token: str | None = None
+    auth_store: AuthStore | None = None  # set by make_server
+    require_auth: bool = False  # set by make_server
+    allow_remote: bool = False  # set by make_server
     scan_jobs: ScanJobManager = None  # set by make_server
+    ui_jobs: UiJobManager = None  # set by make_server
+    uploads: UploadStore = None  # set by make_server
+    hosted: bool = False  # set by make_server
+    ui_dir: Path | None = None  # optional built React SPA directory
 
-    server_version = "ChallengerDashboard/3.0"
+    server_version = "ChallengerDashboard/3.1"
 
     # ---- helpers ---------------------------------------------------------
-    def _authorized(self) -> bool:
-        if self.auth_token is None:
-            return True
-        header = self.headers.get("X-Challenger-Token", "")
-        if header and hmac.compare_digest(header, self.auth_token):
-            return True
+    def _extract_token(self) -> str:
+        header = (self.headers.get("X-Challenger-Token") or "").strip()
+        if header:
+            return header
+        authz = (self.headers.get("Authorization") or "").strip()
+        if authz.lower().startswith("bearer "):
+            return authz[7:].strip()
         qs = parse_qs(urlsplit(self.path).query)
-        token = qs.get("token", [""])[0]
-        return bool(token) and hmac.compare_digest(token, self.auth_token)
+        q_tok = (qs.get("token", [""])[0] or "").strip()
+        if q_tok:
+            return q_tok
+        raw_cookie = self.headers.get("Cookie") or ""
+        if raw_cookie:
+            c = SimpleCookie()
+            try:
+                c.load(raw_cookie)
+                if _SESSION_COOKIE in c:
+                    return (c[_SESSION_COOKIE].value or "").strip()
+            except Exception:
+                pass
+        return ""
+
+    def _authenticate(self) -> Principal | None:
+        if not self.require_auth:
+            return Principal("local", "local-admin", "admin", "no_auth")
+        tok = self._extract_token()
+        if not tok:
+            return None
+        if self.auth_token and hmac.compare_digest(tok, self.auth_token):
+            return Principal("token", "token-admin", "admin", "static_token")
+        if self.auth_store is not None:
+            return self.auth_store.verify_jwt(tok)
+        return None
+
+    def _authorized(self) -> bool:
+        return self._authenticate() is not None
+
+    def _require_principal(self) -> Principal | None:
+        p = self._authenticate()
+        if p is None:
+            self._json({"error": "unauthorized"}, 401)
+            return None
+        return p
+
+    def _require_admin(self) -> Principal | None:
+        p = self._require_principal()
+        if p is None:
+            return None
+        if p.role != "admin":
+            self._json({"error": "admin role required"}, 403)
+            return None
+        return p
+
+    def _session_cookie_header(self, value: str, max_age: int) -> tuple[str, str]:
+        secure = "; Secure" if (self.headers.get("X-Forwarded-Proto", "").lower() == "https") else ""
+        return (
+            "Set-Cookie",
+            f"{_SESSION_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}",
+        )
 
     def _mutation_allowed(self) -> bool:
         # Custom header defeats cross-origin simple-request forgery (CORS
@@ -1279,18 +1759,39 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             self.headers.get("X-Challenger-Client", "") == _MUTATION_CLIENT_HEADER
         )
 
-    def _send(self, body: str | bytes, content_type: str, status: int = 200) -> None:
+    def _send(
+        self,
+        body: str | bytes,
+        content_type: str,
+        status: int = 200,
+        *,
+        headers: list[tuple[str, str]] | None = None,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         data = body.encode("utf-8") if isinstance(body, str) else body
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        for k, v in _SECURITY_HEADERS:
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Connection", "close")
+            for k, v in (headers or _SECURITY_HEADERS):
+                self.send_header(k, v)
+            if extra_headers:
+                for k, v in extra_headers:
+                    self.send_header(k, v)
+            self.end_headers()
+            if data:
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
-    def _json(self, obj, status: int = 200) -> None:
-        self._send(json.dumps(obj, default=str), "application/json; charset=utf-8", status)
+    def _json(self, obj, status: int = 200, *, extra_headers: list[tuple[str, str]] | None = None) -> None:
+        self._send(
+            json.dumps(obj, default=str),
+            "application/json; charset=utf-8",
+            status,
+            extra_headers=extra_headers,
+        )
 
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -1301,23 +1802,135 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}
 
+    def _serve_ui_dir(self, path: str) -> bool:
+        if self.ui_dir is None:
+            return False
+        root = self.ui_dir.resolve()
+        rel = path.lstrip("/")
+        if rel:
+            candidate = (root / rel).resolve()
+            if root in candidate.parents and candidate.is_file():
+                ctype, _ = mimetypes.guess_type(candidate.name)
+                if candidate.suffix == ".js":
+                    ctype = "application/javascript; charset=utf-8"
+                elif candidate.suffix == ".css":
+                    ctype = "text/css; charset=utf-8"
+                elif candidate.suffix == ".svg":
+                    ctype = "image/svg+xml"
+                self._send(candidate.read_bytes(), ctype or "application/octet-stream", headers=_UI_SECURITY_HEADERS)
+                return True
+            if "." in Path(rel).name:
+                return False
+        index_path = root / "index.html"
+        if index_path.is_file():
+            self._send(index_path.read_bytes(), "text/html; charset=utf-8", headers=_UI_SECURITY_HEADERS)
+            return True
+        return False
+
     def log_message(self, fmt, *args):  # keep the console quiet
         return
 
     # ---- GET -------------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
-        if not self._authorized():
-            self._json({"error": "unauthorized"}, 401)
-            return
-
         parsed = urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
         query = parse_qs(parsed.query)
+
+        if path == "/favicon.ico":
+            self._send(b"", "image/x-icon", status=204)
+            return
+
+        # When serving a built React SPA (ui_dir), allow static SPA routes to load
+        # so the browser can render the login prompt; all /api/* routes remain gated.
+        if self.ui_dir is not None and not path.startswith("/api"):
+            if self._serve_ui_dir(path):
+                return
+            self._json({"error": "not found"}, 404)
+            return
+
+        if path == "/api/me":
+            p = self._authenticate()
+            self._json({
+                "authenticated": p is not None,
+                "auth_required": self.require_auth,
+                "hosted": self.hosted,
+                "user": (
+                    {
+                        "id": p.user_id,
+                        "username": p.username,
+                        "role": p.role,
+                        "via": p.via,
+                    }
+                    if p is not None
+                    else None
+                ),
+            })
+            return
+
+        principal = self._require_principal()
+        if principal is None:
+            return
 
         try:
             if path in _CONTENT_TYPES:
                 ctype, body = _CONTENT_TYPES[path]
                 self._send(body, ctype)
+                return
+
+            if path == "/api/capabilities":
+                self._json({
+                    "hosted": self.hosted,
+                    "allow_local_paths": not self.hosted,
+                    "runtime_scan_enabled": not self.hosted,
+                    "runtime_scan_executes_sample": True,
+                    "runtime_scan_warning": "executes the sample",
+                    "max_upload_bytes": self.uploads.max_bytes if self.uploads else DEFAULT_MAX_UPLOAD_BYTES,
+                    "auth_required": self.require_auth,
+                    "user": {
+                        "id": principal.user_id,
+                        "username": principal.username,
+                        "role": principal.role,
+                    },
+                })
+                return
+
+            if path == "/api/admin/overview":
+                if self._require_admin() is None:
+                    return
+                self._json(_collect_admin_overview(
+                    storage=self.storage,
+                    scan_jobs=self.scan_jobs,
+                    ui_jobs=self.ui_jobs,
+                    uploads=self.uploads,
+                    auth_store=self.auth_store,
+                    hosted=self.hosted,
+                    allow_remote=self.allow_remote,
+                    require_auth=self.require_auth,
+                ))
+                return
+
+            if path == "/api/admin/users":
+                if self._require_admin() is None:
+                    return
+                if self.auth_store is None:
+                    self._json({"users": [], "tokens": [], "audit": []})
+                    return
+                self._json({
+                    "users": self.auth_store.list_users(),
+                    "tokens": self.auth_store.list_api_tokens(),
+                    "audit": self.auth_store.list_audit(60),
+                })
+                return
+
+            if path.startswith("/api/admin/job-log/"):
+                if self._require_admin() is None:
+                    return
+                job_id = unquote(path[len("/api/admin/job-log/"):])
+                txt = _read_job_log_any(job_id, self.scan_jobs, self.ui_jobs)
+                if txt is None:
+                    self._json({"error": "job log not found"}, 404)
+                    return
+                self._json({"job_id": job_id, "log": txt})
                 return
 
             if path == "/api/runs":
@@ -1334,6 +1947,49 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
             if path == "/api/scans":
                 self._json({"jobs": self.scan_jobs.list()})
+                return
+
+            if path.startswith("/api/ui-report/"):
+                report_id = unquote(path[len("/api/ui-report/"):])
+                fmt = (query.get("format") or ["json"])[0].lower()
+                try:
+                    res = self.ui_jobs.read_report_file(report_id, fmt)
+                except ForgeError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                if res is None:
+                    self._json({"error": f"report {report_id} ({fmt}) not found"}, 404)
+                    return
+                self._send(res[0], res[1])
+                return
+
+            if path.startswith("/api/ui-job/"):
+                if path.endswith("/report"):
+                    job_id = unquote(path[len("/api/ui-job/"):-len("/report")])
+                    job = self.ui_jobs.describe(job_id)
+                    if job is None:
+                        self._json({"error": "job not found"}, 404)
+                        return
+                    run_id = job.get("run_id")
+                    if not run_id:
+                        self._json({"error": "report id not available yet"}, 404)
+                        return
+                    fmt = (query.get("format") or ["json"])[0].lower()
+                    try:
+                        res = self.ui_jobs.read_report_file(run_id, fmt)
+                    except ForgeError as exc:
+                        self._json({"error": str(exc)}, 400)
+                        return
+                    if res is None:
+                        self._json({"error": f"report {run_id} ({fmt}) not found"}, 404)
+                        return
+                    self._send(res[0], res[1])
+                    return
+                job = self.ui_jobs.describe(unquote(path[len("/api/ui-job/"):]))
+                if job is None:
+                    self._json({"error": "job not found"}, 404)
+                    return
+                self._json(job)
                 return
 
             if path.startswith("/api/scan/"):
@@ -1436,17 +2092,227 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
     # ---- POST (mutations) -------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
-        if not self._authorized():
-            self._json({"error": "unauthorized"}, 401)
-            return
         if not self._mutation_allowed():
             self._json({"error": "mutations require X-Challenger-Client header"}, 403)
             return
 
-        path = urlsplit(self.path).path.rstrip("/")
+        parsed = urlsplit(self.path)
+        path = parsed.path.rstrip("/")
+        query = parse_qs(parsed.query)
+
+        if path == "/api/login":
+            if self.auth_store is None:
+                self._json({"error": "user authentication store unavailable"}, 503)
+                return
+            body = self._read_json_body()
+            uname = str(body.get("username") or "").strip()
+            pw = str(body.get("password") or "")
+            user = self.auth_store.authenticate(uname, pw)
+            if user is None:
+                self._json({"error": "invalid username or password"}, 401)
+                return
+            jwt_tok, exp, _ = self.auth_store.issue_jwt(user, kind="session", ttl_seconds=_SESSION_TTL)
+            self._json(
+                {"token": jwt_tok, "user": user, "expires_at": exp},
+                status=200,
+                extra_headers=[self._session_cookie_header(jwt_tok, _SESSION_TTL)],
+            )
+            return
+
+        if path == "/api/logout":
+            tok = self._extract_token()
+            if tok and self.auth_store is not None:
+                self.auth_store.revoke_jwt(tok)
+            self._json({"ok": True}, status=200, extra_headers=[self._session_cookie_header("", 0)])
+            return
+
+        principal = self._require_principal()
+        if principal is None:
+            return
+
+        if path == "/api/upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                self._json({"error": "invalid Content-Length"}, 400)
+                return
+            if length <= 0:
+                self._json({"error": "empty upload body"}, 400)
+                return
+            if length > self.uploads.max_bytes:
+                self._json(
+                    {"error": f"file exceeds {self.uploads.max_bytes // (1024 * 1024)} MB upload limit"},
+                    413,
+                )
+                return
+            raw_bytes = self.rfile.read(length)
+            raw_name = (query.get("filename") or ["artifact.bin"])[0]
+            try:
+                saved = self.uploads.save(raw_name, raw_bytes)
+            except ForgeError as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            self._json(saved, status=201)
+            return
+
         body = self._read_json_body()
 
         try:
+            if path == "/api/scan-custom":
+                try:
+                    fname, yaml_text = build_custom_config(
+                        str(body.get("target") or ""),
+                        body.get("checks") or [],
+                        body.get("limits"),
+                        hosted=self.hosted,
+                    )
+                except ForgeError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                (self.scan_jobs.cwd / fname).write_text(yaml_text, encoding="utf-8")
+                job = self.scan_jobs.start(fname, owner=principal.username)
+                job["config"] = fname
+                job["warnings"] = custom_config_warnings(
+                    str(body.get("target") or ""),
+                    list(body.get("checks") or []),
+                )
+                self._json(job, status=201)
+                return
+
+            if path.startswith("/api/ui-job/") and path.endswith("/abort"):
+                job_id = unquote(path[len("/api/ui-job/"):-len("/abort")])
+                job = self.ui_jobs.abort(job_id)
+                if job is None:
+                    self._json({"error": "job not found"}, 404)
+                    return
+                self._json(job)
+                return
+
+            if path.startswith("/api/admin/"):
+                admin = self._require_admin()
+                if admin is None:
+                    return
+                if path == "/api/admin/users":
+                    if self.auth_store is None:
+                        self._json({"error": "auth store unavailable"}, 503)
+                        return
+                    try:
+                        u = self.auth_store.create_user(
+                            str(body.get("username") or ""),
+                            str(body.get("password") or ""),
+                            role=str(body.get("role") or "user"),
+                            actor=admin.username,
+                        )
+                    except AuthError as exc:
+                        self._json({"error": str(exc)}, 400)
+                        return
+                    self._json({"user": u}, status=201)
+                    return
+
+                if path == "/api/admin/users/update":
+                    if self.auth_store is None:
+                        self._json({"error": "auth store unavailable"}, 503)
+                        return
+                    try:
+                        u = self.auth_store.update_user(
+                            str(body.get("username") or ""),
+                            role=body.get("role"),
+                            disabled=body.get("disabled"),
+                            password=body.get("password") or None,
+                            actor=admin.username,
+                        )
+                    except AuthError as exc:
+                        self._json({"error": str(exc)}, 400)
+                        return
+                    self._json({"user": u})
+                    return
+
+                if path == "/api/admin/users/delete":
+                    if self.auth_store is None:
+                        self._json({"error": "auth store unavailable"}, 503)
+                        return
+                    try:
+                        deleted = self.auth_store.delete_user(
+                            str(body.get("username") or ""),
+                            actor=admin.username,
+                        )
+                    except AuthError as exc:
+                        self._json({"error": str(exc)}, 400)
+                        return
+                    self._json({"deleted": deleted})
+                    return
+
+                if path == "/api/admin/tokens":
+                    if self.auth_store is None:
+                        self._json({"error": "auth store unavailable"}, 503)
+                        return
+                    try:
+                        tok = self.auth_store.issue_api_token(
+                            str(body.get("username") or admin.username),
+                            label=str(body.get("label") or "api-token"),
+                            expires_days=int(body.get("expires_days") or 30),
+                            actor=admin.username,
+                        )
+                    except (AuthError, TypeError, ValueError) as exc:
+                        self._json({"error": str(exc)}, 400)
+                        return
+                    self._json(tok, status=201)
+                    return
+
+                if path == "/api/admin/tokens/revoke":
+                    if self.auth_store is None:
+                        self._json({"error": "auth store unavailable"}, 503)
+                        return
+                    tid = str(body.get("token_id") or "")
+                    revoked = self.auth_store.revoke_api_token(tid, actor=admin.username)
+                    if not revoked:
+                        self._json({"error": "token not found"}, 404)
+                        return
+                    self._json({"revoked": True, "token_id": tid})
+                    return
+
+                if path == "/api/admin/cleanup":
+                    target = str(body.get("target") or "").lower()
+                    if target == "uploads":
+                        n = self.uploads.purge_all()
+                        if self.auth_store:
+                            self.auth_store.audit(admin.username, "admin", "cleanup_uploads", f"purged {n} upload slots")
+                        self._json({"target": "uploads", "removed": n})
+                        return
+                    if target == "jobs":
+                        n = _purge_finished_job_logs(self.scan_jobs, self.ui_jobs)
+                        if self.auth_store:
+                            self.auth_store.audit(admin.username, "admin", "cleanup_jobs", f"removed {n} job logs")
+                        self._json({"target": "jobs", "removed": n})
+                        return
+                    self._json({"error": "target must be 'uploads' or 'jobs'"}, 400)
+                    return
+
+                if path.startswith("/api/admin/scan-job/") and path.endswith("/abort"):
+                    job_id = unquote(path[len("/api/admin/scan-job/"):-len("/abort")])
+                    job = self.scan_jobs.abort(job_id)
+                    if job is None:
+                        self._json({"error": "job not found"}, 404)
+                        return
+                    self._json(job)
+                    return
+
+                self._json({"error": "not found"}, 404)
+                return
+
+            if path.startswith("/api/") and path[len("/api/"):] in _SIDE_WEAPONS:
+                weapon = path[len("/api/"):]
+                try:
+                    job = self.ui_jobs.start_weapon(weapon, body, owner=principal.username)
+                except PermissionError as exc:
+                    self._json({"error": str(exc)}, 403)
+                    return
+                except ForgeError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                self._json(job, status=201)
+                return
+
             if path == "/api/baseline/accept-run":
                 run_id = str(body.get("run_id", ""))
                 if not run_id:
@@ -1483,7 +2349,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/scan":
                 config_name = str(body.get("config", ""))
                 try:
-                    job = self.scan_jobs.start(config_name)
+                    job = self.scan_jobs.start(config_name, owner=principal.username)
                 except FileNotFoundError:
                     self._json({"error": "config not found"}, 404)
                     return
@@ -1511,6 +2377,12 @@ def make_server(
     allow_remote: bool,
     auth_token: str | None,
     cwd: Path | None = None,
+    ui_dir: Path | None = None,
+    hosted: bool | None = None,
+    require_auth: bool | None = None,
+    jwt_secret: str | None = None,
+    admin_password: str | None = None,
+    user_password: str | None = None,
 ) -> ThreadingHTTPServer:
     """Build (but do not start) the dashboard server. Raises ValueError on
     unsafe configuration."""
@@ -1518,7 +2390,7 @@ def make_server(
         raise ValueError(
             f"Refusing to bind non-loopback host '{host}' without --allow-remote"
         )
-    if allow_remote and not auth_token:
+    if allow_remote and not auth_token and require_auth is not True:
         raise ValueError("--allow-remote requires --token")
 
     workdir = Path(cwd) if cwd else Path.cwd()
@@ -1527,19 +2399,56 @@ def make_server(
     )
     if not db_path.is_absolute():
         db_path = workdir / db_path
-    storage = Storage(db_path, storage_directory=db_path.parent)
-    scan_jobs = ScanJobManager(workdir, db_path.parent / "jobs")
+    data_dir = db_path.parent
+    is_hosted = (
+        hosted
+        if hosted is not None
+        else (allow_remote or os.environ.get("CHALLENGER_HOSTED", "").lower() in ("1", "true", "yes"))
+    )
+    resolved_ui_dir: Path | None = None
+    if ui_dir is not None:
+        resolved_ui_dir = Path(ui_dir).resolve()
+    elif os.environ.get("CHALLENGER_UI_DIR"):
+        cand = Path(os.environ["CHALLENGER_UI_DIR"]).resolve()
+        if (cand / "index.html").is_file():
+            resolved_ui_dir = cand
+
+    effective_auth = bool(require_auth) if require_auth is not None else bool(allow_remote and auth_token)
+
+    storage = Storage(db_path, storage_directory=data_dir)
+    scan_jobs = ScanJobManager(workdir, data_dir / "jobs")
+    uploads = UploadStore(data_dir / "uploads")
+    ui_jobs = UiJobManager(workdir, data_dir, uploads, hosted=is_hosted)
+
+    auth_store = AuthStore(data_dir / "auth.sqlite3", jwt_secret=jwt_secret)
+    bootstrap_accounts: list[tuple[str, str, str]] = []
+    if effective_auth:
+        bootstrap_accounts = auth_store.ensure_bootstrap_accounts(
+            hosted=is_hosted or allow_remote,
+            admin_password=admin_password,
+            user_password=user_password,
+        )
 
     handler = type(
         "BoundDashboardHandler",
         (_DashboardHandler,),
         {
             "storage": storage,
-            "auth_token": auth_token if allow_remote else None,
+            "auth_token": auth_token if (allow_remote or auth_token) else None,
+            "auth_store": auth_store,
+            "require_auth": effective_auth,
+            "allow_remote": allow_remote,
             "scan_jobs": scan_jobs,
+            "ui_jobs": ui_jobs,
+            "uploads": uploads,
+            "hosted": is_hosted,
+            "ui_dir": resolved_ui_dir,
         },
     )
-    return ThreadingHTTPServer((host, port), handler)
+    srv = ThreadingHTTPServer((host, port), handler)
+    srv._bootstrap_accounts = bootstrap_accounts  # type: ignore[attr-defined]
+    srv._auth_store = auth_store  # type: ignore[attr-defined]
+    return srv
 
 
 def run_dashboard(
@@ -1549,11 +2458,37 @@ def run_dashboard(
     storage_dir: Path | None = None,
     allow_remote: bool = False,
     auth_token: str | None = None,
+    ui_dir: Path | None = None,
+    hosted: bool | None = None,
+    require_auth: bool = True,
+    jwt_secret: str | None = None,
+    admin_password: str | None = None,
+    user_password: str | None = None,
 ) -> None:
     """Start the dashboard web server (blocks)."""
-    server = make_server(host, port, database, storage_dir, allow_remote, auth_token)
+    server = make_server(
+        host,
+        port,
+        database,
+        storage_dir,
+        allow_remote,
+        auth_token,
+        ui_dir=ui_dir,
+        hosted=hosted,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        admin_password=admin_password,
+        user_password=user_password,
+    )
     bound_host, bound_port = server.server_address[:2]
     print(f"Dashboard listening on http://{bound_host}:{bound_port}")
+    if require_auth:
+        print("Authentication: enabled (JWT HS256; user + admin roles)")
+        created = getattr(server, "_bootstrap_accounts", []) or []
+        for uname, urole, pw in created:
+            print(f"  [bootstrap {urole}] username={uname} password={pw}")
+    else:
+        print("Authentication: disabled (--no-auth)")
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()

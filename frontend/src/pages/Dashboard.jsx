@@ -1,9 +1,14 @@
-import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { RUN, PHASES, FEATURES, FINDINGS, CHAIN, SCAN_LOG } from '../data.js';
 import API from '../api.js';
+import '../styles/auth.css';
 
 export default function Dashboard() {
+  const navigate = useNavigate();
+  const [sessionUser, setSessionUser] = useState(API.user);
+  const [authReq, setAuthReq] = useState(!!API.capabilities?.auth_required);
+  const [adminOverview, setAdminOverview] = useState(null);
   useEffect(() => {
     const cleanups = [];
     const on = (t, e, f, o) => { t.addEventListener(e, f, o); cleanups.push(() => t.removeEventListener(e, f, o)); };
@@ -23,6 +28,7 @@ export default function Dashboard() {
         { text: "guesses.", cls: "grad" },
       ];
       const h = document.getElementById('heroTitle');
+      h.innerHTML = '';
       let delay = 0.1;
       parts.forEach(p => {
         const w = document.createElement('span');
@@ -471,7 +477,7 @@ export default function Dashboard() {
     });
 
     /* ---------------- scroll progress + nav spy ---------------- */
-    const sections = ['terminal', 'chain', 'features', 'proof', 'story'];
+    const sections = ['terminal', 'runs', 'chain', 'features', 'proof', 'story'];
     on(window, 'scroll', () => {
       const h = document.documentElement;
       document.getElementById('progress').style.width =
@@ -512,6 +518,7 @@ export default function Dashboard() {
 
     /* ---------------- terminal ---------------- */
     const termBody = document.getElementById('termBody');
+    termBody.innerHTML = '';
     let termTimer = null;
     function playTerminal(restart) {
       if (restart) { clearTimeout(termTimer); termBody.innerHTML = ''; }
@@ -564,6 +571,7 @@ export default function Dashboard() {
     ];
     const journey = document.getElementById('journey');
     const jdetail = document.getElementById('jdetail');
+    journey.innerHTML = '';
     PHASES.forEach((ph, idx) => {
       const el = document.createElement('div');
       el.className = 'jnode' + (ph.stopped ? ' stopped' : '');
@@ -595,6 +603,7 @@ export default function Dashboard() {
     /* ---------------- techniques grid (tilt) ---------------- */
     const TAG_LABEL = { flagship: ['special', '特級 special grade'], new: ['new', '新 new'], wave: ['grade1', '1級 grade 1'] };
     const fgrid = document.getElementById('fgrid');
+    fgrid.innerHTML = '';
     FEATURES.forEach(f => {
       const el = document.createElement('div');
       el.className = 'fcard rv';
@@ -684,7 +693,7 @@ export default function Dashboard() {
         <div class="mactions">
           <button class="sbtn primary" onclick="note('Re-verifying ${f.id}… (re-exorcism)')">⟳ Re-verify</button>
           <button class="sbtn" onclick="note('Issue drafted for ${f.id} (dry-run)')">↗ Export issue</button>
-          <button class="sbtn" onclick="location.href='/report#${f.id}'">Read in report →</button>
+          <button class="sbtn" onclick="location.href='${API.live && RUN.id ? '/report?run=' + encodeURIComponent(RUN.id) : '/report'}#${f.id}'">Read in report →</button>
         </div>`;
       modalBg.classList.add('open');
       document.body.style.overflow = 'hidden';
@@ -710,6 +719,7 @@ export default function Dashboard() {
     const stepBar = document.getElementById('stepBar');
     const stepCard = document.getElementById('stepCard');
     const chainVerdict = document.getElementById('chainVerdict');
+    stepBar.innerHTML = '';
     CHAIN.steps.forEach(() => { const sb = document.createElement('div'); sb.className = 'sb'; sb.innerHTML = '<i></i>'; stepBar.appendChild(sb); });
     function showStep() {
       const s = CHAIN.steps[step];
@@ -741,7 +751,7 @@ export default function Dashboard() {
     const palInput = document.getElementById('palInput');
     const palList = document.getElementById('palList');
     const PAL_ITEMS = [
-      ...sections.map(s => ({ t: { terminal: 'Live Run terminal', chain: 'Domain Expansion journey', features: 'Cursed Techniques grid', proof: 'Findings explorer', story: 'Attack-chain stepper' }[s], s: 'section', go: () => location.hash = s })),
+      ...sections.map(s => ({ t: { terminal: 'Live Run terminal', runs: 'Run history', chain: 'Domain Expansion journey', features: 'Cursed Techniques grid', proof: 'Findings explorer', story: 'Attack-chain stepper' }[s], s: 'section', go: () => location.hash = s })),
       { t: 'Editorial report page', s: 'page', go: () => location.href = '/report' },
       ...FEATURES.map(f => ({ t: f.title, s: 'technique', go: () => location.hash = 'features' })),
       ...FINDINGS.map(f => ({ t: f.t, s: f.status, go: () => { renderCards('all'); openModal(f); } })),
@@ -836,8 +846,88 @@ export default function Dashboard() {
       fixed.forEach(i => PAL_ITEMS.push(i));
       FINDINGS.forEach(f => PAL_ITEMS.push({ t: f.t, s: f.status, go: () => { renderCards('all'); openModal(f); } }));
     }
+    function syncAuthUi() {
+      setSessionUser(API.user);
+      setAuthReq(!!API.capabilities?.auth_required);
+      if (API.isAdmin()) {
+        API.adminOverview().then(setAdminOverview).catch(() => setAdminOverview(null));
+      } else {
+        setAdminOverview(null);
+      }
+    }
     on(document, 'itadori:data', paint);
-    API.ready.then(paint);   // in case the bridge resolved before this effect ran
+    on(document, 'itadori:data', syncAuthUi);
+    API.ready.then(() => { paint(); syncAuthUi(); });   // in case the bridge resolved before this effect ran
+
+    /* ---------------- run history (live backend) ---------------- */
+    const runCards = document.getElementById('runCards');
+    const runsNote = document.getElementById('runsNote');
+    let RUNS_CACHE = [];
+    const runCounts = (r) => r.counts_by_status || r.counts || {};
+    const shortRun = (id) => (id || '').replace(/^run-/, '').slice(0, 8) || '—';
+    const fmtWhen = (s) => {
+      if (!s) return '—';
+      try { return new Date(s).toLocaleString(); } catch (_) { return s; }
+    };
+    function renderRuns(runs) {
+      RUNS_CACHE = runs || [];
+      if (!runCards) return;
+      if (!RUNS_CACHE.length) {
+        runCards.innerHTML = '<div class="empty">no runs stored yet — deploy a hunt from the console</div>';
+        if (runsNote) runsNote.textContent = 'run store is reachable but empty';
+        return;
+      }
+      runCards.innerHTML = '';
+      RUNS_CACHE.slice(0, 12).forEach((r, i) => {
+        const c = runCounts(r);
+        const targets = Array.isArray(r.targets_scanned) ? r.targets_scanned : [];
+        const target = targets[0] ? String(targets[0]).replace(/^https?:\/\//, '') : 'unknown target';
+        const el = document.createElement('div');
+        el.className = 'card rv run-card' + (API.run && API.run.run_id === r.run_id ? ' active-run' : '');
+        el.dataset.run = r.run_id;
+        el.style.transitionDelay = (i * 35) + 'ms';
+        el.innerHTML = `
+          <span class="stamp rejected"><span class="pulse"></span><span class="kj">履 run</span></span>
+          <h3>${shortRun(r.run_id)} · ${target}</h3>
+          <p>${r.run_id}<br>${fmtWhen(r.started_at)} → ${fmtWhen(r.finished_at)}</p>
+          <div class="foot"><span>黒 ${c.confirmed || 0} · 祓 ${c.rejected || 0} · 潜 ${(c.inconclusive || 0) + (c.candidate || 0)} · err ${c.error || 0}</span><span class="sev none">${i === 0 ? 'latest' : 'run'}</span></div>`;
+        el.addEventListener('mousemove', e => {
+          const rect = el.getBoundingClientRect();
+          el.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+          el.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+        });
+        el.onclick = () => loadRun(r);
+        runCards.appendChild(el);
+        rio.observe(el);
+      });
+      if (runsNote) runsNote.textContent = RUNS_CACHE.length + ' runs in store · click a run to load it into the dashboard';
+    }
+    async function refreshRuns() {
+      if (runsNote) runsNote.textContent = '… loading run history';
+      try {
+        const d = await API.get('/api/runs');
+        renderRuns(d.runs || []);
+      } catch (e) {
+        if (runCards) runCards.innerHTML = '<div class="empty">run history unavailable: ' + e.message + '</div>';
+        if (runsNote) runsNote.textContent = 'backend offline';
+      }
+    }
+    async function loadRun(r) {
+      if (!r || !r.run_id) return;
+      if (runsNote) runsNote.textContent = '… loading ' + r.run_id;
+      try {
+        await API.loadRun(r);
+        paint();
+        renderRuns(RUNS_CACHE);
+        if (runsNote) runsNote.textContent = r.run_id + ' loaded — opening report';
+        note('Opening report for run ' + shortRun(r.run_id));
+        navigate('/report?run=' + encodeURIComponent(r.run_id));
+      } catch (e) {
+        if (runsNote) runsNote.textContent = 'load failed: ' + e.message;
+      }
+    }
+    on(document.getElementById('runsRefresh'), 'click', refreshRuns);
+    refreshRuns();
 
     // lazy real evidence in the modal
     const origOpen = openModal;
@@ -871,6 +961,7 @@ export default function Dashboard() {
         <div className="brand" id="brandHome"><span className="kj">虎杖</span>ITAD<em>O</em>RI</div>
         <div className="spacer"></div>
         <a href="#terminal">Live Run</a>
+        <a href="#runs">Run History</a>
         <a href="#chain">Domain</a>
         <a href="#features">Techniques</a>
         <a href="#proof">Exorcisms</a>
@@ -878,6 +969,19 @@ export default function Dashboard() {
         <button className="kbd-btn" id="palBtn"><span>Search</span><kbd>⌘K</kbd></button>
         <Link className="pill" to="/scan">New Hunt 展開</Link>
         <Link className="pill" to="/report">Report ↗</Link>
+        {sessionUser?.role === 'admin' && (
+          <Link className="pill admin-pill" to="/admin">Admin 管</Link>
+        )}
+        {sessionUser && (
+          <span className="nav-session">
+            <span className={`role-chip ${sessionUser.role === 'admin' ? 'admin' : ''}`}>
+              {sessionUser.username} · {sessionUser.role}
+            </span>
+            {authReq && (
+              <button className="logout-btn" onClick={() => API.logout()}>Sign out</button>
+            )}
+          </span>
+        )}
       </nav>
 
       <header className="hero z">
@@ -885,7 +989,7 @@ export default function Dashboard() {
         <canvas id="fight"></canvas>
         <div className="kicker"><span className="kj">黒閃</span> a vessel · 46 techniques · one binding vow</div>
         <h1 id="heroTitle"></h1>
-        <p className="hero-sub">Itadori swallowed the curse and became its <b>vessel</b> — power held in check by a vow. This scanner houses 46 hostile techniques and binds them the same way: every payload scoped, every probe logged, and every claim proven. Curses are <b>exorcised</b> or <b>confirmed</b> — never guessed. <span className="kj">推測ではなく証拠を。</span></p>
+        <p className="hero-sub">Itadori swallowed the curse and became its <b>vessel</b> — power held in check by a vow. This scanner houses 46 hostile techniques and binds them the same way: every payload scoped, every probe logged, and every claim backed by evidence. Curses are <b>confirmed</b> or <b>untriggered</b> — never guessed. <span className="kj">推測ではなく証拠を。</span></p>
         <div className="hero-cta">
           <a className="cta solid magnetic" href="#proof">See the exorcisms</a>
           <a className="cta flash magnetic" href="#story" id="bfCta">Black Flash ⛓</a>
@@ -926,6 +1030,38 @@ export default function Dashboard() {
         </div>
       </section>
 
+      <section id="runs" className="z" style={{ paddingTop: 40 }}>
+        <div className="sec-head rv">
+          <div className="sec-tag"><span className="kj">履</span>Run history</div>
+          <h2>Every hunt, recalled.</h2>
+          <p className="sec-sub">The dashboard store keeps every completed run. Click one to reload its verdicts, counts and evidence into this page — no mock data.</p>
+        </div>
+        {sessionUser?.role === 'admin' && adminOverview && (
+          <div className="runtype-admin-strip" id="runTypesBreakdown">
+            <div className="runtype-strip-head">
+              <div className="runtype-strip-title">
+                管 Admin Run-Type Totals · {adminOverview.totals?.runs || 0} runs · {adminOverview.totals?.findings || 0} findings across all 11 weapons
+              </div>
+              <Link className="pill admin-pill" to="/admin">Open Full Admin Console →</Link>
+            </div>
+            <div className="runtype-strip-grid">
+              {(adminOverview.run_types || []).map((rt) => (
+                <div key={rt.type} className={`runtype-mini ${rt.count > 0 ? 'has-runs' : ''}`}>
+                  <span className="rt-name">{rt.type}</span>
+                  <span className="rt-cnt">{rt.count}</span>
+                  <span className="rt-sub">{rt.findings} findings · ✓ {rt.confirmed} · ? {rt.candidate}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="filter-row rv">
+          <button className="fchip on" data-f="all" id="runsRefresh">↻ Refresh runs</button>
+          <span className="runs-note" id="runsNote">… loading run history</span>
+        </div>
+        <div className="cards" id="runCards"></div>
+      </section>
+
       <section id="stats" className="z" style={{ paddingTop: 40 }}>
         <div className="stats-grid">
           <div className="donut-wrap rv">
@@ -941,7 +1077,7 @@ export default function Dashboard() {
             <div className="leg rv"><span className="sw" style={{ background: 'var(--flash)' }}></span><span className="n" style={{ color: 'var(--flash)' }}>23</span><span className="d"><b>Black Flash</b> — confirmed. The technique connected with evidence; reproducible on demand.</span><span className="kj">黒閃</span></div>
             <div className="leg rv"><span className="sw" style={{ background: 'var(--exorcised)' }}></span><span className="n" style={{ color: 'var(--exorcised)' }}>131</span><span className="d"><b>Exorcised</b> — rejected with proof. Defenses verified, not assumed.</span><span className="kj">祓</span></div>
             <div className="leg rv"><span className="sw" style={{ background: 'var(--lurking)' }}></span><span className="n" style={{ color: 'var(--lurking)' }}>14</span><span className="d"><b>Still lurking</b> — honestly inconclusive. Budget or evidence ran out; we say so.</span><span className="kj">潜</span></div>
-            <div className="leg rv"><span class="sw" style={{ background: 'var(--cursed)' }}></span><span className="n" style={{ color: 'var(--cursed)' }}>3,798→171</span><span className="d"><b>Deduplicated</b> — semantic fingerprints collapse echoes into real curses.</span><span className="kj">術</span></div>
+            <div className="leg rv"><span className="sw" style={{ background: 'var(--cursed)' }}></span><span className="n" style={{ color: 'var(--cursed)' }}>3,798→171</span><span className="d"><b>Deduplicated</b> — semantic fingerprints collapse echoes into real curses.</span><span className="kj">術</span></div>
           </div>
         </div>
       </section>

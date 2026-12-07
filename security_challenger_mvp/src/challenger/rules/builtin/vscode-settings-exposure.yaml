@@ -1,0 +1,38 @@
+id: vscode-settings-exposure
+info:
+  name: Exposed VS Code workspace configuration
+  severity: low
+  description: Visual Studio Code settings or launch JSON is publicly accessible.
+  tags:
+  - ide
+  - exposure
+  references:
+  - CWE-538
+  cwe_id: CWE-538
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/.vscode/settings.json'
+  - '{{BaseURL}}/.vscode/launch.json'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - ^\s*\{
+  - type: word
+    part: body
+    words:
+    - '"configurations"'
+    - '"workbench.'
+    - '"editor.'
+    - '"python.'
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

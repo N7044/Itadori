@@ -1,0 +1,36 @@
+id: sqlite-db-exposure
+info:
+  name: Exposed SQLite database file
+  severity: high
+  description: A SQLite database file is downloadable directly, verified via SQLite
+    header magic bytes.
+  tags:
+  - database
+  - backup
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 5
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/db.sqlite'
+  - '{{BaseURL}}/db.sqlite3'
+  - '{{BaseURL}}/database.db'
+  - '{{BaseURL}}/app.db'
+  - '{{BaseURL}}/data.sqlite3'
+  headers:
+    Range: bytes=0-4095
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: dsl
+    dsl:
+    - startswith(body_hex, '53514c69746520666f726d6174203300')
+    - not contains(tolower(body), '<html')
+    condition: and

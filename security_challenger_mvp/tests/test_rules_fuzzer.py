@@ -185,7 +185,10 @@ def test_sniper_confirms_on_payload_hit_with_evidence():
     hit = next(o for o in result.observations if o.evidence.get("matched"))
     assert hit.evidence["attack"] == "sniper"
     assert hit.evidence["payload"] == "id=2"
-    assert len(transport.calls) == 3
+    rule_calls = [c for c in transport.calls if not c[1].startswith("/__challenger_soft404_")]
+    baseline_calls = [c for c in transport.calls if c[1].startswith("/__challenger_soft404_")]
+    assert len(rule_calls) == 3
+    assert len(baseline_calls) == 1
 
 
 def test_budget_stop_on_fuzzing_is_inconclusive_not_rejected():

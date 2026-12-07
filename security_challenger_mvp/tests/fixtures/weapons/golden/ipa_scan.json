@@ -1,0 +1,91 @@
+{
+  "counts_by_kind": {
+    "api_sink": 2,
+    "endpoint": 1,
+    "plist": 4,
+    "secret": 1
+  },
+  "counts_by_severity": {
+    "high": 4,
+    "low": 1,
+    "medium": 3
+  },
+  "finding_count": 8,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "Payload/Demo.app/main.js",
+      "kind": "secret",
+      "line": 1,
+      "rule": "aws-access-key-id",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "cwe": "CWE-522",
+      "file": "strings/DemoApp",
+      "kind": "api_sink",
+      "line": 0,
+      "rule": "ipa.api.keychain-accessibility",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "cwe": "CWE-295",
+      "file": "strings/DemoApp",
+      "kind": "api_sink",
+      "line": 0,
+      "rule": "ipa.api.tls-validation-disabled",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "strings",
+      "kind": "endpoint",
+      "line": 0,
+      "rule": "ipa.endpoint.cleartext-http",
+      "severity": "low",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "Info.plist",
+      "kind": "plist",
+      "line": 0,
+      "rule": "ipa.plist.ats-arbitrary-loads",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "Info.plist",
+      "kind": "plist",
+      "line": 0,
+      "rule": "ipa.plist.file-sharing-enabled",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "Info.plist",
+      "kind": "plist",
+      "line": 0,
+      "rule": "ipa.plist.sensitive-permission",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "Info.plist",
+      "kind": "plist",
+      "line": 0,
+      "rule": "ipa.provision.get-task-allow",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-ipa-scan"
+}

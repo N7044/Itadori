@@ -1,0 +1,41 @@
+{
+  "counts_by_kind": {
+    "runtime_crypto": 2,
+    "runtime_network": 1
+  },
+  "counts_by_severity": {
+    "high": 1,
+    "medium": 2
+  },
+  "finding_count": 3,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "runtime",
+      "kind": "runtime_crypto",
+      "line": 0,
+      "rule": "runtime.crypto.ecb-mode-observed",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "runtime",
+      "kind": "runtime_crypto",
+      "line": 0,
+      "rule": "runtime.crypto.weak-alg-observed",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "high",
+      "file": "runtime",
+      "kind": "runtime_network",
+      "line": 0,
+      "rule": "runtime.net.cleartext-http-observed",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-runtime-scan"
+}

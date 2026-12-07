@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -80,7 +81,7 @@ const CHECK_BLOCKS = [
                       'expect_single_success: false']],
   ['cache_deception', []],
   ['reset_poisoning', ['username_value: test@example.com']],
-  ['dom_xss', ['parameters: []', 'probe_hash: true']],
+  ['dom_xss', ['parameters: [q, search, query, name, next, callback]', 'probe_hash: true']],
   ['multi_account_idor', ['path: null', 'account_a_headers: {}',
                           'account_b_headers: {}']],
   ['llm_security', ['endpoints: []', 'canary_probe: true', 'leakage_probe: true']],
@@ -101,6 +102,41 @@ function normalizeLimits(limits = {}) {
     throw new ForgeError('rate must be between 0.1 and 100 requests/second');
   }
   return { concurrency, rate, burst: Math.max(1, Math.min(100, Math.ceil(rate))) };
+}
+
+export function isPlaywrightChromiumAvailable(configDir = DEFAULT_CONFIG_DIR) {
+  const winPkg = path.join(configDir, '.venv', 'Lib', 'site-packages', 'playwright');
+  let hasPkg = fs.existsSync(winPkg);
+  if (!hasPkg) {
+    const libDir = path.join(configDir, '.venv', 'lib');
+    try {
+      for (const entry of fs.readdirSync(libDir)) {
+        if (entry.startsWith('python') && fs.existsSync(path.join(libDir, entry, 'site-packages', 'playwright'))) {
+          hasPkg = true;
+          break;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!hasPkg) return false;
+
+  const envRoot = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const roots = envRoot
+    ? [envRoot]
+    : [
+        'D:\\Apps\\ms-playwright',
+        path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright'),
+        path.join(os.homedir(), '.cache', 'ms-playwright'),
+      ];
+  for (const root of roots) {
+    try {
+      const entries = fs.readdirSync(root);
+      if (entries.some((e) => e.startsWith('chromium-') || e.startsWith('chromium_headless_shell-'))) {
+        return true;
+      }
+    } catch { /* ignore */ }
+  }
+  return false;
 }
 
 export function buildConfig(target, checks, limits) {
@@ -170,14 +206,41 @@ export function buildConfig(target, checks, limits) {
     '',
     'checks:',
   );
+  const warnings = [];
+  if (selected.has('cloud_config')) {
+    const w = 'cloud_config defaults keep enumerate_buckets=false and probe_metadata=false — the check will be a no-op until you enable one of those flags in the generated YAML.';
+    warnings.push(w);
+    console.warn(`[config-forge] WARNING: ${w}`);
+  }
+  if (selected.has('port_scan') && port === 443) {
+    const w = 'port_scan defaults to ports=[443], which matches the target web port only — the check will be a no-op until you clear ports: [] or add non-web ports.';
+    warnings.push(w);
+    console.warn(`[config-forge] WARNING: ${w}`);
+  }
   for (const [key, extra] of CHECK_BLOCKS) {
     lines.push(`  ${key}:`, `    enabled: ${selected.has(key)}`);
+    if (key === 'cloud_config' && selected.has('cloud_config')) {
+      lines.push(`    # WARNING: ${warnings[0]}`);
+    }
+    if (key === 'port_scan' && selected.has('port_scan') && port === 443) {
+      const pw = warnings.find((x) => x.startsWith('port_scan'));
+      if (pw) lines.push(`    # WARNING: ${pw}`);
+    }
     for (const opt of extra) lines.push(`    ${opt}`);
   }
+  const headless = isPlaywrightChromiumAvailable();
+  const crawlerWarn = headless
+    ? []
+    : (() => {
+        console.warn('[config-forge] Playwright/Chromium not available; falling back to headless: false — SPA coverage is reduced.');
+        return ['  # WARNING: Playwright/Chromium unavailable; falling back to static crawl — SPA coverage is reduced.'];
+      })();
   lines.push(
     '',
     'crawler:',
     '  enabled: true',
+    ...crawlerWarn,
+    `  headless: ${headless}`,
     '  max_pages: 30',
     '  max_depth: 2',
     '  same_host_only: true',
@@ -206,6 +269,7 @@ export function buildConfig(target, checks, limits) {
     '',
     'verification:',
     '  refute_votes_enabled: true',
+    '  timing_reverify_enabled: true',
     '  retries: 1',
     '  backoff_seconds: 0.5',
     '',
@@ -219,7 +283,7 @@ export function buildConfig(target, checks, limits) {
     `  - ${targetUrl}`,
     '',
   );
-  return { fname, yaml: lines.join('\n') };
+  return { fname, yaml: lines.join('\n'), warnings };
 }
 
 function sendJson(res, status, obj) {
@@ -304,7 +368,55 @@ function startUiJob(configDir, weapon, args) {
   return job;
 }
 
-function describeUiJob(job) {
+const UI_REPORT_ID_RE = /^[A-Za-z0-9._-]+$/;
+const UI_REPORT_FORMATS = {
+  json: ['.json', 'application/json; charset=utf-8'],
+  md: ['.md', 'text/markdown; charset=utf-8'],
+  markdown: ['.md', 'text/markdown; charset=utf-8'],
+  txt: ['.txt', 'text/plain; charset=utf-8'],
+};
+
+function extractRunId(logText) {
+  const m = String(logText || '').match(/Run ID:\s*(\S+)/);
+  return m ? m[1].trim() : null;
+}
+
+function uiReportFiles(configDir, runId) {
+  if (!runId || !UI_REPORT_ID_RE.test(runId)) return null;
+  const dataDir = path.join(configDir, 'data');
+  const out = {};
+  for (const [fmt, [ext]] of [['json', ['.json']], ['md', ['.md']], ['txt', ['.txt']]]) {
+    try { out[fmt] = fs.existsSync(path.join(dataDir, runId + ext)); }
+    catch { out[fmt] = false; }
+  }
+  return out;
+}
+
+function serveUiReport(res, configDir, reportId, fmt) {
+  if (!reportId || !UI_REPORT_ID_RE.test(reportId)) {
+    return sendJson(res, 400, { error: 'invalid report id' });
+  }
+  const spec = UI_REPORT_FORMATS[(fmt || 'json').toLowerCase()];
+  if (!spec) {
+    return sendJson(res, 400, { error: `unsupported format '${fmt}'` });
+  }
+  const [ext, ctype] = spec;
+  const dataDir = path.resolve(configDir, 'data');
+  const filePath = path.resolve(dataDir, reportId + ext);
+  if (!filePath.startsWith(dataDir + path.sep)) {
+    return sendJson(res, 403, { error: 'forbidden' });
+  }
+  if (!fs.existsSync(filePath)) {
+    return sendJson(res, 404, { error: `report ${reportId}${ext} not found` });
+  }
+  const buf = fs.readFileSync(filePath);
+  res.writeHead(200, { 'Content-Type': ctype, 'Content-Length': buf.length });
+  res.end(buf);
+}
+
+function describeUiJob(job, configDir) {
+  const runId = extractRunId(job.log);
+  const finished = job.status !== 'running';
   return {
     job_id: job.job_id,
     weapon: job.weapon,
@@ -315,17 +427,33 @@ function describeUiJob(job) {
     command: job.command,
     log_tail: job.log.slice(-4000),
     log_file: job.log_file,
+    run_id: runId,
+    reports: finished && runId && configDir ? uiReportFiles(configDir, runId) : null,
   };
 }
 
 export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = 'http://127.0.0.1:8000') {
   const uiJobs = new Map();
   return async (req, res, next) => {
-    const reqPath = (req.url || '').split('?')[0];
+    const u = new URL(req.url || '/', 'http://localhost');
+    const reqPath = u.pathname;
+
+    if (req.method === 'GET' && reqPath.startsWith('/api/ui-report/')) {
+      const reportId = decodeURIComponent(reqPath.slice('/api/ui-report/'.length));
+      return serveUiReport(res, configDir, reportId, u.searchParams.get('format') || 'json');
+    }
 
     if (req.method === 'GET' && reqPath.startsWith('/api/ui-job/')) {
+      if (reqPath.endsWith('/report')) {
+        const jobId = reqPath.slice('/api/ui-job/'.length, -'/report'.length);
+        const job = uiJobs.get(jobId);
+        if (!job) return sendJson(res, 404, { error: 'job not found' });
+        const runId = extractRunId(job.log);
+        if (!runId) return sendJson(res, 404, { error: 'report id not available yet' });
+        return serveUiReport(res, configDir, runId, u.searchParams.get('format') || 'json');
+      }
       const job = uiJobs.get(reqPath.slice('/api/ui-job/'.length));
-      return job ? sendJson(res, 200, describeUiJob(job))
+      return job ? sendJson(res, 200, describeUiJob(job, configDir))
                  : sendJson(res, 404, { error: 'job not found' });
     }
 
@@ -338,10 +466,10 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
         job.killed = true;
         try { job.proc.kill(); } catch { /* already dead */ }
       }
-      return sendJson(res, 200, describeUiJob(job));
+      return sendJson(res, 200, describeUiJob(job, configDir));
     }
 
-    if (reqPath === '/api/repo-scan' || reqPath === '/api/git-scan' || reqPath === '/api/apk-scan' || reqPath === '/api/desktop-scan' || reqPath === '/api/deep-scan' || reqPath === '/api/runtime-scan' || reqPath === '/api/ipa-scan' || reqPath === '/api/emu-scan' || reqPath === '/api/rev-scan' || reqPath === '/api/mission') {
+    if (reqPath === '/api/source-scan' || reqPath === '/api/mobile-scan' || reqPath === '/api/binary-scan' || reqPath === '/api/repo-scan' || reqPath === '/api/git-scan' || reqPath === '/api/apk-scan' || reqPath === '/api/desktop-scan' || reqPath === '/api/deep-scan' || reqPath === '/api/runtime-scan' || reqPath === '/api/ipa-scan' || reqPath === '/api/emu-scan' || reqPath === '/api/rev-scan' || reqPath === '/api/mission') {
       let payload;
       try { payload = await readJson(req); }
       catch (e) { return sendJson(res, 400, { error: e.message }); }
@@ -350,7 +478,56 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
       }
       try {
         let args, weapon;
-        if (reqPath === '/api/repo-scan') {
+        if (reqPath === '/api/source-scan') {
+          const history = payload.history === true;
+          const target = String(payload.target || payload.repo_path || '').trim();
+          if (!target) throw new ForgeError('target is required (GitHub URL, git URL, or local directory path)');
+          if (history) {
+            if (!target.includes('://')) {
+              if (!fs.existsSync(target)) throw new ForgeError(`path not found: ${target}`);
+              if (!fs.existsSync(path.join(target, '.git'))) throw new ForgeError(`not a git repository (no .git): ${target}`);
+            } else if (!/^https?:\/\//i.test(target)) {
+              throw new ForgeError('source-scan --history URLs must start with http:// or https://');
+            }
+            const maxCommits = payload.max_commits == null ? 200 : Number(payload.max_commits);
+            if (!Number.isInteger(maxCommits) || maxCommits < 1 || maxCommits > 10000) {
+              throw new ForgeError('max_commits must be an integer between 1 and 10000');
+            }
+            args = ['source-scan', target, '--history', '--max-commits', String(maxCommits)];
+          } else {
+            if (target.includes('://') && !/github\.com/i.test(target)) {
+              throw new ForgeError('source-scan tree URLs must be GitHub repository URLs (https://github.com/<owner>/<repo>)');
+            }
+            if (!target.includes('://') && !fs.existsSync(target)) {
+              throw new ForgeError(`local path not found: ${target}`);
+            }
+            args = ['source-scan', target];
+            if (payload.ref) args.push('--ref', String(payload.ref));
+            if (payload.intel === false) args.push('--no-intel');
+          }
+          weapon = 'source-scan';
+        } else if (reqPath === '/api/mobile-scan') {
+          const mPath = String(payload.target || payload.apk_path || payload.ipa_path || '').trim();
+          if (!mPath) throw new ForgeError('target is required (local .apk/.ipa path or http(s) URL to an .apk)');
+          if (mPath.includes('://')) {
+            if (!/^https?:\/\//i.test(mPath)) throw new ForgeError('mobile-scan URLs must be http(s):// URLs to an .apk file');
+          } else if (!fs.existsSync(mPath)) {
+            throw new ForgeError(`path not found: ${mPath}`);
+          }
+          args = ['mobile-scan', mPath];
+          if (payload.recover === true) args.push('--recover');
+          weapon = 'mobile-scan';
+        } else if (reqPath === '/api/binary-scan') {
+          const bPath = String(payload.path || payload.target || '').trim();
+          if (!bPath) throw new ForgeError('path is required (.exe/.dll/.asar, ELF/Mach-O binary, or directory)');
+          if (!fs.existsSync(bPath)) throw new ForgeError(`path not found: ${bPath}`);
+          args = ['binary-scan', bPath];
+          if (payload.stage) args.push('--stage', String(payload.stage));
+          if (payload.recover === true) args.push('--recover');
+          if (payload.nofloss === true) args.push('--no-floss');
+          if (payload.nodecompile === true) args.push('--no-decompile');
+          weapon = 'binary-scan';
+        } else if (reqPath === '/api/repo-scan') {
           const target = String(payload.target || '').trim();
           if (!target) throw new ForgeError('target is required (GitHub URL or local directory path)');
           if (target.includes('://') && !/github\.com/i.test(target)) {
@@ -470,7 +647,7 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
         }
         const job = startUiJob(configDir, weapon, args);
         uiJobs.set(job.job_id, job);
-        const out = describeUiJob(job);
+        const out = describeUiJob(job, configDir);
         delete out.log_tail;
         return sendJson(res, 201, out);
       } catch (e) {
@@ -494,6 +671,9 @@ export function scanCustomMiddleware(configDir = DEFAULT_CONFIG_DIR, backend = '
       let out;
       try { out = JSON.parse(up.body); } catch { out = { raw: up.body.slice(0, 500) }; }
       out.config = forged.fname;
+      if (Array.isArray(forged.warnings) && forged.warnings.length && !Array.isArray(out.warnings)) {
+        out.warnings = forged.warnings;
+      }
       sendJson(res, up.status, out);
     } catch (e) {
       sendJson(res, 502, {

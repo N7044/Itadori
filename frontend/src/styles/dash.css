@@ -196,6 +196,8 @@
   .card .foot { margin-top: 16px; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--muted); text-transform: uppercase; }
   .sev.high { color: var(--flash); } .sev.medium { color: var(--lurking); } .sev.none { color: var(--muted); }
   .empty { grid-column: 1/-1; text-align: center; color: var(--muted); font-family: var(--mono); padding: 40px; }
+  .runs-note { color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  .card.active-run { border-color: rgba(124,92,255,.85); box-shadow: 0 0 28px rgba(124,92,255,.22); }
 
   /* modal */
   .modal-bg { position: fixed; inset: 0; z-index: 50; background: rgba(3,1,6,.82); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 24px; opacity: 0; pointer-events: none; transition: opacity .3s; }

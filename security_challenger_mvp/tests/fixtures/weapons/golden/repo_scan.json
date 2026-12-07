@@ -1,0 +1,54 @@
+{
+  "counts_by_kind": {
+    "secret": 1,
+    "sink": 3
+  },
+  "counts_by_severity": {
+    "critical": 1,
+    "high": 2,
+    "medium": 1
+  },
+  "finding_count": 4,
+  "findings": [
+    {
+      "confidence": "high",
+      "file": "app.py",
+      "kind": "secret",
+      "line": 1,
+      "rule": "github-token",
+      "severity": "critical",
+      "status": "candidate"
+    },
+    {
+      "confidence": "low",
+      "cwe": "CWE-79",
+      "file": "static/site.js",
+      "kind": "sink",
+      "line": 1,
+      "rule": "sink.js.innerhtml",
+      "severity": "medium",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "cwe": "CWE-502",
+      "file": "app.py",
+      "kind": "sink",
+      "line": 6,
+      "rule": "sink.py.pickle-loads",
+      "severity": "high",
+      "status": "candidate"
+    },
+    {
+      "confidence": "medium",
+      "cwe": "CWE-78",
+      "file": "app.py",
+      "kind": "sink",
+      "line": 5,
+      "rule": "sink.py.subprocess-shell",
+      "severity": "high",
+      "status": "candidate"
+    }
+  ],
+  "tool": "challenger-repo-scan"
+}

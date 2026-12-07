@@ -1,0 +1,30 @@
+id: adminer-panel
+info:
+  name: Adminer database login panel detected
+  severity: low
+  description: An Adminer database management page was detected passively.
+  tags:
+  - panel
+  - database
+  - adminer
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/adminer.php'
+  - '{{BaseURL}}/adminer/'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Adminer
+    - auth[server]
+    condition: and

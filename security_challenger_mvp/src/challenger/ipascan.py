@@ -194,34 +194,12 @@ def extract_facts(ipa_path: Path) -> tuple[IpaFacts, list[SourceFile], dict]:
 
 _MIN_STRING_LEN = 6
 
+from challenger.shared.strings import extract_printable_strings as _extract_printable_strings
+
 
 def _sweep_strings(blob: bytes) -> str:
     """ASCII + UTF-16LE printable strings from a binary, capped."""
-    out: list[str] = []
-    total = 0
-    cur = bytearray()
-    for b in blob:
-        if 0x20 <= b < 0x7F or b == 0x09:
-            cur.append(b)
-        else:
-            if len(cur) >= _MIN_STRING_LEN:
-                s = cur.decode("ascii")
-                out.append(s)
-                total += len(s) + 1
-                if total >= _MAX_CORPUS_CHARS:
-                    break
-            cur = bytearray()
-    if total < _MAX_CORPUS_CHARS and len(cur) >= _MIN_STRING_LEN:
-        out.append(cur.decode("ascii"))
-        total += len(cur) + 1
-    if total < _MAX_CORPUS_CHARS:
-        for m in re.finditer(rb"(?:[\x20-\x7e]\x00){%d,}" % _MIN_STRING_LEN, blob):
-            s = m.group(0).decode("utf-16-le")
-            out.append(s)
-            total += len(s) + 1
-            if total >= _MAX_CORPUS_CHARS:
-                break
-    return "\n".join(out)
+    return _extract_printable_strings(blob, min_len=_MIN_STRING_LEN, max_chars=_MAX_CORPUS_CHARS)
 
 
 # ---------------------------------------------------------------- lens 1: plist
@@ -307,65 +285,20 @@ def audit_plist(facts: IpaFacts) -> list[dict]:
 
 # ---------------------------------------------------------------- lens 3: endpoints
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>)\]\\]{4,}", re.IGNORECASE)
-_IP_RE = re.compile(r"\b(?!(?:0|127|255)\.)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b")
-_PRIVATE_IP_RE = re.compile(r"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)")
-# version-number shapes (x.y.0.0) masquerade as IPs in string tables
-_VERSION_LIKE_IP_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.0\.0(?::\d+)?$")
-
-_MAX_ENDPOINTS = 300
-
-_BENIGN_ENDPOINT_HOSTS = {
-    "schema.org", "w3.org", "www.w3.org", "schemas.android.com",
-    "schemas.microsoft.com", "ns.adobe.com", "purl.org", "apache.org",
-    "www.apache.org", "localhost", "example.com", "example.org",
-    "apple.com", "www.apple.com", "developer.apple.com", "itunes.apple.com",
-    "microsoft.com", "www.microsoft.com", "go.microsoft.com",
-    "googleapis.com", "www.googleapis.com",
-}
-
-
-def _endpoint_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+from challenger.shared.endpoints import (
+    IPA_BENIGN_HOSTS as _BENIGN_ENDPOINT_HOSTS,
+    extract_endpoints as _shared_extract_endpoints,
+)
 
 
 def extract_endpoints(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
-    urls: set[str] = set()
-    ips: set[str] = set()
-    for f in corpus:
-        for m in _URL_RE.finditer(f.text):
-            url = m.group(0).rstrip(".,;:!?]\"'")
-            host = _endpoint_host(url)
-            if len(url) < 200 and host and host not in _BENIGN_ENDPOINT_HOSTS:
-                urls.add(url)
-            if len(urls) >= _MAX_ENDPOINTS:
-                break
-        for m in _IP_RE.finditer(f.text):
-            ip = m.group(0)
-            if not _PRIVATE_IP_RE.match(ip) and not _VERSION_LIKE_IP_RE.match(ip):
-                ips.add(ip)
-
-    findings: list[dict] = []
-    for url in sorted(u for u in urls if u.lower().startswith("http://"))[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "ipa.endpoint.cleartext-http",
-            "severity": "low", "confidence": "high",
-            "description": "Hardcoded cleartext HTTP endpoint — traffic interceptable (CWE-319)",
-            "file": "strings", "line": 0, "excerpt": url[:240],
-        })
-    for ip in sorted(ips)[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "ipa.endpoint.hardcoded-ip",
-            "severity": "low", "confidence": "medium",
-            "description": "Hardcoded IP address in strings — possible pinned backend (CWE-798)",
-            "file": "strings", "line": 0, "excerpt": ip,
-        })
-    inventory = sorted(urls) + sorted(ips)
-    return findings, inventory[:_MAX_ENDPOINTS]
+    return _shared_extract_endpoints(
+        corpus,
+        rule_prefix="ipa",
+        file_label="strings",
+        ip_description="Hardcoded IP address in strings — possible pinned backend (CWE-798)",
+        benign_hosts=_BENIGN_ENDPOINT_HOSTS,
+    )
 
 
 # ---------------------------------------------------------------- lens 4: api sinks
@@ -439,7 +372,15 @@ def scan_api_sinks(corpus: list[SourceFile]) -> list[dict]:
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, facts: IpaFacts, stats: dict,
@@ -447,13 +388,10 @@ def build_report(*, target: str, facts: IpaFacts, stats: dict,
                  secret_findings: list[dict], endpoint_findings: list[dict],
                  endpoints: list[str], sink_findings: list[dict]) -> dict:
     findings = plist_findings + secret_findings + endpoint_findings + sink_findings
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("file", ""), f.get("rule", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("file", ""), f.get("rule", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -485,47 +423,29 @@ def render_markdown(report: dict) -> str:
         f"- size: {report['stats']['ipa_bytes']:,} bytes · "
         f"bundle files: {report['stats']['bundle_files']} · "
         f"duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Static IPA findings are candidates for review, not confirmed exploits.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | kind | rule | detail |", "|---|---|---|---|"]
-        for f in report["findings"]:
-            loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['kind']} | {f['rule']} | {loc}: {detail} |")
-    else:
-        lines.append("No findings.")
-    if report.get("endpoints"):
-        lines += ["", f"## Hardcoded endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_findings_table(report["findings"], include_kind=True, include_location=True)
+    lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    import json as _json
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(_json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"ipa scan {report['report_id']} — {report['target']}\n"
-        f"app {report['app']['bundle_id']} v{report['app']['version']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"ipa scan {report['report_id']} — {report['target']}\n"
+            f"app {report['app']['bundle_id']} v{report['app']['version']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

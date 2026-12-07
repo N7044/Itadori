@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 import time
+import urllib.parse
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,8 @@ from challenger.intel.models import (
     TechExposure,
 )
 from challenger.intel.scoring import score_priority
+from challenger.killchain import KillChainPhase
+from challenger.models import Confidence, Finding, FindingStatus, Severity
 from challenger.report import ScanReport
 from challenger.taxonomy import get_rule_definition
 
@@ -53,6 +57,12 @@ def _extract_technologies(report: ScanReport) -> dict[str, str | None]:
             ver = obs.evidence.get("version")
             if lib:
                 techs[str(lib)] = str(ver) if ver else None
+        elif obs.kind == "js_dependency_detection":
+            for dep in obs.evidence.get("detected_libraries") or []:
+                lib = dep.get("library")
+                ver = dep.get("version")
+                if lib:
+                    techs[str(lib)] = str(ver) if ver else None
         elif obs.kind == "dependency_manifest":
             for dep in obs.evidence.get("dependencies") or []:
                 name = dep.get("name")
@@ -279,3 +289,107 @@ class Enricher:
             kev_hits=kev_hits,
             notes=self.notes,
         )
+
+
+def _is_exact_cpe_with_version(exposure: TechExposure) -> bool:
+    """True only when exposure matched by CPE and carries an explicit version component."""
+    if exposure.match_method != "cpe" or not exposure.version or not exposure.cpe:
+        return False
+    parts = exposure.cpe.split(":")
+    if len(parts) < 6:
+        return False
+    cpe_ver = parts[5].strip()
+    return bool(cpe_ver and cpe_ver not in ("*", "-"))
+
+
+def promote_tech_exposures_to_findings(
+    report: ScanReport,
+    intel_report: IntelReport,
+) -> list[Finding]:
+    """Promote exact CPE+version tech exposures to candidate findings (max 1 per tech, top 5 CVEs)."""
+    tech_obs = [
+        obs
+        for obs in report.observations
+        if obs.kind in ("technology_fingerprint", "vulnerable_js_library", "js_dependency_detection", "dependency_manifest")
+    ]
+    default_url = report.targets_scanned[0] if report.targets_scanned else None
+    default_origin = None
+    if default_url:
+        parsed = urllib.parse.urlsplit(default_url)
+        if parsed.scheme and parsed.hostname:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            default_origin = f"{parsed.scheme}://{parsed.hostname}:{port}"
+
+    obs_ids = [o.id for o in tech_obs]
+    first_obs_url = next((o.target_url for o in tech_obs if o.target_url), default_url)
+    target_origin = default_origin
+    if first_obs_url:
+        parsed = urllib.parse.urlsplit(first_obs_url)
+        if parsed.scheme and parsed.hostname:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            target_origin = f"{parsed.scheme}://{parsed.hostname}:{port}"
+
+    promoted: list[Finding] = []
+    seen_cpes: set[str] = set()
+    ts = intel_report.generated_at or datetime.now(timezone.utc).isoformat()
+
+    for exposure in intel_report.tech_exposures:
+        if not _is_exact_cpe_with_version(exposure) or not exposure.cves:
+            continue
+        dedupe_key = exposure.cpe or f"{exposure.tech_name}:{exposure.version}"
+        if dedupe_key in seen_cpes:
+            continue
+        seen_cpes.add(dedupe_key)
+
+        ranked_cves = sorted(
+            exposure.cves,
+            key=lambda c: (
+                1 if c.in_kev else 0,
+                float(c.epss_score) if c.epss_score is not None else -1.0,
+                float(c.cvss_score) if c.cvss_score is not None else -1.0,
+                c.cve_id,
+            ),
+            reverse=True,
+        )
+        top_cves = ranked_cves[:5]
+        any_kev = any(c.in_kev for c in top_cves)
+        cve_parts = []
+        for c in top_cves:
+            kev_tag = " [KEV]" if c.in_kev else ""
+            epss_tag = f" EPSS={c.epss_score:.2f}" if c.epss_score is not None else ""
+            cvss_tag = f" CVSS={c.cvss_score:.1f}" if c.cvss_score is not None else ""
+            cve_parts.append(f"{c.cve_id}{kev_tag}{epss_tag}{cvss_tag}")
+
+        priority_note = "HIGH PRIORITY (CISA KEV listed). " if any_kev else ""
+        rationale = (
+            f"Candidate vulnerable component {exposure.tech_name} version {exposure.version} "
+            f"(CPE `{exposure.cpe}`): {priority_note}"
+            f"Top {len(top_cves)} CVEs (ranked KEV > EPSS > CVSS): {'; '.join(cve_parts)}. "
+            "Version was inferred passively and could be backported or spoofed; not verified by exploitation."
+        )
+        refs = ["CWE-1104", "OWASP-A06:2021", *[c.cve_id for c in top_cves if c.cve_id]]
+
+        promoted.append(
+            Finding(
+                id=f"{report.run_id}-find-tech-cve-{uuid.uuid4().hex[:8]}",
+                run_id=report.run_id,
+                check="fingerprint_tech",
+                rule_id="known_vulnerable_version_candidate",
+                status=FindingStatus.candidate,
+                severity=None,
+                confidence=Confidence.medium,
+                rationale=rationale,
+                reason_code="known_vulnerable_version_candidate",
+                verification_predicate=f"cpe_version_exact('{exposure.cpe}') == True",
+                references=refs,
+                target_origin=target_origin,
+                target_url=first_obs_url,
+                stable_key=dedupe_key,
+                observation_ids=obs_ids,
+                timestamp=ts,
+                kill_chain_phase=KillChainPhase.reconnaissance,
+                auth_context="unauthenticated",
+            )
+        )
+
+    return promoted

@@ -68,11 +68,16 @@ def _require_qiling():
 
 # ---------------------------------------------------------------- events
 
-@dataclass
-class Event:
-    kind: str
-    data: dict
-    ts: float = field(default_factory=time.time)
+from challenger.shared.behavior import (
+    BehaviorEvent as Event,
+    CALG_NAMES as _CALG_NAMES,
+    LOOPBACK_HOSTS as _LOOPBACK_HOSTS,
+    WEAK_CRYPTO as _WEAK_CRYPTO,
+    lens_crypto as _shared_lens_crypto,
+    lens_network as _shared_lens_network,
+    norm_alg as _norm_alg,
+    url_host as _url_host,
+)
 
 
 # ---------------------------------------------------------------- format detection
@@ -465,8 +470,6 @@ def _fixup_unresolved_imports(ql, dll_dir: Path) -> dict[str, Any]:
 _HTTP_VERBS = (b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD ",
                b"OPTIONS ", b"PATCH ")
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
 
 def _scan_http_buffer(buf: bytes) -> str | None:
     """'GET /x HTTP/1.1' + Host header -> 'http://host/x', else None."""
@@ -497,14 +500,6 @@ def _parse_sockaddr(blob: bytes) -> tuple[str, int] | None:
     port = (blob[2] << 8) | blob[3]
     ip = ".".join(str(b) for b in blob[4:8])
     return ip, port
-
-
-def _url_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
 
 
 def _maybe_str(ql, value: Any, *, wide: bool) -> str:
@@ -608,13 +603,6 @@ class _CC:
 
 
 # ---------------------------------------------------------------- emulation harness
-
-_CALG_NAMES = {
-    0x8001: "MD2", 0x8002: "MD4", 0x8003: "MD5", 0x8004: "SHA1",
-    0x6601: "DES", 0x6602: "RC2", 0x6603: "3DES", 0x6801: "RC4",
-    0x8009: "SHA256", 0x800A: "SHA384", 0x800B: "SHA512",
-    0x660E: "AES-128", 0x660F: "AES-192", 0x6610: "AES-256",
-}
 
 
 class _EmuSession:
@@ -1111,119 +1099,26 @@ def collect_events(target: Path, *, rootfs: Path | None, timeout_s: float,
 
 # ---------------------------------------------------------------- pure lenses
 
-_WEAK_CRYPTO: dict[str, tuple[str, str]] = {
-    "DES": ("high", "DES cipher observed in use — 56-bit key, broken (CWE-327)"),
-    "3DES": ("medium", "Triple-DES observed in use — deprecated, 64-bit block "
-             "Sweet32 exposure (CWE-327)"),
-    "DESEDE": ("medium", "Triple-DES observed in use — deprecated (CWE-327)"),
-    "RC4": ("high", "RC4 stream cipher observed in use — biased keystream, "
-            "broken (CWE-327)"),
-    "RC2": ("medium", "RC2 observed in use — legacy weak cipher (CWE-327)"),
-    "MD2": ("medium", "MD2 hash observed in use (CWE-327)"),
-    "MD4": ("medium", "MD4 hash observed in use — collision-broken (CWE-327)"),
-    "MD5": ("medium", "MD5 hash observed in use — collision-broken (CWE-327)"),
-    "SHA1": ("low", "SHA-1 observed in use — collision attacks exist; "
-             "deprecated for signatures (CWE-327)"),
-}
-
-
-def _norm_alg(alg: str) -> str:
-    a = alg.upper().replace("-", "").replace("_", "")
-    if "DESEDE" in a:
-        return "DESEDE"
-    if a.startswith("DES"):
-        return "DES"
-    if a.startswith("AES"):
-        return "AES"
-    for k in ("RC4", "RC2", "MD2", "MD4", "MD5", "SHA1"):
-        if a.startswith(k):
-            return k
-    return a
-
 
 def lens_network(events: list[Event]) -> tuple[list[dict], list[str]]:
     """Observed network behavior -> findings + endpoint inventory."""
-    findings: list[dict] = []
-    endpoints: set[str] = set()
-    seen_http_hosts: set[str] = set()
-    seen_downloads: set[str] = set()
-    for ev in events:
-        if ev.kind == "net.url":
-            url = str(ev.data.get("url", ""))[:200]
-            if not url:
-                continue
-            endpoints.add(url)
-            host = _url_host(url)
-            if (url.lower().startswith("http://")
-                    and host not in _LOOPBACK_HOSTS  # loopback never crosses a wire
-                    and host not in seen_http_hosts):
-                seen_http_hosts.add(host)
-                findings.append({
-                    "kind": "emu_network",
-                    "rule": "emu.net.cleartext-http-observed",
-                    "severity": "high", "confidence": "high",
-                    "description": "Cleartext HTTP traffic OBSERVED during emulation — "
-                                   "credentials/content interceptable on the wire (CWE-319)",
-                    "file": "emulated", "line": 0,
-                    "excerpt": f"{url} (via {ev.data.get('api', '?')})",
-                })
-        elif ev.kind == "net.download":
-            url = str(ev.data.get("url", ""))[:200]
-            if not url or url in seen_downloads:
-                continue
-            seen_downloads.add(url)
-            endpoints.add(url)
-            findings.append({
-                "kind": "emu_network",
-                "rule": "emu.net.download-observed",
-                "severity": "medium", "confidence": "high",
-                "description": "File download from a remote URL OBSERVED during "
-                               "emulation — classic dropper/stager behavior (CWE-506)",
-                "file": "emulated", "line": 0,
-                "excerpt": f"{url} -> {ev.data.get('path', '?')}",
-            })
-        elif ev.kind == "net.connect":
-            ip, port = ev.data.get("ip"), ev.data.get("port")
-            if ip:
-                endpoints.add(f"{ip}:{port}")
-        elif ev.kind == "net.host":
-            host, port = ev.data.get("host"), ev.data.get("port")
-            if host:
-                endpoints.add(f"{host}:{port}")
-    return findings, sorted(endpoints)
+    return _shared_lens_network(
+        events,
+        kind="emu_network",
+        rule_prefix="emu",
+        file_label="emulated",
+        context_phrase="during emulation",
+        include_downloads=True,
+    )
 
 
 def lens_crypto(events: list[Event]) -> list[dict]:
-    findings: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-    for ev in events:
-        if ev.kind != "crypto.alg":
-            continue
-        raw = str(ev.data.get("alg", ""))
-        api = str(ev.data.get("api", "?"))
-        norm = _norm_alg(raw)
-        hit = _WEAK_CRYPTO.get(norm)
-        if "/ECB/" in raw.upper():
-            key = ("ECB", api)
-            if key not in seen:
-                seen.add(key)
-                findings.append({
-                    "kind": "emu_crypto", "rule": "emu.crypto.ecb-mode-observed",
-                    "severity": "medium", "confidence": "high",
-                    "description": f"ECB mode OBSERVED in use ({raw}) — identical blocks "
-                                   "encrypt to identical ciphertext (CWE-327)",
-                    "file": "emulated", "line": 0, "excerpt": f"{raw} (via {api})",
-                })
-        if hit and (norm, api) not in seen:
-            seen.add((norm, api))
-            sev, why = hit
-            findings.append({
-                "kind": "emu_crypto", "rule": "emu.crypto.weak-alg-observed",
-                "severity": sev, "confidence": "high",
-                "description": why, "file": "emulated", "line": 0,
-                "excerpt": f"{raw} (via {api})",
-            })
-    return findings
+    return _shared_lens_crypto(
+        events,
+        kind="emu_crypto",
+        rule_prefix="emu",
+        file_label="emulated",
+    )
 
 
 _KEY_EXTENSIONS = (".pem", ".key", ".pfx", ".p12", ".ppk", ".asc", ".keystore",
@@ -1335,7 +1230,15 @@ def lens_persistence(events: list[Event]) -> list[dict]:
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, meta: dict, events: list[Event],
@@ -1343,12 +1246,10 @@ def build_report(*, target: str, meta: dict, events: list[Event],
     net_findings, endpoints = lens_network(events)
     findings = (net_findings + lens_crypto(events) + lens_files(events)
                 + lens_injection(events) + lens_persistence(events))
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -1387,10 +1288,7 @@ def render_markdown(report: dict) -> str:
     if s.get("rootfs_note"):
         lines.append(f"- rootfs note: {s['rootfs_note']}")
     lines += [
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                  key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Sandbox-emulated findings were OBSERVED executing the binary's own "
         "instructions under emulation — they happened inside the sandbox. "
@@ -1398,36 +1296,24 @@ def render_markdown(report: dict) -> str:
         "no emulation produce no events (an honest blind spot, not a clean bill).",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | rule | detail |", "|---|---|---|"]
-        for f in report["findings"]:
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['rule']} | {detail} |")
-    else:
-        lines.append("No findings.")
-    if report.get("endpoints"):
-        lines += ["", f"## Observed endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_findings_table(report["findings"], include_kind=False, include_location=False)
+    lines += _render_endpoints_section(report.get("endpoints"), heading="Observed endpoints")
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"emu scan {report['report_id']} — {report['target']}\n"
-        f"outcome {report['stats']['outcome']} · events {report['stats']['events']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"emu scan {report['report_id']} — {report['target']}\n"
+            f"outcome {report['stats']['outcome']} · events {report['stats']['events']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

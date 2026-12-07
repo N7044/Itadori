@@ -23,11 +23,19 @@ import uuid
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.checks.injection_common import (
     build_probe_target,
-    candidate_params,
     get_baseline_response,
     injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    get_point_baseline,
+    is_root_query_point,
+    point_default_value,
+    slug_for_point,
 )
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
+from challenger.net.transport import NetworkResponse
 
 _DELAY_S = 2.0
 _THRESHOLD_MS = _DELAY_S * 1000.0 * 0.8
@@ -69,8 +77,12 @@ class CommandInjectionCheck(Check):
         if gated is not None:
             return gated
 
-        params = candidate_params(ctx, getattr(cfg, "parameters", None))
-        if not params:
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart"),
+        )
+        if not points:
             return CheckResult()
 
         baseline, err = get_baseline_response(ctx, self.name)
@@ -79,38 +91,74 @@ class CommandInjectionCheck(Check):
 
         observations: list[Observation] = []
         findings: list[Finding] = []
+        baseline_cache: dict[tuple[str, str, str], NetworkResponse] = {}
 
-        def _measure(target) -> float | None:
+        def _measure_target(target) -> float | None:
             try:
                 resp = ctx.transport.request("GET", target)
             except Exception:
                 return None
             return resp.elapsed_ms
 
-        for param in params:
-            base_ms = baseline.elapsed_ms
-            if base_ms is None:
-                base_ms = _measure(ctx.target)
-            if base_ms is None:
-                obs = Observation(
-                    id=f"{ctx.run_id}-obs-cmdi-{param}-{uuid.uuid4().hex[:6]}",
+        for endpoint, location, param in points:
+            ep_base, base_exc = get_point_baseline(
+                ctx, endpoint, location, param, baseline, baseline_cache, default_fallback="1"
+            )
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
+            if ep_base is None:
+                err_obs = Observation(
+                    id=f"{ctx.run_id}-obs-cmdi-{tag}-{uuid.uuid4().hex[:6]}",
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="cmdi_timing_unavailable",
-                    evidence={"parameter": param},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(base_exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"CMDi baseline for {location} parameter '{param}' failed: {base_exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
+            base_ms = ep_base.elapsed_ms
+            if base_ms is None and is_root_query_point(ctx, endpoint, location):
+                base_ms = _measure_target(ctx.target)
+            if base_ms is None:
+                obs = Observation(
+                    id=f"{ctx.run_id}-obs-cmdi-{tag}-{uuid.uuid4().hex[:6]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="cmdi_timing_unavailable",
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(obs)
                 findings.append(
                     Finding(
-                        id=f"{ctx.run_id}-find-cmdi-{param}",
+                        id=f"{ctx.run_id}-find-cmdi-{tag}",
                         run_id=ctx.run_id,
                         check=self.name,
                         status=FindingStatus.inconclusive,
                         severity=None,
                         confidence=Confidence.low,
                         rationale=(
-                            f"Timing measurement unavailable for parameter '{param}' "
+                            f"Timing measurement unavailable for {location} parameter '{param}' "
                             "(transport did not report elapsed time); time-based command "
                             "injection could not be evaluated."
                         ),
@@ -120,14 +168,31 @@ class CommandInjectionCheck(Check):
                         timestamp=ctx.current_iso_timestamp,
                         rule_id="cmdi_time_based",
                         target_origin=ctx.target.origin,
-                        stable_key=f"cmdi_{param}",
+                        stable_key=f"cmdi_{skey_suffix}",
+                        **extra_finding_kwargs,
                     )
                 )
                 continue
 
-            obs_id = f"{ctx.run_id}-obs-cmdi-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-cmdi-{param}"
-            stable_key = f"cmdi_{param}"
+            obs_id = f"{ctx.run_id}-obs-cmdi-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-cmdi-{tag}"
+            stable_key = f"cmdi_{skey_suffix}"
+            curr_val = point_default_value(ctx, endpoint, location, param) or "1"
+
+            def _measure_val(val: str) -> float | None:
+                try:
+                    if is_root_query_point(ctx, endpoint, location):
+                        resp = ctx.transport.request("GET", build_probe_target(ctx, param, val))
+                    else:
+                        resp = send_probe(ctx, endpoint, location, param, val)
+                except Exception:
+                    return None
+                return resp.elapsed_ms
+
+            def _measure_ctrl() -> float | None:
+                if is_root_query_point(ctx, endpoint, location):
+                    return _measure_target(ctx.target)
+                return _measure_val(curr_val)
 
             confirmed_family: str | None = None
             measured: list[float] = []
@@ -135,13 +200,12 @@ class CommandInjectionCheck(Check):
             windows_only: tuple[str, list[float], float] | None = None
 
             def _probe_family(family: str, template: str) -> tuple[list[float], float] | None:
-                value = "1" + template.format(d=int(_DELAY_S))
-                probe_target = build_probe_target(ctx, param, value)
-                t1 = _measure(probe_target)
+                value = curr_val + template.format(d=int(_DELAY_S))
+                t1 = _measure_val(value)
                 if t1 is None:
                     return None
-                control = _measure(ctx.target)
-                t2 = _measure(probe_target)
+                control = _measure_ctrl()
+                t2 = _measure_val(value)
                 if t2 is None or control is None:
                     return None
                 if (
@@ -152,8 +216,6 @@ class CommandInjectionCheck(Check):
                     return [t1, t2], control
                 return None
 
-            # POSIX families confirm on their own: `sleep` means sleep on any
-            # Unix-like server.
             for family, template in _POSIX_PAYLOADS:
                 hit = _probe_family(family, template)
                 if hit is not None:
@@ -161,9 +223,6 @@ class CommandInjectionCheck(Check):
                     measured, control_ms = hit
                     break
 
-            # Windows ping family can only corroborate, never confirm alone:
-            # on non-Windows targets the flags don't produce a delay, so a
-            # windows-only differential is scan-load/latency noise by design.
             if confirmed_family is None:
                 for family, template in _WINDOWS_PAYLOADS:
                     hit = _probe_family(family, template)
@@ -180,6 +239,8 @@ class CommandInjectionCheck(Check):
                     kind="cmdi_time_differential",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "payload_family": confirmed_family,
                         "baseline_ms": round(base_ms, 1),
                         "delayed_ms": [round(m, 1) for m in measured],
@@ -198,7 +259,7 @@ class CommandInjectionCheck(Check):
                         severity=Severity.high,
                         confidence=Confidence.medium,
                         rationale=(
-                            f"Parameter '{param}' showed a reproducible server-side delay with the "
+                            f"Parameter '{param}' ({location}) showed a reproducible server-side delay with the "
                             f"'{confirmed_family}' payload: two probes took >= {_DELAY_S:g}s while the "
                             "interleaved control request stayed at baseline speed. The value reaches a "
                             "shell. Only benign sleep/ping delays were sent. (CWE-78)"
@@ -210,6 +271,7 @@ class CommandInjectionCheck(Check):
                         rule_id="cmdi_time_based",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             elif windows_only is not None:
@@ -221,6 +283,8 @@ class CommandInjectionCheck(Check):
                     kind="cmdi_windows_family_only",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "payload_family": family,
                         "baseline_ms": round(base_ms, 1),
                         "delayed_ms": [round(m, 1) for m in w_measured],
@@ -239,7 +303,7 @@ class CommandInjectionCheck(Check):
                         severity=None,
                         confidence=Confidence.medium,
                         rationale=(
-                            f"Parameter '{param}' showed a reproducible delay only for the "
+                            f"Parameter '{param}' ({location}) showed a reproducible delay only for the "
                             f"'{family}' payload and for no POSIX 'sleep' family. 'ping -n' is "
                             "Windows-specific and cannot produce this delay on Linux/macOS/"
                             "serverless stacks, so this is most likely scan-load or latency "
@@ -253,6 +317,7 @@ class CommandInjectionCheck(Check):
                         rule_id="cmdi_time_based",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             else:
@@ -261,7 +326,11 @@ class CommandInjectionCheck(Check):
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="cmdi_no_differential",
-                    evidence={"parameter": param},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(obs)
@@ -274,7 +343,7 @@ class CommandInjectionCheck(Check):
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            f"No reproducible timing differential observed for parameter '{param}' "
+                            f"No reproducible timing differential observed for {location} parameter '{param}' "
                             "across shell-metacharacter delay payloads; this does not show the "
                             "parameter is safe."
                         ),
@@ -285,6 +354,7 @@ class CommandInjectionCheck(Check):
                         rule_id="cmdi_time_based",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 

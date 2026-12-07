@@ -1,5 +1,11 @@
-"""WebSocket injection check: endpoint discovery, native RFC 6455 handshake,
-and inert-marker message reflection.
+"""WebSocket handshake & echo probe (registered as 'websocket_injection' for
+config compatibility): endpoint discovery, native RFC 6455 upgrade handshake,
+and inert-marker frame echo check.
+
+Scope: tests unauthenticated handshake acceptance and inert-marker echo only.
+It does NOT send injection payloads and cannot distinguish an intentional
+public feed or echo endpoint from an unintended unauthenticated WebSocket, so
+severity is capped at low/informational and never high.
 
 Transport hygiene: raw TCP goes through the caller's policy-checked resolver
 (same pattern as the TLS probe) — the hostname is resolved to an IP first and
@@ -153,16 +159,17 @@ class WebSocketInjectionCheck(Check):
                             run_id=ctx.run_id,
                             check=self.name,
                             status=FindingStatus.confirmed,
-                            severity=Severity.high,
-                            confidence=Confidence.high,
+                            severity=Severity.low,
+                            confidence=Confidence.medium,
                             rationale=(
-                                f"WebSocket endpoint {url} accepted an unauthenticated handshake AND "
-                                "reflected the inert marker frame — server processes unauthenticated "
-                                "client messages (injection surface)."
+                                f"WebSocket endpoint {url} accepted an unauthenticated upgrade handshake "
+                                "and echoed an inert marker frame (handshake-and-echo probe only; no "
+                                "injection payloads were sent). Could be an intentional public/echo "
+                                "feed or an unauthenticated WebSocket surface."
                             ),
-                            verification_predicate="handshake_101_accepted AND marker_frame_reflected",
+                            verification_predicate="handshake_101_accepted AND inert_marker_echoed",
                             observation_ids=[obs_id],
-                            reason_code="ws_unauthenticated_message_processed",
+                            reason_code="ws_unauthenticated_handshake_echo",
                             timestamp=ctx.current_iso_timestamp,
                             rule_id="websocket_unauthenticated",
                             target_origin=ctx.target.origin,
@@ -177,14 +184,15 @@ class WebSocketInjectionCheck(Check):
                             run_id=ctx.run_id,
                             check=self.name,
                             status=FindingStatus.confirmed,
-                            severity=Severity.medium,
+                            severity=Severity.informational,
                             confidence=Confidence.high,
                             rationale=(
                                 f"WebSocket endpoint {url} accepted an unauthenticated upgrade "
-                                "handshake (101 + valid Sec-WebSocket-Accept); marker frame was not "
-                                "reflected, so message processing is not proven."
+                                "handshake (101 + valid Sec-WebSocket-Accept) without echoing the inert "
+                                "marker frame (handshake-only check; consistent with a public "
+                                "read-only feed)."
                             ),
-                            verification_predicate="handshake_101_accepted AND marker_frame_reflected",
+                            verification_predicate="handshake_101_accepted",
                             observation_ids=[obs_id],
                             reason_code="ws_handshake_accepted_no_auth",
                             timestamp=ctx.current_iso_timestamp,

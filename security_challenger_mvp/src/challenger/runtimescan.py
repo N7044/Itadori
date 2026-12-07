@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 TOOL = "challenger-runtime-scan"
+EXECUTES_SAMPLE = True
+EXECUTION_WARNING = "executes the sample"
 
 
 class RuntimeScanError(Exception):
@@ -163,126 +165,38 @@ Java.perform(function () {
 });
 """
 
-# ---------------------------------------------------------------- events
+# ---------------------------------------------------------------- events & lenses
 
-@dataclass
-class Event:
-    kind: str                # net.connect | net.host | net.url | crypto.alg
-    data: dict
-    ts: float = field(default_factory=time.time)
-
-
-# ---------------------------------------------------------------- pure lenses
-
-_URL_SCHEME_RE = None  # lazy-free simple checks below
-
-_WEAK_CRYPTO: dict[str, tuple[str, str]] = {
-    # normalized alg name -> (severity, why)
-    "DES": ("high", "DES cipher observed in use — 56-bit key, broken (CWE-327)"),
-    "3DES": ("medium", "Triple-DES observed in use — deprecated, 64-bit block "
-             "Sweet32 exposure (CWE-327)"),
-    "DESEDE": ("medium", "Triple-DES observed in use — deprecated (CWE-327)"),
-    "RC4": ("high", "RC4 stream cipher observed in use — biased keystream, "
-            "broken (CWE-327)"),
-    "RC2": ("medium", "RC2 observed in use — legacy weak cipher (CWE-327)"),
-    "MD2": ("medium", "MD2 hash observed in use (CWE-327)"),
-    "MD4": ("medium", "MD4 hash observed in use — collision-broken (CWE-327)"),
-    "MD5": ("medium", "MD5 hash observed in use — collision-broken (CWE-327)"),
-    "SHA1": ("low", "SHA-1 observed in use — collision attacks exist; "
-             "deprecated for signatures (CWE-327)"),
-}
-
-
-def _norm_alg(alg: str) -> str:
-    a = alg.upper().replace("-", "").replace("_", "")
-    if "DESEDE" in a:
-        return "DESEDE"
-    if a.startswith("DES"):
-        return "DES"
-    for k in ("RC4", "RC2", "MD2", "MD4", "MD5", "SHA1"):
-        if a.startswith(k):
-            return k
-    return a
-
-
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
-
-def _url_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+from challenger.shared.behavior import (
+    BehaviorEvent as Event,
+    LOOPBACK_HOSTS as _LOOPBACK_HOSTS,
+    WEAK_CRYPTO as _WEAK_CRYPTO,
+    lens_crypto as _shared_lens_crypto,
+    lens_network as _shared_lens_network,
+    norm_alg as _norm_alg,
+    url_host as _url_host,
+)
 
 
 def lens_network(events: list[Event]) -> tuple[list[dict], list[str]]:
     """Observed network activity -> findings + endpoint inventory."""
-    findings: list[dict] = []
-    endpoints: set[str] = set()
-    seen_http_hosts: set[str] = set()
-    for ev in events:
-        if ev.kind == "net.url":
-            url = str(ev.data.get("url", ""))[:200]
-            if not url:
-                continue
-            endpoints.add(url)
-            host = _url_host(url)
-            if (url.lower().startswith("http://")
-                    and host not in _LOOPBACK_HOSTS  # loopback never crosses a wire
-                    and host not in seen_http_hosts):
-                seen_http_hosts.add(host)
-                findings.append({
-                    "kind": "runtime_network",
-                    "rule": "runtime.net.cleartext-http-observed",
-                    "severity": "high", "confidence": "high",
-                    "description": "Cleartext HTTP traffic OBSERVED at runtime — "
-                                   "credentials/content interceptable on the wire (CWE-319)",
-                    "file": "runtime", "line": 0,
-                    "excerpt": f"{url} (via {ev.data.get('api', '?')})",
-                })
-        elif ev.kind == "net.connect":
-            ip, port = ev.data.get("ip"), ev.data.get("port")
-            if ip:
-                endpoints.add(f"{ip}:{port}")
-        elif ev.kind == "net.host":
-            host, port = ev.data.get("host"), ev.data.get("port")
-            if host:
-                endpoints.add(f"{host}:{port}")
-    return findings, sorted(endpoints)
+    return _shared_lens_network(
+        events,
+        kind="runtime_network",
+        rule_prefix="runtime",
+        file_label="runtime",
+        context_phrase="at runtime",
+        include_downloads=False,
+    )
 
 
 def lens_crypto(events: list[Event]) -> list[dict]:
-    findings: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-    for ev in events:
-        if ev.kind != "crypto.alg":
-            continue
-        raw = str(ev.data.get("alg", ""))
-        api = str(ev.data.get("api", "?"))
-        norm = _norm_alg(raw)
-        hit = _WEAK_CRYPTO.get(norm)
-        if "/ECB/" in raw.upper():
-            key = ("ECB", api)
-            if key not in seen:
-                seen.add(key)
-                findings.append({
-                    "kind": "runtime_crypto", "rule": "runtime.crypto.ecb-mode-observed",
-                    "severity": "medium", "confidence": "high",
-                    "description": f"ECB mode OBSERVED in use ({raw}) — identical blocks "
-                                   "encrypt to identical ciphertext (CWE-327)",
-                    "file": "runtime", "line": 0, "excerpt": f"{raw} (via {api})",
-                })
-        if hit and (norm, api) not in seen:
-            seen.add((norm, api))
-            sev, why = hit
-            findings.append({
-                "kind": "runtime_crypto", "rule": "runtime.crypto.weak-alg-observed",
-                "severity": sev, "confidence": "high",
-                "description": why, "file": "runtime", "line": 0,
-                "excerpt": f"{raw} (via {api})",
-            })
-    return findings
+    return _shared_lens_crypto(
+        events,
+        kind="runtime_crypto",
+        rule_prefix="runtime",
+        file_label="runtime",
+    )
 
 
 # ---------------------------------------------------------------- session
@@ -410,7 +324,15 @@ def collect_events_android(*, package: str, device_spec: str,
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, session: dict, events: list[Event],
@@ -418,15 +340,15 @@ def build_report(*, target: str, session: dict, events: list[Event],
     net_findings, endpoints = lens_network(events)
     crypto_findings = lens_crypto(events)
     findings = net_findings + crypto_findings
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
+        "executes_sample": EXECUTES_SAMPLE,
+        "execution_warning": EXECUTION_WARNING,
         "session": session,
         "stats": {
             "events": len(events),
@@ -448,46 +370,32 @@ def render_markdown(report: dict) -> str:
         f"# Runtime Scan — {report['target']}",
         "",
         f"- tool: `{report['tool']}`",
+        f"- warning: **opt-in behavioral instrumentation — {EXECUTION_WARNING}**",
         f"- session: {json.dumps(report['session'])}",
         f"- events captured: {report['stats']['events']} · "
         f"duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Runtime findings were OBSERVED during execution — they happened.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | rule | detail |", "|---|---|---|"]
-        for f in report["findings"]:
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['rule']} | {detail} |")
-    else:
-        lines.append("No findings.")
-    if report.get("endpoints"):
-        lines += ["", f"## Observed endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_findings_table(report["findings"], include_kind=False, include_location=False)
+    lines += _render_endpoints_section(report.get("endpoints"), heading="Observed endpoints")
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"runtime scan {report['report_id']} — {report['target']}\n"
-        f"events {report['stats']['events']} · findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"runtime scan {report['report_id']} — {report['target']}\n"
+            f"events {report['stats']['events']} · findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

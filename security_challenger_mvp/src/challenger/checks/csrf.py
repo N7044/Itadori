@@ -32,10 +32,44 @@ _TOKEN_NAME_PATTERNS = (
     "__requestverificationtoken", "anticsrf", "csrfmiddlewaretoken",
 )
 
+_SAMESITE_RE = re.compile(r"\bsamesite\s*=\s*(strict|lax|none)\b", re.IGNORECASE)
+_CUSTOM_HDR_NAMES = ("x-csrf-token", "x-xsrf-token", "x-requested-with", "csrf-token")
+_JS_CUSTOM_HDR_RE = re.compile(
+    r"(?:headers\s*:|setRequestHeader\s*\(|fetch\s*\(|axios|\$\.ajax).*?"
+    r"(?:x-csrf-token|x-xsrf-token|x-requested-with|csrf-token)",
+    re.IGNORECASE | re.DOTALL,
+)
+
 
 def _is_token_field(name: str) -> bool:
     lname = name.lower()
     return any(p in lname for p in _TOKEN_NAME_PATTERNS)
+
+
+def _analyze_samesite_policy(resp) -> str:
+    cookies = resp.get_all("Set-Cookie")
+    if not cookies:
+        return "absent"
+    policies: list[str] = []
+    for raw in cookies:
+        m = _SAMESITE_RE.search(raw)
+        policies.append(m.group(1).lower() if m else "absent")
+    if all(p == "strict" for p in policies):
+        return "strict"
+    if all(p in ("strict", "lax") for p in policies):
+        return "lax"
+    if "none" in policies:
+        return "none"
+    return "absent"
+
+
+def _has_custom_header_protection(resp, body_text: str) -> bool:
+    for hdr_name in ("X-CSRF-Token", "X-XSRF-Token", "CSRF-Token"):
+        if resp.get_all(hdr_name):
+            return True
+    if _JS_CUSTOM_HDR_RE.search(body_text):
+        return True
+    return False
 
 
 class CSRFCheck(Check):
@@ -63,6 +97,8 @@ class CSRFCheck(Check):
             return CheckResult()
 
         body = resp.body.decode("utf-8", errors="replace")
+        samesite_policy = _analyze_samesite_policy(resp)
+        custom_header_prot = _has_custom_header_protection(resp, body)
 
         observations: list[Observation] = []
         findings: list[Finding] = []
@@ -107,6 +143,8 @@ class CSRFCheck(Check):
                     "field_names": sorted(field_names),
                     "hidden_field_names": sorted(hidden_names),
                     "anti_csrf_token_present": has_token,
+                    "samesite_policy": samesite_policy,
+                    "custom_header_protection": custom_header_prot,
                 },
                 timestamp=ctx.current_iso_timestamp,
             )
@@ -134,6 +172,75 @@ class CSRFCheck(Check):
                         stable_key=stable_key,
                     )
                 )
+            elif custom_header_prot:
+                findings.append(
+                    Finding(
+                        id=findings_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        status=FindingStatus.rejected,
+                        severity=None,
+                        confidence=Confidence.medium,
+                        rationale=(
+                            f"POST form at '{action}' lacks a hidden synchronizer token field, but custom "
+                            "CSRF request-header protection (X-CSRF-Token / X-XSRF-Token / X-Requested-With) "
+                            "is indicated in response headers or submission script. (CWE-352)"
+                        ),
+                        verification_predicate="custom_header_csrf_defense_present == True",
+                        observation_ids=[obs_id],
+                        reason_code="csrf_custom_header_protection",
+                        timestamp=ctx.current_iso_timestamp,
+                        rule_id="csrf_token_missing",
+                        target_origin=ctx.target.origin,
+                        stable_key=stable_key,
+                    )
+                )
+            elif samesite_policy == "strict":
+                findings.append(
+                    Finding(
+                        id=findings_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        status=FindingStatus.rejected,
+                        severity=None,
+                        confidence=Confidence.medium,
+                        rationale=(
+                            f"POST form at '{action}' lacks a hidden synchronizer token field, but "
+                            "Set-Cookie enforces SameSite=Strict, withholding cookies on cross-site POST "
+                            "requests. (CWE-352)"
+                        ),
+                        verification_predicate="samesite_strict_mitigates_csrf == True",
+                        observation_ids=[obs_id],
+                        reason_code="csrf_mitigated_samesite_strict",
+                        timestamp=ctx.current_iso_timestamp,
+                        rule_id="csrf_token_missing",
+                        target_origin=ctx.target.origin,
+                        stable_key=stable_key,
+                    )
+                )
+            elif samesite_policy == "lax":
+                findings.append(
+                    Finding(
+                        id=findings_id,
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        status=FindingStatus.inconclusive,
+                        severity=None,
+                        confidence=Confidence.medium,
+                        rationale=(
+                            f"POST form at '{action}' lacks an anti-CSRF token field, while Set-Cookie "
+                            "uses SameSite=Lax (mitigates cross-origin POST forms in modern browsers, "
+                            "though synchronizer tokens remain recommended for defense-in-depth). (CWE-352)"
+                        ),
+                        verification_predicate="samesite_lax_reduces_post_csrf == True",
+                        observation_ids=[obs_id],
+                        reason_code="csrf_mitigated_samesite_lax",
+                        timestamp=ctx.current_iso_timestamp,
+                        rule_id="csrf_token_missing",
+                        target_origin=ctx.target.origin,
+                        stable_key=stable_key,
+                    )
+                )
             else:
                 findings.append(
                     Finding(
@@ -144,9 +251,10 @@ class CSRFCheck(Check):
                         severity=Severity.medium,
                         confidence=Confidence.medium,
                         rationale=(
-                            f"State-changing POST form at '{action}' has no anti-CSRF token field. "
-                            "No cross-origin request was made; this is a defense-configuration finding. "
-                            "Cookie SameSite attributes (see cookies check) determine residual risk. (CWE-352)"
+                            f"State-changing POST form at '{action}' has no anti-CSRF token field and "
+                            f"no compensating SameSite=Strict/Lax ({samesite_policy}) or custom-header "
+                            "protection was observed. No cross-origin request was made; this is a "
+                            "defense-configuration finding. (CWE-352)"
                         ),
                         verification_predicate="anti_csrf_token_present == False",
                         observation_ids=[obs_id],

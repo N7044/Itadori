@@ -1,0 +1,35 @@
+id: openapi-yaml-exposure
+info:
+  name: Exposed OpenAPI / Swagger YAML specification
+  severity: informational
+  description: An OpenAPI/Swagger YAML document is publicly readable.
+  tags:
+  - openapi
+  - swagger
+  - yaml
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 3
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/openapi.yaml'
+  - '{{BaseURL}}/swagger.yaml'
+  - '{{BaseURL}}/api/swagger.yaml'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - (?m)^(openapi|swagger):\s*['"]?[23]\.
+    - '(?m)^paths:'
+    condition: and
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

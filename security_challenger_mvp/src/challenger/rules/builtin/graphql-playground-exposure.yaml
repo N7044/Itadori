@@ -1,0 +1,31 @@
+id: graphql-playground-exposure
+info:
+  name: Exposed GraphQL Playground IDE
+  severity: low
+  description: GraphQL Playground interactive query IDE is publicly accessible.
+  tags:
+  - graphql
+  - ide
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/playground'
+  - '{{BaseURL}}/graphql/playground'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - GraphQL Playground
+    - graphql-playground-react
+    - initGraphQLPlayground
+    condition: or

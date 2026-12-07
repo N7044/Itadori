@@ -117,16 +117,22 @@ class SourceFile:
     text: str
 
 
-def iter_source_files(root: Path, max_file_bytes: int) -> tuple[list[SourceFile], int]:
+def iter_source_files(
+    root: Path,
+    max_file_bytes: int,
+    *,
+    skip_dirs: set[str] | None = None,
+) -> tuple[list[SourceFile], int]:
     """Walk the tree once: decodeable text files under the size cap.
     Returns (files, total_files_seen). Binary sniffed via NUL byte."""
+    ignored_dirs = _SKIP_DIRS if skip_dirs is None else skip_dirs
     files: list[SourceFile] = []
     seen = 0
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(root)
-        if any(part in _SKIP_DIRS for part in rel.parts):
+        if any(part in ignored_dirs for part in rel.parts):
             continue
         seen += 1
         try:
@@ -352,11 +358,65 @@ SINK_RULES: list[SinkRule] = [
     SinkRule("sink.ruby.constantize", "high", "medium",
              "constantize on user input — arbitrary class instantiation (CWE-470)",
              r"params\[[^\]]*\]\.constantize", r"\.rb$", "CWE-470"),
+    # C# (.NET recovered source / repos)
+    SinkRule("sink.cs.process-start", "high", "medium",
+             "Process.Start() / ProcessStartInfo — command execution risk (CWE-78)",
+             r"Process\.Start\s*\(|new\s+ProcessStartInfo\b", r"\.cs$", "CWE-78"),
+    SinkRule("sink.cs.sql-concat", "high", "medium",
+             "SQL command built by string concatenation/interpolation — SQL injection (CWE-89)",
+             r"(?:SqlCommand|OleDbCommand|OdbcCommand|MySqlCommand|NpgsqlCommand|"
+             r"CommandText|ExecuteReader|ExecuteNonQuery|ExecuteScalar)\s*[=(][^;\n]*"
+             r"(?:\+|\$\"|\bstring\.Format\b)",
+             r"\.cs$", "CWE-89"),
+    SinkRule("sink.cs.insecure-deserialization", "high", "high",
+             "BinaryFormatter / TypeNameHandling insecure deserialization — RCE risk (CWE-502)",
+             r"new\s+(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|"
+             r"LosFormatter|ObjectStateFormatter)\s*\(|TypeNameHandling\s*=\s*"
+             r"TypeNameHandling\.(?:All|Objects|Auto)",
+             r"\.cs$", "CWE-502"),
+    SinkRule("sink.cs.tls-validation-disabled", "high", "high",
+             "Custom TLS certificate callback returns true / disables validation (CWE-295)",
+             r"(?:ServerCertificateValidationCallback|"
+             r"ServerCertificateCustomValidationCallback)\s*[+=]=[^;\n]*"
+             r"(?:=>\s*true|DangerousAcceptAnyServerCertificate)",
+             r"\.cs$", "CWE-295"),
+    SinkRule("sink.cs.weak-crypto", "medium", "high",
+             "Weak cryptography (DES/3DES/RC2/MD5/SHA1/ECB) in C# code (CWE-327)",
+             r"\b(?:DESCryptoServiceProvider|TripleDESCryptoServiceProvider|"
+             r"RC2CryptoServiceProvider|MD5CryptoServiceProvider|"
+             r"SHA1CryptoServiceProvider)\b|\b(?:MD5|SHA1|DES|RC2)\.Create\s*\(|"
+             r"CipherMode\.ECB",
+             r"\.cs$", "CWE-327"),
+    # Native C pseudocode (Ghidra / angr fallback)
+    SinkRule("sink.c.unchecked-buffer-copy", "high", "medium",
+             "Unchecked C buffer copy/format call (strcpy/sprintf/gets) (CWE-787)",
+             r"\b(?:strcpy|strcat|wcscpy|wcscat|gets|_gets_s|sprintf|vsprintf|swprintf)\s*\(",
+             r"\.(c|h|pseudo\.c)$", "CWE-787"),
+    SinkRule("sink.c.unbounded-scanf", "medium", "medium",
+             "Unbounded %s format specifier in scanf/fscanf/sscanf (CWE-120)",
+             r"\b(?:s?scanf|fscanf)\s*\([^;\n]*%s",
+             r"\.(c|h|pseudo\.c)$", "CWE-120"),
+    SinkRule("sink.c.format-string-nonliteral", "high", "medium",
+             "Format-string call with non-literal format argument (CWE-134)",
+             r"\b(?:printf|dprintf|syslog)\s*\(\s*(?!\")"
+             r"(?:\([^)]*\)\s*)?[A-Za-z_]\w*(?:\[[^\]]*\]|->\w+|\.\w+)*\s*[,)]"
+             r"|\bfprintf\s*\([^,;\n]+,\s*(?!\")[A-Za-z_]\w*",
+             r"\.(c|h|pseudo\.c)$", "CWE-134"),
+    SinkRule("sink.c.hardcoded-key-literal", "medium", "low",
+             "Possible hardcoded cryptographic key/IV literal in C output (CWE-798)",
+             r"(?i)\b\w*(?:key|secret|aes_key|hmac|iv|token)\w*\b\s*"
+             r"(?:\[[^\]]*\])?\s*=\s*(?:\{\s*0x[0-9a-f]{2}|\"[A-Za-z0-9+/=_-]{12,}\")",
+             r"\.(c|h|pseudo\.c)$", "CWE-798"),
+    SinkRule("sink.c.weak-crypto-call", "medium", "medium",
+             "Weak/legacy crypto primitive in native C output (CWE-327)",
+             r"\b(?:MD5_Init|MD5_Update|MD5_Final|DES_set_key|DES_ecb_encrypt|"
+             r"RC4|RC4_set_key|EVP_md5|EVP_des_ecb|CryptEncrypt)\s*\(",
+             r"\.(c|h|pseudo\.c)$", "CWE-327"),
     # Any file
     SinkRule("sink.generic.hardcoded-password", "low", "low",
              "Possible hardcoded password in source (CWE-798)",
              r"(?i)(password|passwd|pwd)\s*[:=]\s*[\"'][^\"'\s]{8,}[\"']",
-             r"\.(py|jsx?|tsx?|go|java|php|rb|env|ya?ml|json|toml|ini|cfg)$", "CWE-798"),
+             r"\.(py|jsx?|tsx?|go|java|php|rb|cs|env|ya?ml|json|toml|ini|cfg)$", "CWE-798"),
 ]
 
 _MAX_SINK_MATCHES_PER_RULE_PER_FILE = 10
@@ -394,7 +454,13 @@ def scan_sinks(files: list[SourceFile]) -> list[dict]:
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(
@@ -410,13 +476,10 @@ def build_report(
     sink_findings: list[dict],
 ) -> dict:
     findings = secret_findings + dep_findings + sink_findings
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("file", ""), f.get("line", 0)))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("file", ""), f.get("line", 0)),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -444,10 +507,7 @@ def render_markdown(report: dict) -> str:
         f"(of {report['stats']['files_seen']} seen) · "
         f"dependencies: {report['stats']['dependencies']} · "
         f"duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Static findings are candidates for review, not confirmed exploits.",
         "",
@@ -470,23 +530,17 @@ def render_markdown(report: dict) -> str:
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    import json as _json
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(_json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"repo scan {report['report_id']} — {report['target']}\n"
-        f"files {report['stats']['files_scanned']} · deps {report['stats']['dependencies']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"repo scan {report['report_id']} — {report['target']}\n"
+            f"files {report['stats']['files_scanned']} · deps {report['stats']['dependencies']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

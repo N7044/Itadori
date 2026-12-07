@@ -46,18 +46,195 @@ _ORIGIN_SCOPED_CHECKS = frozenset({
     "cloud_config",
     "llm_security",
     "port_scan",
+    "graphql_introspection",
+    "grpc_security",
 })
 
 # Timing-based rules whose "confirmed" verdicts can be load artifacts when
 # targets are scanned in parallel. After the thread pool drains, these are
 # re-run serially and must reproduce to keep their confirmed status.
-_TIMING_REVERIFY_RULES = frozenset({"cmdi_time_based", "sqli_time_based"})
-_TIMING_REVERIFY_CHECKS = frozenset({"cmdi", "sqli"})
+_TIMING_REVERIFY_RULES = frozenset({"cmdi_time_based", "sqli_time_based", "request_smuggling_desync"})
+_TIMING_REVERIFY_CHECKS = frozenset({"cmdi", "sqli", "request_smuggling"})
 
 
 def _full_url(t: Target) -> str:
     netloc = t.hostname if t.port in (80, 443) else f"{t.hostname}:{t.port}"
     return urllib.parse.urlunsplit((t.scheme, netloc, t.path or "/", t.query or "", ""))
+
+
+def _origin_probe_path(config: AppConfig, chk_name: str) -> str:
+    """Return the explicitly configured path for an origin-scoped check, else '/'."""
+    if chk_name == "multi_account_idor":
+        cfg = getattr(config.checks, "multi_account_idor", None)
+        p = getattr(cfg, "path", None)
+        if isinstance(p, str) and p.strip():
+            return "/" + p.strip().lstrip("/")
+    elif chk_name == "race_condition":
+        cfg = getattr(config.checks, "race_condition", None)
+        p = getattr(cfg, "path", None)
+        if isinstance(p, str) and p.strip():
+            return "/" + p.strip().lstrip("/")
+    elif chk_name == "iast_correlation":
+        cfg = getattr(config.checks, "iast_correlation", None)
+        paths = getattr(cfg, "probe_paths", None) or []
+        if paths and isinstance(paths[0], str) and paths[0].strip():
+            return "/" + paths[0].strip().lstrip("/")
+    return "/"
+
+
+def _resolve_probed_url(base_target: Target, evidence: dict[str, Any] | None, fallback_url: str) -> str:
+    """Resolve the URL actually probed from observation evidence, falling back to origin/configured URL."""
+    if not isinstance(evidence, dict):
+        return fallback_url
+    for key in ("url", "final_url", "path", "matched_path", "target", "endpoint"):
+        val = evidence.get(key)
+        if not isinstance(val, str):
+            continue
+        raw = val.strip()
+        if not raw or raw.startswith("("):
+            continue
+        if raw.startswith(("http://", "https://")):
+            return raw
+        parsed = urllib.parse.urlsplit("/" + raw.lstrip("/"))
+        probed = Target(
+            scheme=base_target.scheme,
+            hostname=base_target.hostname,
+            port=base_target.port,
+            path=parsed.path or "/",
+            query=parsed.query or "",
+        )
+        return _full_url(probed)
+    return fallback_url
+
+
+def _stamp_origin_attribution(
+    base_target: Target,
+    fallback_url: str,
+    obs_list: list[Observation],
+    find_list: list[Finding],
+) -> None:
+    """Record the actually probed URL on origin-scoped observations and findings."""
+    obs_urls: dict[str, str] = {}
+    for obs in obs_list:
+        probed_url = _resolve_probed_url(base_target, obs.evidence, fallback_url)
+        if isinstance(obs.evidence, dict):
+            obs.evidence.setdefault("probed_url", probed_url)
+        if obs.target_url is None:
+            obs.target_url = probed_url
+        obs_urls[obs.id] = probed_url
+    for finding in find_list:
+        if finding.target_url is None:
+            linked = next((obs_urls[oid] for oid in finding.observation_ids if oid in obs_urls), None)
+            finding.target_url = linked or fallback_url
+
+
+def _origin_key(url: str) -> tuple[str, str, int]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = (parsed.scheme or "https").lower()
+    raw_host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, raw_host, port
+
+
+def _endpoints_for_origin(surface: Any, origin_url: str) -> tuple[Any, ...]:
+    target_key = _origin_key(origin_url)
+    return tuple(
+        ep for ep in (getattr(surface, "endpoints", None) or [])
+        if _origin_key(ep.url) == target_key
+    )
+
+
+def _ingest_openapi_docs(
+    openapi_docs: list[tuple[str, str]],
+    surface: Any,
+    seen_urls: set[str],
+) -> None:
+    for doc_url, doc_text in openapi_docs:
+        if doc_url in seen_urls:
+            continue
+        seen_urls.add(doc_url)
+        surface.add_openapi_spec(doc_text, doc_url)
+
+
+def _resolve_auth_context(
+    config: AppConfig,
+    finding: Finding,
+    active_origins: set[str] | None = None,
+) -> str:
+    """Determine auth_context for a finding centrally without overwriting check values."""
+    if finding.auth_context is not None:
+        return finding.auth_context
+    if finding.check == "multi_account_idor":
+        rc = finding.reason_code or ""
+        if rc in ("cross_account_object_access", "cross_account_access_denied", "ambiguous_cross_account_response"):
+            return "cross_account"
+        if rc == "ownership_baseline_failed":
+            return "authenticated"
+        return "unauthenticated"
+    if active_origins and (finding.target_origin or "").rstrip("/") in active_origins:
+        return "authenticated"
+    chk_cfg = getattr(config.checks, finding.check, None)
+    if chk_cfg is not None:
+        for attr in ("account_a_headers", "account_b_headers", "auth_headers", "session_headers"):
+            hdrs = getattr(chk_cfg, attr, None)
+            if isinstance(hdrs, dict) and hdrs:
+                return "authenticated"
+    return "unauthenticated"
+
+
+def _origin_url_string(raw_url: str) -> str:
+    scheme, host, port = _origin_key(raw_url)
+    return f"{scheme}://{host}" if port in (80, 443) else f"{scheme}://{host}:{port}"
+
+
+def _scrub_report_secrets(
+    observations: list[Observation],
+    findings: list[Finding],
+    policy_blocks: list[PolicyBlock],
+    crawl_warnings: list[dict[str, str]],
+    secrets: set[str],
+) -> None:
+    """In-place scrub of all active session secrets before persistence or report rendering."""
+    if not secrets:
+        return
+    from challenger.secrets.redact import redact_structure, redact_text_preserve_length
+
+    for obs in observations:
+        if isinstance(obs.evidence, dict):
+            obs.evidence = redact_structure(obs.evidence, secrets)
+        if obs.target_url:
+            obs.target_url = redact_text_preserve_length(obs.target_url, secrets)
+
+    for idx, f in enumerate(findings):
+        updates: dict[str, Any] = {}
+        if f.rationale:
+            new_r = redact_text_preserve_length(f.rationale, secrets)
+            if new_r != f.rationale:
+                updates["rationale"] = new_r
+        if f.verification_predicate:
+            new_vp = redact_text_preserve_length(f.verification_predicate, secrets)
+            if new_vp != f.verification_predicate:
+                updates["verification_predicate"] = new_vp
+        if f.target_url:
+            new_u = redact_text_preserve_length(f.target_url, secrets)
+            if new_u != f.target_url:
+                updates["target_url"] = new_u
+        if f.stable_key:
+            new_sk = redact_text_preserve_length(f.stable_key, secrets)
+            if new_sk != f.stable_key:
+                updates["stable_key"] = new_sk
+        if updates:
+            findings[idx] = f.model_copy(update=updates)
+
+    for idx, pb in enumerate(policy_blocks):
+        policy_blocks[idx] = PolicyBlock(
+            target=redact_text_preserve_length(pb.target, secrets),
+            reason=pb.reason,
+            message=redact_text_preserve_length(pb.message, secrets),
+        )
+
+    for idx, warn in enumerate(crawl_warnings):
+        crawl_warnings[idx] = redact_structure(warn, secrets)
 
 
 def run_scan(
@@ -86,6 +263,11 @@ def run_scan(
     inspected_tls_origins: set[tuple[str, str, int]] = set()
     enriched_origins: set[tuple[str, str, int]] = set()
     origin_scoped_done: set[tuple[tuple[str, str, int], str]] = set()
+    from challenger.discovery.attack import AttackSurface
+    from challenger.net.soft404 import Soft404Cache
+    scan_attack_surface = AttackSurface()
+    openapi_docs: list[tuple[str, str]] = []
+    soft_404_cache = Soft404Cache()
     # Guards the check-then-set claims on the origin-scoped sets above when
     # targets are scanned concurrently (limits.max_concurrent_targets > 1).
     claim_lock = threading.Lock()
@@ -111,11 +293,40 @@ def run_scan(
     # Record unsupported check flags (all checks are now implemented)
     unsupported_checks: list[str] = []
 
-    # Expand targets via bounded crawler if enabled
+    # Expand targets via bounded crawler + bootstrap authenticated sessions
+    from challenger.discovery.auth import OriginSessionRegistry, SessionAwareTransport, perform_login
+
+    session_registry = OriginSessionRegistry()
+    effective_auth = (
+        config.auth
+        if (getattr(config, "auth", None) is not None and getattr(config.auth, "enabled", False))
+        else getattr(getattr(config, "crawler", None), "auth", None)
+    )
+    if effective_auth is not None and getattr(effective_auth, "enabled", False):
+        session_registry.add_secret_literals(effective_auth.password)
+        for ev in (getattr(effective_auth, "extra_fields", None) or {}).values():
+            session_registry.add_secret_literals(str(ev) if ev is not None else None)
+        for sec_cfg in (getattr(effective_auth, "secondary_accounts", None) or {}).values():
+            session_registry.add_secret_literals(getattr(sec_cfg, "password", None))
+
     targets_to_scan: list[str] = list(config.targets)
+    crawled_js_bundles: list[Any] = []
+    seen_crawled_js_urls: set[str] = set()
+    crawl_warnings: list[dict[str, str]] = []
+    primary_crawl_logged_in = False
     if getattr(config, "crawler", None) and config.crawler.enabled:
-        from challenger.crawler import crawl
+        from challenger.crawler import crawl, record_crawler_warning
+        max_js_bytes = min(524_288, getattr(config.limits, "max_response_bytes", 524_288) or 524_288)
         for seed in config.targets:
+            seed_auth = (
+                effective_auth
+                if (
+                    effective_auth is not None
+                    and getattr(effective_auth, "enabled", False)
+                    and _origin_key(seed) == _origin_key(effective_auth.login_url)
+                )
+                else None
+            )
             try:
                 crawl_res = crawl(
                     seed,
@@ -134,8 +345,16 @@ def run_scan(
                     js_mining=config.crawler.js_mining,
                     collect_forms=config.crawler.collect_forms,
                     headless=config.crawler.headless,
-                    auth=config.crawler.auth,
+                    auth=seed_auth,
+                    max_js_bytes=max_js_bytes,
                 )
+                crawl_sess = getattr(crawl_res, "auth_session", None)
+                if crawl_sess is not None:
+                    primary_crawl_logged_in = True
+                    sess_origin = getattr(crawl_sess, "origin", "") or _origin_url_string(
+                        getattr(effective_auth, "login_url", "") or seed
+                    )
+                    session_registry.register(sess_origin, crawl_sess, identity="account_a")
                 if crawl_res.auth_evidence:
                     observations.append(
                         Observation(
@@ -161,6 +380,42 @@ def run_scan(
                 for js_url in crawl_res.attack_surface.js_endpoints:
                     if js_url not in targets_to_scan:
                         targets_to_scan.append(js_url)
+                for js_bundle in getattr(crawl_res, "js_bundles", []) or []:
+                    if js_bundle.url not in seen_crawled_js_urls:
+                        seen_crawled_js_urls.add(js_bundle.url)
+                        crawled_js_bundles.append(js_bundle)
+                for ep in getattr(crawl_res.attack_surface, "endpoints", []) or []:
+                    scan_attack_surface.add_endpoint(
+                        ep.url,
+                        method=ep.method,
+                        content_type=getattr(ep, "content_type", None),
+                        query_params=getattr(ep, "query_params", None),
+                        body_params=getattr(ep, "body_params", None),
+                        path_params=getattr(ep, "path_params", None),
+                        body_defaults=getattr(ep, "body_defaults", None),
+                        query_defaults=getattr(ep, "query_defaults", None),
+                        source=ep.source,
+                        auth_required=getattr(ep, "auth_required", None),
+                    )
+                for crawled_page in getattr(crawl_res, "pages", []) or []:
+                    p_url = getattr(crawled_page, "url", "") or ""
+                    p_resp = getattr(crawled_page, "response", None)
+                    if p_resp is not None and p_resp.status_code in (401, 403) and p_url:
+                        base_p = p_url.split("?", 1)[0].split("#", 1)[0]
+                        for existing_ep in scan_attack_surface.endpoints:
+                            if existing_ep.url == base_p:
+                                existing_ep.auth_required = True
+                    if (
+                        p_resp is not None
+                        and p_resp.status_code == 200
+                        and p_resp.body
+                        and p_url.lower().split("?", 1)[0].endswith(
+                            ("swagger.json", "openapi.json", "api-docs", "openapi.yaml", "swagger.yaml")
+                        )
+                    ):
+                        openapi_docs.append((p_url, p_resp.body.decode("utf-8", errors="replace")))
+                for cw in getattr(crawl_res, "warnings", None) or []:
+                    crawl_warnings.append(cw)
                 surface_summary = crawl_res.attack_surface.summary()
                 if any(surface_summary.values()):
                     observations.append(
@@ -174,11 +429,89 @@ def run_scan(
                                 "seed_url": crawl_res.seed_url,
                                 **surface_summary,
                                 "get_form_targets": crawl_res.attack_surface.get_form_targets(),
+                                "endpoints": [
+                                    e.to_dict()
+                                    for e in (getattr(crawl_res.attack_surface, "endpoints", []) or [])
+                                ],
                             },
                         )
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                record_crawler_warning(crawl_warnings, seed, exc, "crawl")
+
+    # Bootstrap primary (if crawler disabled / didn't run login) + secondary accounts (account_b)
+    if effective_auth is not None and getattr(effective_auth, "enabled", False):
+        if not primary_crawl_logged_in:
+            session_a = perform_login(transport, effective_auth)
+            origin_a = session_a.origin or _origin_url_string(effective_auth.login_url)
+            session_registry.register(origin_a, session_a, identity="account_a")
+            observations.append(
+                Observation(
+                    id=f"{scan_id}-obs-auth-a-{len(observations)}",
+                    run_id=scan_id,
+                    check="auth",
+                    kind="auth_login",
+                    timestamp=get_time().isoformat(),
+                    evidence={"identity": "account_a", **session_a.evidence()},
+                )
+            )
+            if not session_a.success:
+                crawl_warnings.append(
+                    {
+                        "url": effective_auth.login_url,
+                        "error_class": "AuthLoginFailed",
+                        "stage": "auth_account_a",
+                        "message": f"{effective_auth.login_url} (AuthLoginFailed): account_a login failed: {session_a.detail}",
+                    }
+                )
+
+        for ident_name, ident_cfg in sorted(
+            (getattr(effective_auth, "secondary_accounts", None) or {}).items()
+        ):
+            if not getattr(ident_cfg, "enabled", False):
+                continue
+            session_sec = perform_login(transport, ident_cfg)
+            origin_sec = session_sec.origin or _origin_url_string(ident_cfg.login_url)
+            session_registry.register(origin_sec, session_sec, identity=ident_name)
+            observations.append(
+                Observation(
+                    id=f"{scan_id}-obs-auth-{ident_name}-{len(observations)}",
+                    run_id=scan_id,
+                    check="auth",
+                    kind="auth_login",
+                    timestamp=get_time().isoformat(),
+                    evidence={"identity": ident_name, **session_sec.evidence()},
+                )
+            )
+            if not session_sec.success:
+                crawl_warnings.append(
+                    {
+                        "url": ident_cfg.login_url,
+                        "error_class": "AuthLoginFailed",
+                        "stage": f"auth_{ident_name}",
+                        "message": f"{ident_cfg.login_url} (AuthLoginFailed): {ident_name} login failed: {session_sec.detail}",
+                    }
+                )
+
+    active_origins = session_registry.active_origins()
+    active_transport = SessionAwareTransport(transport, session_registry) if active_origins else transport
+
+    if crawl_warnings:
+        observations.append(
+            Observation(
+                id=f"{scan_id}-obs-crawler-warnings-{len(observations)}",
+                run_id=scan_id,
+                check="crawler",
+                kind="crawler_warning",
+                timestamp=get_time().isoformat(),
+                evidence={"warnings": crawl_warnings},
+            )
+        )
+
+    # Parse OpenAPI specs discovered during crawl BEFORE checks execute so
+    # EndpointSpecs are immediately visible in CheckContext.endpoints (0 probes).
+    seen_openapi_urls: set[str] = set()
+    _ingest_openapi_docs(openapi_docs, scan_attack_surface, seen_openapi_urls)
 
     # ---- progress emission (opt-in) --------------------------------------
     # Structured observability for the dashboard/UI: event dicts emitted as
@@ -229,6 +562,8 @@ def run_scan(
             for _f in local_findings:
                 if _f.target_url is None:
                     _f.target_url = raw_url
+                if _f.auth_context is None:
+                    _f.auth_context = _resolve_auth_context(config, _f, active_origins=active_origins)
             for _o in local_observations:
                 if _o.target_url is None:
                     _o.target_url = raw_url
@@ -258,7 +593,7 @@ def run_scan(
         origin_key = (target.scheme, target.hostname, target.port)
 
         try:
-            response = transport.request("GET", target)
+            response = active_transport.request("GET", target)
         except PolicyError as exc:
             # Policy block: record block entry, not a vulnerability finding
             local_policy_blocks.append(
@@ -331,16 +666,28 @@ def run_scan(
                     local_checks_skipped.append("tls_certificate")
                     return _outcome()
                 local_checks_run.append("tls_certificate")
+                tls_origin_target = Target(
+                    scheme=target.scheme,
+                    hostname=target.hostname,
+                    port=target.port,
+                    path="/",
+                    query="",
+                )
+                tls_origin_url = _full_url(tls_origin_target)
                 tls_ctx = CheckContext(
                     run_id=scan_id,
-                    target=target,
+                    target=tls_origin_target,
                     response=None,
                     config=config,
                     transport=transport,
+                    soft_404_cache=soft_404_cache,
                     now=get_time,
                 )
                 try:
                     tls_res = TLSCertCheck().run(tls_ctx)
+                    _stamp_origin_attribution(
+                        tls_origin_target, tls_origin_url, tls_res.observations, tls_res.findings
+                    )
                     local_observations.extend(tls_res.observations)
                     local_findings.extend(tls_res.findings)
                     _tls_status = "done"
@@ -361,6 +708,7 @@ def run_scan(
                             timestamp=get_time().isoformat(),
                             rule_id="check_internal_error",
                             target_origin=target.origin,
+                            target_url=tls_origin_url,
                             stable_key="tls_certificate",
                         )
                     )
@@ -378,7 +726,12 @@ def run_scan(
             target=target,
             response=response,
             config=config,
-            transport=transport,
+            transport=active_transport,
+            soft_404_cache=soft_404_cache,
+            discovered_urls=tuple(targets_to_scan),
+            openapi_docs=openapi_docs,
+            endpoints=_endpoints_for_origin(scan_attack_surface, target.origin),
+            sessions=session_registry,
             now=get_time,
         )
 
@@ -570,8 +923,52 @@ def run_scan(
                            "planned": len(target_checks)})
                     continue
             local_checks_run.append(chk_name)
+            is_origin_scoped = chk_name in _ORIGIN_SCOPED_CHECKS or chk_name in {
+                "tls_certificate",
+                "prober_enrichment",
+            }
+            if is_origin_scoped:
+                probe_path = _origin_probe_path(config, chk_name)
+                origin_target = Target(
+                    scheme=target.scheme,
+                    hostname=target.hostname,
+                    port=target.port,
+                    path=probe_path,
+                    query="",
+                )
+                origin_url = _full_url(origin_target)
+                origin_resp = response
+                if (
+                    chk_name in {"waf_fingerprint", "prober_enrichment", "dependency_audit", "cloud_config"}
+                    and (target.path != probe_path or target.query)
+                ):
+                    try:
+                        origin_resp = active_transport.request("GET", origin_target)
+                    except Exception:
+                        origin_resp = response
+                run_ctx = CheckContext(
+                    run_id=scan_id,
+                    target=origin_target,
+                    response=origin_resp,
+                    config=config,
+                    transport=active_transport,
+                    soft_404_cache=soft_404_cache,
+                    discovered_urls=tuple(targets_to_scan),
+                    openapi_docs=openapi_docs,
+                    endpoints=_endpoints_for_origin(scan_attack_surface, target.origin),
+                    sessions=session_registry,
+                    now=get_time,
+                )
+            else:
+                origin_target = target
+                origin_url = raw_url
+                run_ctx = ctx
             try:
-                check_res = chk.run(ctx)
+                check_res = chk.run(run_ctx)
+                if is_origin_scoped:
+                    _stamp_origin_attribution(
+                        origin_target, origin_url, check_res.observations, check_res.findings
+                    )
                 local_observations.extend(check_res.observations)
                 local_findings.extend(check_res.findings)
             except Exception:
@@ -591,6 +988,7 @@ def run_scan(
                         timestamp=get_time().isoformat(),
                         rule_id="check_internal_error",
                         target_origin=target.origin,
+                        target_url=origin_url if is_origin_scoped else None,
                         stable_key=chk_name,
                     )
                 )
@@ -621,7 +1019,11 @@ def run_scan(
                 path=parsed.path or "/",
                 query=parsed.query or "",
             )
-            response = transport.request("GET", target)
+            response = (
+                None
+                if f.check == "request_smuggling"
+                else transport.request("GET", target)
+            )
         except Exception:
             return False  # target unhealthy during re-verify: cannot stand
         ctx = CheckContext(
@@ -630,6 +1032,8 @@ def run_scan(
             response=response,
             config=config,
             transport=transport,
+            resolver=getattr(transport, "resolver", None),
+            soft_404_cache=soft_404_cache,
             now=get_time,
         )
         try:
@@ -639,10 +1043,21 @@ def run_scan(
             elif f.check == "sqli":
                 from challenger.checks.sqli_error_based import SQLiErrorBasedCheck
                 res = SQLiErrorBasedCheck().run(ctx)
+            elif f.check == "request_smuggling":
+                from challenger.checks.request_smuggling import RequestSmugglingCheck
+                res = RequestSmugglingCheck().run(ctx)
             else:
                 return True
         except Exception:
             return False
+        if f.check == "request_smuggling":
+            return any(
+                rf.status == FindingStatus.candidate
+                and rf.rule_id == f.rule_id
+                and rf.stable_key == f.stable_key
+                and rf.reason_code == "desync_timing_differential"
+                for rf in res.findings
+            )
         return any(
             rf.status == FindingStatus.confirmed
             and rf.rule_id == f.rule_id
@@ -651,17 +1066,60 @@ def run_scan(
         )
 
     def _reverify_timing_confirmations(items: list[Finding]) -> list[Finding]:
-        """Downgrade parallel-run timing confirmations that do not reproduce
-        in a quiet serial re-run (the xdcrpc windows_ping false-positive
-        pattern: two ~2s probes under load, clean at concurrency 1)."""
+        """Serial timing re-verification pass after pool completion.
+
+        - Downgrades parallel-run cmdi/sqli timing confirmations that do not
+          reproduce at concurrency 1 (load noise).
+        - Promotes request_smuggling timing candidates ONLY if serial
+          re-verification reproduces the desync differential cleanly; otherwise
+          downgrades them to rejected.
+        """
         vcfg = getattr(config, "verification", None)
-        if max_workers <= 1 or not getattr(vcfg, "timing_reverify_enabled", False):
+        if not getattr(vcfg, "timing_reverify_enabled", False):
             return items
         result: list[Finding] = []
         cache: dict[tuple, bool] = {}
         for f in items:
             if (
-                f.status == FindingStatus.confirmed
+                f.check == "request_smuggling"
+                and f.status == FindingStatus.candidate
+                and f.rule_id in _TIMING_REVERIFY_RULES
+                and f.reason_code == "desync_timing_differential"
+            ):
+                key = (f.check, f.rule_id, f.stable_key, f.target_url)
+                reproduced = cache.get(key)
+                if reproduced is None:
+                    reproduced = _rerun_timing_check(f)
+                    cache[key] = reproduced
+                if reproduced:
+                    f = f.transition(
+                        FindingStatus.confirmed,
+                        severity="high",
+                        confidence=Confidence.high,
+                        rationale=(
+                            f.rationale
+                            + " CONFIRMED by serial timing re-verification: "
+                            "the differential reproduced consistently at concurrency 1."
+                        ),
+                        reason_code="desync_timing_differential",
+                        timestamp=get_time().isoformat(),
+                    )
+                else:
+                    f = f.transition(
+                        FindingStatus.rejected,
+                        severity=None,
+                        rationale=(
+                            f.rationale
+                            + " DOWNGRADED by timing re-verification: the serial "
+                            "re-run (concurrency 1) did not reproduce the delay, "
+                            "so the differential was not reproducible."
+                        ),
+                        reason_code=f"{f.reason_code or 'timing'}_reverify_failed",
+                        timestamp=get_time().isoformat(),
+                    )
+            elif (
+                max_workers > 1
+                and f.status == FindingStatus.confirmed
                 and f.rule_id in _TIMING_REVERIFY_RULES
                 and f.check in _TIMING_REVERIFY_CHECKS
             ):
@@ -683,6 +1141,16 @@ def run_scan(
                         reason_code=f"{f.reason_code or 'timing'}_reverify_failed",
                         timestamp=get_time().isoformat(),
                     )
+                else:
+                    f = f.model_copy(
+                        update={
+                            "rationale": (
+                                f.rationale
+                                + " CONFIRMED by serial timing re-verification: "
+                                "reproduced consistently at concurrency 1."
+                            )
+                        }
+                    )
             result.append(f)
         return result
 
@@ -700,15 +1168,83 @@ def run_scan(
 
     # Merge per-target results in target order, replaying kill-chain
     # bookkeeping so phase accounting matches the serial scan.
-    for outcome in outcomes:
+    # Disambiguate colliding observation IDs when evidence differs across
+    # targets so SQLite primary-key persistence never fails.
+    seen_obs_evidence: dict[str, str] = {}
+    used_obs_ids: set[str] = set()
+
+    def _merge_batch(obs_items: list[Observation], find_items: list[Finding], suffix_base: int) -> None:
+        obs_remap: dict[str, str] = {}
+        for o in obs_items:
+            ev_sig = json.dumps(o.evidence, sort_keys=True, default=str)
+            if o.id in used_obs_ids and seen_obs_evidence.get(o.id) != ev_sig:
+                orig_id = o.id
+                suffix_n = suffix_base
+                candidate_id = f"{orig_id}~{suffix_n}"
+                while candidate_id in used_obs_ids:
+                    suffix_n += 1
+                    candidate_id = f"{orig_id}~{suffix_n}"
+                o.id = candidate_id
+                obs_remap[orig_id] = candidate_id
+            used_obs_ids.add(o.id)
+            seen_obs_evidence.setdefault(o.id, ev_sig)
+            observations.append(o)
+
+        for f in find_items:
+            if obs_remap and f.observation_ids:
+                f.observation_ids = [obs_remap.get(oid, oid) for oid in f.observation_ids]
+            findings.append(f)
+
+    for tidx, outcome in enumerate(outcomes):
         targets_scanned.append(outcome["raw_url"])
-        observations.extend(outcome["observations"])
-        findings.extend(outcome["findings"])
+        _merge_batch(outcome["observations"], outcome["findings"], tidx)
+
         policy_blocks.extend(outcome["policy_blocks"])
         for _chk_name in outcome["checks_run"]:
             record_check_run(_chk_name)
         for _chk_name in outcome["checks_skipped"]:
             record_check_skip(_chk_name)
+
+    # Run passive JS bundle inspection (secrets_scan + js_dependency_scan) on
+    # same-origin crawled JS bodies WITHOUT adding .js URLs to targets_to_scan.
+    if crawled_js_bundles:
+        js_bundle_checks: list[tuple[str, Any]] = []
+        if getattr(config.checks, "secrets", None) and config.checks.secrets.enabled:
+            from challenger.secrets.engine import SecretsScanCheck
+            js_bundle_checks.append(("secrets_scan", SecretsScanCheck()))
+        if getattr(config.checks, "js_dependency_scan", None) and config.checks.js_dependency_scan.enabled:
+            from challenger.checks.js_dependency_scan import JSDependencyScanCheck
+            js_bundle_checks.append(("js_dependency_scan", JSDependencyScanCheck()))
+
+        for chk_name, chk in js_bundle_checks:
+            if not is_phase_allowed(chk_name, max_phase):
+                record_check_skip(chk_name)
+                continue
+            record_check_run(chk_name)
+            for bidx, bundle in enumerate(crawled_js_bundles):
+                bctx = CheckContext(
+                    run_id=scan_id,
+                    target=bundle.target,
+                    response=bundle.response,
+                    config=config,
+                    transport=None,
+                    resolver=getattr(transport, "resolver", None),
+                    soft_404_cache=soft_404_cache,
+                    now=get_time,
+                )
+                try:
+                    bres = chk.run(bctx)
+                except Exception:
+                    continue
+                for o in bres.observations:
+                    if o.target_url is None:
+                        o.target_url = bundle.url
+                for f in bres.findings:
+                    if f.target_url is None:
+                        f.target_url = bundle.url
+                    if f.auth_context is None:
+                        f.auth_context = _resolve_auth_context(config, f, active_origins=active_origins)
+                _merge_batch(bres.observations, bres.findings, len(outcomes) + bidx)
 
     # Serial re-verification of parallel-run timing confirmations (runs after
     # the pool drained = concurrency 1). Non-reproducing differentials are
@@ -752,6 +1288,20 @@ def run_scan(
         seen_keys.add(key)
         findings.append(f)
 
+    # Ensure surviving findings have globally unique IDs across multi-target
+    # runs (e.g. same rule_id with divergent status or different locators).
+    used_finding_ids: set[str] = set()
+    for fidx, f in enumerate(findings):
+        if f.id in used_finding_ids:
+            orig_fid = f.id
+            suffix_n = fidx
+            candidate_fid = f"{orig_fid}~{suffix_n}"
+            while candidate_fid in used_finding_ids:
+                suffix_n += 1
+                candidate_fid = f"{orig_fid}~{suffix_n}"
+            f.id = candidate_fid
+        used_finding_ids.add(f.id)
+
     # Drop observations that exclusively backed dropped duplicate findings;
     # observations referenced by surviving findings or by no finding at all
     # (standalone summaries) are kept. Byte-identical observations are then
@@ -762,14 +1312,16 @@ def run_scan(
     } - surviving_obs_ids
 
     seen_obs: set[tuple] = set()
+    seen_unique_obs_ids: set[str] = set()
     unique_observations: list[Observation] = []
     for o in observations:
         if o.id in dropped_only_obs_ids:
             continue
         key = (o.id, json.dumps(o.evidence, sort_keys=True, default=str))
-        if key in seen_obs:
+        if key in seen_obs or o.id in seen_unique_obs_ids:
             continue
         seen_obs.add(key)
+        seen_unique_obs_ids.add(o.id)
         unique_observations.append(o)
     observations = unique_observations
 
@@ -832,6 +1384,24 @@ def run_scan(
     }
 
     # Build safe config summary (NO secrets, NO tokens)
+    executed_checks = sorted(execution_order)
+    skipped_checks = sorted(
+        {
+            chk_name
+            for phase_data in kill_chain_phases.values()
+            for chk_name in phase_data.get("checks_skipped", [])
+        }
+    )
+    from challenger.check_coverage import build_check_coverage
+
+    check_coverage = build_check_coverage(
+        config,
+        executed_checks=executed_checks,
+        skipped_checks=skipped_checks,
+        findings=findings,
+        observations=observations,
+        targets_scanned=targets_scanned,
+    )
     config_summary = {
         "storage_directory": str(config.storage.directory),
         "timeout_seconds": config.limits.timeout_seconds,
@@ -840,6 +1410,10 @@ def run_scan(
         "allowed_hosts": list(config.scope.allowed_hosts),
         "severity_threshold": config.reporting.severity_threshold,
         "kill_chain_max_phase": max_phase.value,
+        "enabled_checks": executed_checks,
+        "checks_enabled": len(executed_checks),
+        "check_coverage": check_coverage,
+        "warnings": crawl_warnings,
     }
 
     trust_source = "custom" if transport.ssl_context_factory else "system"
@@ -854,6 +1428,24 @@ def run_scan(
         )
     except Exception:
         kill_chain_summary.setdefault("attack_chains", [])
+
+    # Parse any remaining OpenAPI/Swagger documents discovered during active
+    # scans (e.g. sensitive_paths) without making any extra requests.
+    _ingest_openapi_docs(openapi_docs, scan_attack_surface, seen_openapi_urls)
+
+    # Final safety pass: strip all active session credentials/passwords before persistence/rendering.
+    _scrub_report_secrets(
+        observations,
+        findings,
+        policy_blocks,
+        crawl_warnings,
+        session_registry.active_secrets(),
+    )
+
+    attack_surface_payload = {
+        "endpoints": [e.to_dict() for e in scan_attack_surface.endpoints],
+        "summary": scan_attack_surface.summary(),
+    }
 
     report = ScanReport(
         run_id=scan_id,
@@ -870,6 +1462,7 @@ def run_scan(
         limitations=list(MANDATORY_LIMITATIONS),
         config_summary=config_summary,
         kill_chain=kill_chain_summary,
+        attack_surface=attack_surface_payload,
     )
 
     # Threat-intel enrichment (opt-in). Never breaks the scan: failures are
@@ -879,7 +1472,7 @@ def run_scan(
         try:
             import os
 
-            from challenger.intel.enrich import Enricher
+            from challenger.intel.enrich import Enricher, promote_tech_exposures_to_findings
 
             enricher = Enricher(
                 cache_dir=Path(intel_cfg.cache_dir),
@@ -891,6 +1484,16 @@ def run_scan(
             )
             intel_report = enricher.run(report)
             report.enrichment = intel_report.model_dump()
+            candidate_findings = promote_tech_exposures_to_findings(report, intel_report)
+            if candidate_findings:
+                report.findings.extend(candidate_findings)
+                recon_counts = (
+                    report.kill_chain.get("phases", {})
+                    .get("reconnaissance", {})
+                    .get("findings")
+                )
+                if isinstance(recon_counts, dict):
+                    recon_counts["candidate"] = recon_counts.get("candidate", 0) + len(candidate_findings)
         except Exception as exc:
             report.limitations.append(
                 f"Threat-intel enrichment failed: {type(exc).__name__}"

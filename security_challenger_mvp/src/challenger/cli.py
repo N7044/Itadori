@@ -336,9 +336,9 @@ def scan(
 
 @app.command(name="git-scan")
 def git_scan(
-    repo_path: Path = typer.Argument(
+    repo_path: str = typer.Argument(
         ...,
-        help="Path to the git repository to scan (history walk over commit patches)",
+        help="Path to a local git repository or https:// git repository URL",
     ),
     config_path: Path | None = typer.Option(
         None,
@@ -359,8 +359,13 @@ def git_scan(
     ),
 ) -> None:
     """Scan git history for secrets committed then removed from the tree."""
+    import shutil
+    import tempfile
+
     from challenger.secrets.githistory import (
         GitHistoryError,
+        clone_remote_git_repo,
+        is_remote_git_url,
         scan_git_history,
     )
     from challenger.secrets.model import (
@@ -394,11 +399,21 @@ def git_scan(
             raise typer.Exit(code=EXIT_INVALID_CONFIG)
         typer.echo(f"Warning: {len(load_errors)} rule file(s) skipped: {details}", err=True)
 
+    tmp_clone: Path | None = None
     try:
-        report = scan_git_history(repo_path, rules, max_commits=max_commits)
+        if is_remote_git_url(repo_path):
+            tmp_clone = Path(tempfile.mkdtemp(prefix="challenger-git-"))
+            clone_remote_git_repo(repo_path, tmp_clone / "repo", max_commits=max_commits)
+            report = scan_git_history(tmp_clone / "repo", rules, max_commits=max_commits)
+            report["repo"] = repo_path.strip()
+        else:
+            report = scan_git_history(Path(repo_path), rules, max_commits=max_commits)
     except GitHistoryError as exc:
         typer.echo(f"Git history scan error: {exc}", err=True)
         raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    finally:
+        if tmp_clone is not None:
+            shutil.rmtree(tmp_clone, ignore_errors=True)
 
     run_id = f"git-scan-{uuid.uuid4().hex[:12]}"
     report["run_id"] = run_id
@@ -509,6 +524,198 @@ def repo_scan(
     raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
 
 
+@app.command(name="source-scan")
+def source_scan(
+    target: str = typer.Argument(
+        ...,
+        help="GitHub repository URL, local directory, or https:// git repository URL",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    history: bool = typer.Option(
+        False,
+        "--history",
+        help="Scan git commit history for removed secrets instead of the working tree",
+    ),
+    ref: str | None = typer.Option(
+        None,
+        "--ref",
+        help="Branch, tag, or commit to fetch (tree mode GitHub URLs only)",
+    ),
+    intel: bool = typer.Option(
+        True,
+        "--intel/--no-intel",
+        help="Query OSV for known vulnerabilities in pinned dependencies (tree mode)",
+    ),
+    max_file_bytes: int = typer.Option(
+        524288,
+        "--max-file-bytes",
+        help="Skip files larger than this in tree mode (default 512 KiB)",
+    ),
+    max_commits: int = typer.Option(
+        200,
+        "--max-commits",
+        help="Maximum commits to walk back from HEAD (--history mode)",
+    ),
+    config_path: Path | None = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Optional YAML config to reuse checks.secrets rule settings (--history mode)",
+    ),
+) -> None:
+    """Unified source scan: working tree (repo-scan) or git commit history (--history)."""
+    from challenger.sourcescan import SourceScanError, run_source_scan, write_reports
+
+    try:
+        report = run_source_scan(
+            target,
+            history=history,
+            ref=ref,
+            intel=intel,
+            max_file_bytes=max_file_bytes,
+            max_commits=max_commits,
+            config_path=config_path,
+        )
+    except SourceScanError as exc:
+        typer.echo(f"Source scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected source scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    out = output_dir or Path("./data")
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    stats = report["stats"]
+    findings = report["findings"]
+    mode = report["mode"]
+    typer.echo("=" * 60)
+    typer.echo(" SOURCE SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Mode:            {mode}")
+    typer.echo(f"Target:          {report['target']}")
+    if mode == "git_history":
+        typer.echo(f"Commits Scanned: {report.get('commits_scanned', 0)}")
+        typer.echo(f"Rules Loaded:    {report.get('rules_loaded', 0)}")
+    else:
+        typer.echo(f"Ref:             {report.get('ref') or 'default'}")
+        typer.echo(f"Files Scanned:   {stats['files_scanned']} (of {stats['files_seen']} seen)")
+        typer.echo(f"Dependencies:    {stats['dependencies']}")
+        typer.echo(f"Sink Rules:      {stats['sink_rules']}")
+    typer.echo(f"Findings:        {len(findings)}")
+    by_kind = report["counts_by_kind"]
+    if by_kind:
+        typer.echo("  " + " · ".join(f"{k}: {v}" for k, v in sorted(by_kind.items())))
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    should_fail = bool(findings) if mode == "git_history" else worst >= sev_rank["high"]
+    raise typer.Exit(code=1 if should_fail else 0)
+
+
+@app.command(name="mobile-scan")
+def mobile_scan(
+    target: str = typer.Argument(
+        ...,
+        help="Path to a local .apk/.ipa file or an http(s) URL to an .apk",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    platform: str | None = typer.Option(
+        None,
+        "--platform",
+        help="Optional override: android or ios (auto-detected by default)",
+    ),
+    recover: bool = typer.Option(
+        False,
+        "--recover",
+        help="Recover source with jadx and run repo-scan engines on the recovered tree",
+    ),
+) -> None:
+    """Unified mobile scan: Android APK (apk-scan) + iOS IPA (ipa-scan)."""
+    from challenger.mobilescan import MobileScanError, run_mobile_scan, write_reports
+
+    out = output_dir or Path("./data")
+    rec_dir = (out / "recovered") if recover else None
+    try:
+        report = run_mobile_scan(target, platform=platform, recover=recover, recovered_dir=rec_dir)
+    except MobileScanError as exc:
+        typer.echo(f"Mobile scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected mobile scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    app_info = report["app"]
+    findings = report["findings"]
+    typer.echo("=" * 60)
+    typer.echo(" MOBILE SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Platform:        {report['platform']}")
+    typer.echo(f"Target:          {report['target']}")
+    if report["platform"] == "android":
+        typer.echo(f"App:             {app_info['package']} v{app_info['version_name']} ({app_info['version_code']})")
+    else:
+        typer.echo(f"App:             {app_info['bundle_id']} v{app_info['version']} ({app_info['build']})")
+    cov = report.get("recovery_coverage")
+    if cov:
+        typer.echo(
+            f"Recovery:        {cov['recovered_pct']}% recovered / {cov['partial_pct']}% partial / "
+            f"{cov['failed_pct']}% failed ({cov['backend']})"
+        )
+    typer.echo(f"Findings:        {len(findings)}")
+    by_kind = report["counts_by_kind"]
+    if by_kind:
+        typer.echo("  " + " · ".join(f"{k}: {v}" for k, v in sorted(by_kind.items())))
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
+
+
 @app.command(name="apk-scan")
 def apk_scan(
     target: str = typer.Argument(
@@ -556,6 +763,106 @@ def apk_scan(
     by_kind = report["counts_by_kind"]
     if by_kind:
         typer.echo("  " + " · ".join(f"{k}: {v}" for k, v in sorted(by_kind.items())))
+    by_sev = report["counts_by_severity"]
+    sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
+    if by_sev:
+        typer.echo("  " + " · ".join(
+            f"{k}: {v}" for k, v in sorted(by_sev.items(), key=lambda kv: -sev_rank.get(kv[0], 0))))
+    for f in findings[:25]:
+        loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
+        typer.echo(f"  - [{f['severity'].upper()}] {f['rule']} — {loc}")
+    if len(findings) > 25:
+        typer.echo(f"  ... and {len(findings) - 25} more (see the markdown report)")
+    typer.echo(f"\nReports written to: {paths['json']}, {paths['markdown']}, {paths['txt']}")
+    typer.echo("=" * 60)
+
+    worst = max((sev_rank.get(f["severity"], 0) for f in findings), default=0)
+    raise typer.Exit(code=1 if worst >= sev_rank["high"] else 0)
+
+
+@app.command(name="binary-scan")
+def binary_scan(
+    target: str = typer.Argument(
+        ...,
+        help="Path to a local PE (.exe/.dll), ELF, Mach-O binary, .asar, or Electron dir",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        "-o",
+        help="Directory to write reports (default: ./data)",
+    ),
+    stage: list[str] | None = typer.Option(
+        None,
+        "--stage",
+        help="Pipeline stage(s): triage, recover, static_analysis, or all",
+    ),
+    recover: bool = typer.Option(
+        False,
+        "--recover",
+        help="Recover source/pseudocode and run repo-scan engines on recovered tree",
+    ),
+    no_floss: bool = typer.Option(
+        False,
+        "--no-floss",
+        help="Skip FLOSS obfuscated string recovery during static_analysis",
+    ),
+    no_decompile: bool = typer.Option(
+        False,
+        "--no-decompile",
+        help="Skip angr function decompilation during static_analysis",
+    ),
+    max_functions: int = typer.Option(
+        12,
+        "--functions",
+        help="Max sink-adjacent functions to decompile (default 12)",
+    ),
+) -> None:
+    """Unified binary scan: triage (desktop/rev surface) + optional recover + static_analysis."""
+    from challenger.binaryscan import BinaryScanError, run_binary_scan, write_reports
+
+    out = output_dir or Path("./data")
+    rec_dir = (out / "recovered") if (recover or (stage and any("recover" in s for s in stage))) else None
+    try:
+        report = run_binary_scan(
+            target,
+            stages=stage,
+            recover=recover,
+            recovered_dir=rec_dir,
+            no_floss=no_floss,
+            no_decompile=no_decompile,
+            max_functions=max_functions,
+        )
+    except BinaryScanError as exc:
+        typer.echo(f"Binary scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INVALID_CONFIG)
+    except Exception as exc:
+        typer.echo(f"Unexpected binary scan error: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    out = out
+    try:
+        paths = write_reports(report, out)
+    except OSError as exc:
+        typer.echo(f"Failed to write reports: {exc}", err=True)
+        raise typer.Exit(code=EXIT_INTERNAL_ERROR)
+
+    stats = report["stats"]
+    findings = report["findings"]
+    typer.echo("=" * 60)
+    typer.echo(" BINARY SECURITY SCAN")
+    typer.echo("=" * 60)
+    typer.echo(f"Run ID:          {report['report_id']}")
+    typer.echo(f"Target:          {report['target']}")
+    typer.echo(f"Stages Executed: {', '.join(report['stages_executed']) or 'none'}")
+    typer.echo(f"CFG Builds:      {stats.get('cfg_builds', 0)}")
+    cov = report.get("recovery_coverage")
+    if cov:
+        typer.echo(
+            f"Recovery:        {cov['recovered_pct']}% recovered / {cov['partial_pct']}% partial / "
+            f"{cov['failed_pct']}% failed ({cov['backend']})"
+        )
+    typer.echo(f"Findings:        {len(findings)}")
     by_sev = report["counts_by_severity"]
     sev_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1, "informational": 0}
     if by_sev:
@@ -727,7 +1034,7 @@ def runtime_scan(
     output_dir: Path | None = typer.Option(
         None, "--output-dir", "-o", help="Directory to write reports (default: ./data)"),
 ) -> None:
-    """Instrument a live process/app: observe real network and crypto behavior."""
+    """[OPT-IN — executes the sample] Instrument a live process/app: observe real network and crypto behavior."""
     from challenger.runtimescan import (
         RuntimeScanError,
         run_runtime_scan,
@@ -2202,11 +2509,23 @@ def dashboard(
     host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host address to bind (default 127.0.0.1)"),
     database: Path | None = typer.Option(None, "--database", "-d", help="Path to SQLite database file"),
     storage_dir: Path | None = typer.Option(None, "--storage-dir", help="Path to storage directory containing reports/benchmarks"),
-    allow_remote: bool = typer.Option(False, "--allow-remote", help="Allow non-loopback binds (requires --token)"),
-    token: str | None = typer.Option(None, "--token", help="Required auth token if --allow-remote is set"),
+    allow_remote: bool = typer.Option(False, "--allow-remote", help="Allow non-loopback binds"),
+    token: str | None = typer.Option(None, "--token", help="Optional static admin API token (prefer user/admin login)"),
+    ui_dir: Path | None = typer.Option(None, "--ui-dir", help="Optional built React frontend dist directory to serve"),
+    hosted: bool | None = typer.Option(None, "--hosted/--local", help="Enforce hosted safety guards (disable local paths and runtime-scan)"),
+    no_auth: bool = typer.Option(False, "--no-auth", help="Disable user/admin login gate for open local dev"),
+    jwt_secret: str | None = typer.Option(None, "--jwt-secret", help="HMAC-SHA256 secret for dashboard JWTs (or CHALLENGER_JWT_SECRET)"),
+    admin_password: str | None = typer.Option(None, "--admin-password", help="Bootstrap password for the initial admin user"),
+    user_password: str | None = typer.Option(None, "--user-password", help="Bootstrap password for the initial standard user"),
 ) -> None:
-    """Start a read-only local dashboard web server."""
+    """Start the local or hosted dashboard web server."""
     from challenger.dashboard import run_dashboard
+
+    resolved_ui = ui_dir
+    if resolved_ui is None and (allow_remote or hosted):
+        cand = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+        if (cand / "index.html").is_file():
+            resolved_ui = cand
 
     try:
         run_dashboard(
@@ -2216,6 +2535,12 @@ def dashboard(
             storage_dir=storage_dir,
             allow_remote=allow_remote,
             auth_token=token,
+            ui_dir=resolved_ui,
+            hosted=hosted,
+            require_auth=not no_auth,
+            jwt_secret=jwt_secret,
+            admin_password=admin_password,
+            user_password=user_password,
         )
     except ValueError as exc:
         typer.echo(f"Dashboard startup error: {exc}", err=True)

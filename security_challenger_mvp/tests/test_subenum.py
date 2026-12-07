@@ -163,3 +163,44 @@ def test_check_skips_enumeration_for_ip_targets():
     assert [o.evidence["subdomain"] for o in result.observations] == [
         "manual.example.com"
     ]
+
+
+def test_registrable_domain_psl_multipart_suffix():
+    assert registrable_domain("www.example.co.uk") == "example.co.uk"
+    assert registrable_domain("portal.acme.com.my") == "acme.com.my"
+
+
+def test_check_skips_crtsh_enumeration_for_shared_platform_domain():
+    cfg = AppConfig(
+        authorization=AuthorizationConfig(acknowledged=True),
+        scope=ScopeConfig(allowed_hosts=["myapp.herokuapp.com"]),
+        checks=ChecksConfig(
+            subdomain_takeover=SubdomainTakeoverConfig(
+                enabled=True,
+                subdomains=["sub.myapp.herokuapp.com"],
+                enumerate_subdomains=True,
+            )
+        ),
+        targets=["https://myapp.herokuapp.com"],
+    )
+    target = Target(scheme="https", hostname="myapp.herokuapp.com", port=443, path="/")
+
+    called: list[str] = []
+
+    def fake_fetch(url, headers):
+        called.append(url)
+        return []
+
+    ctx = CheckContext(
+        run_id="run1",
+        target=target,
+        response=None,
+        config=cfg,
+        resolver=FakeResolver(cname_answers={}),
+        subdomain_fetch=fake_fetch,
+    )
+    result = SubdomainTakeoverCheck().run(ctx)
+    assert called == []
+    assert [o.evidence["subdomain"] for o in result.observations] == [
+        "sub.myapp.herokuapp.com"
+    ]

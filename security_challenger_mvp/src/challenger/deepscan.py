@@ -178,8 +178,8 @@ def _symbol_names(proj: Any) -> dict[str, Any]:
     return out
 
 
-def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict], dict]:
-    """Run angr CFG recovery + sink reachability. Returns (findings, stats)."""
+def build_angr_cfg(path: Path) -> tuple[Any, Any, float]:
+    """Load *path* into an angr Project and compute CFGFast once."""
     _require_angr()
     import logging
 
@@ -189,8 +189,6 @@ def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict]
     logging.getLogger("angr.state_plugins.unicorn_engine").setLevel(logging.CRITICAL)
     import angr
 
-    raw = path.read_bytes()
-    sha256 = hashlib.sha256(raw).hexdigest()
     try:
         proj = angr.Project(str(path), auto_load_libs=False)
     except Exception as exc:
@@ -201,7 +199,46 @@ def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict]
         cfg = proj.analyses.CFGFast()
     except Exception as exc:
         raise DeepScanError(f"control-flow recovery failed: {exc}") from exc
-    cfg_time = time.time() - t_cfg
+    return proj, cfg, time.time() - t_cfg
+
+
+def function_reachability_map(proj: Any, cfg: Any) -> dict[int, bool]:
+    """Return ``{func_addr: reachable_from_entry}`` from a precomputed angr CFG."""
+    import networkx as nx
+
+    kb = cfg.kb
+    functions = kb.functions
+    callgraph = functions.callgraph
+    entry = proj.entry
+    out: dict[int, bool] = {}
+    for addr in functions:
+        try:
+            out[int(addr)] = bool(
+                addr == entry
+                or (entry in callgraph and addr in callgraph and nx.has_path(callgraph, entry, addr))
+            )
+        except Exception:
+            out[int(addr)] = False
+    return out
+
+
+def analyze_binary(
+    path: Path,
+    *,
+    cfg_max_time_s: int = 180,
+    proj: Any = None,
+    cfg: Any = None,
+    cfg_time: float | None = None,
+) -> tuple[list[dict], dict]:
+    """Run angr CFG recovery + sink reachability. Returns (findings, stats)."""
+    _require_angr()
+    raw = path.read_bytes()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    if proj is None or cfg is None:
+        proj, cfg, computed_time = build_angr_cfg(path)
+        cfg_time = computed_time if cfg_time is None else cfg_time
+    elif cfg_time is None:
+        cfg_time = 0.0
 
     kb = cfg.kb
     functions = kb.functions
@@ -270,18 +307,22 @@ def analyze_binary(path: Path, *, cfg_max_time_s: int = 180) -> tuple[list[dict]
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, stats: dict, duration_s: float,
                  findings: list[dict]) -> dict:
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("rule", ""), f.get("excerpt", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("rule", ""), f.get("excerpt", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -311,43 +352,28 @@ def render_markdown(report: dict) -> str:
         f"- functions recovered: {report['stats']['functions']} · "
         f"cfg time: {report['stats']['cfg_seconds']}s · "
         f"duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Reachability is a strong candidate signal, not a confirmed exploit.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | rule | detail |", "|---|---|---|"]
-        for f in report["findings"]:
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['rule']} | {detail} |")
-    else:
-        lines.append("No findings.")
+    lines += _render_findings_table(report["findings"], include_kind=False, include_location=False)
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    import json as _json
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(_json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"deep scan {report['report_id']} — {report['target']}\n"
-        f"functions {report['stats']['functions']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"deep scan {report['report_id']} — {report['target']}\n"
+            f"functions {report['stats']['functions']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

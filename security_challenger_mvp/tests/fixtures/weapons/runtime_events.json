@@ -1,0 +1,30 @@
+[
+  {
+    "kind": "net.url",
+    "data": {
+      "url": "http://api.runtime-demo.internal/v1/login",
+      "api": "WinINet"
+    }
+  },
+  {
+    "kind": "net.url",
+    "data": {
+      "url": "https://api.runtime-demo.internal/v1/health",
+      "api": "WinINet"
+    }
+  },
+  {
+    "kind": "crypto.alg",
+    "data": {
+      "alg": "DESede/CBC/PKCS5Padding",
+      "api": "CryptCreateHash"
+    }
+  },
+  {
+    "kind": "crypto.alg",
+    "data": {
+      "alg": "AES/ECB/PKCS5Padding",
+      "api": "BCrypt"
+    }
+  }
+]

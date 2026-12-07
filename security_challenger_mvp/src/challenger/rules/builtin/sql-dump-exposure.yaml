@@ -1,0 +1,41 @@
+id: sql-dump-exposure
+info:
+  name: Exposed SQL database dump
+  severity: high
+  description: A plaintext SQL database dump is publicly readable via capped byte-range
+    verification.
+  tags:
+  - database
+  - backup
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 4
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/dump.sql'
+  - '{{BaseURL}}/backup.sql'
+  - '{{BaseURL}}/database.sql'
+  - '{{BaseURL}}/db.sql'
+  headers:
+    Range: bytes=0-4095
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+    - 206
+  - type: word
+    part: body
+    words:
+    - -- MySQL dump
+    - PostgreSQL database dump
+    - CREATE TABLE
+    - INSERT INTO
+    condition: or
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

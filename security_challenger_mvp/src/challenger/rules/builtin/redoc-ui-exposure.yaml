@@ -1,0 +1,31 @@
+id: redoc-ui-exposure
+info:
+  name: Exposed ReDoc API documentation interface
+  severity: informational
+  description: ReDoc interactive API documentation page is publicly accessible.
+  tags:
+  - redoc
+  - api-docs
+  - recon
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/redoc'
+  - '{{BaseURL}}/api/redoc'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <redoc
+    - Redoc.init
+    - redoc.standalone.js
+    condition: or

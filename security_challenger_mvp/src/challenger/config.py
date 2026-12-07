@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import re
-from typing import Literal
+from typing import Any, Literal
 import urllib.parse
 
 import yaml
@@ -186,6 +186,12 @@ class ParamProbeCheckConfig(StrictModel):
     parameters: list[str] = Field(default_factory=list)
 
 
+class IDORConfig(ParamProbeCheckConfig):
+    """Numeric object-reference IDOR check with optional credentialed differential."""
+
+    auth_headers: dict[str, str] = Field(default_factory=dict)
+
+
 class PluginsConfig(StrictModel):
     directory: Path = Path("./plugins")
     enabled_plugins: list[str] = Field(default_factory=list)
@@ -198,6 +204,7 @@ class RuleEngineConfig(StrictModel):
     rule_paths: list[str] = Field(default_factory=list)
     use_builtin: bool = True
     max_rule_requests: int = Field(default=10, ge=1, le=100)
+    max_total_requests: int | None = Field(default=None, ge=1, le=5000)
     strict: bool = False
     # Seconds to wait for an out-of-band callback when a rule uses the
     # {{CallbackURL}} marker (blind-vulnerability confirmation).
@@ -229,7 +236,9 @@ class ProberConfig(StrictModel):
 DEFAULT_SENSITIVE_PATHS: list[str] = [
     ".git/config",
     ".git/HEAD",
+    ".git/",
     ".env",
+    ".env.bak",
     ".DS_Store",
     "wp-config.php.bak",
     ".well-known/security.txt",
@@ -237,6 +246,16 @@ DEFAULT_SENSITIVE_PATHS: list[str] = [
     "config.json.bak",
     "docker-compose.yml",
     ".aws/credentials",
+    "metrics",
+    "actuator",
+    "actuator/env",
+    "swagger.json",
+    "openapi.json",
+    "api-docs",
+    "server-status",
+    "backup.sql",
+    "db.sql",
+    "backup.zip",
 ]
 
 
@@ -294,7 +313,16 @@ class JWTAnalysisConfig(StrictModel):
     enabled: bool = False
 
 
-DEFAULT_GRAPHQL_PATHS: list[str] = ["/graphql", "/api/graphql", "/v1/graphql"]
+DEFAULT_GRAPHQL_PATHS: list[str] = [
+    "/graphql",
+    "/api/graphql",
+    "/v1/graphql",
+    "/v2/graphql",
+    "/gql",
+    "/api/gql",
+    "/query",
+    "/graphiql",
+]
 
 
 class GraphQLIntrospectionConfig(StrictModel):
@@ -318,6 +346,7 @@ class CacheDeceptionConfig(StrictModel):
         default_factory=lambda: ["/account", "/profile", "/dashboard", "/settings"]
     )
     static_suffix: str = ".css"
+    auth_headers: dict[str, str] = Field(default_factory=dict)
 
 
 class ResetPoisoningConfig(StrictModel):
@@ -399,6 +428,7 @@ class RequestSmugglingConfig(StrictModel):
     enabled: bool = False
     timeout_seconds: float = Field(default=6.0, ge=1.0, le=30.0)
     delay_threshold_seconds: float = Field(default=3.0, ge=0.5, le=30.0)
+    repetitions: int = Field(default=2, ge=2, le=5)
 
 
 class GRPCSecurityConfig(StrictModel):
@@ -430,6 +460,7 @@ class RaceConditionConfig(StrictModel):
 
 
 class ChecksConfig(StrictModel):
+    allow_state_changing_probes: bool = False
     headers: HeaderCheckConfig = Field(default_factory=HeaderCheckConfig)
     cookies: ToggleCheckConfig = Field(default_factory=ToggleCheckConfig)
     cors: ToggleCheckConfig = Field(default_factory=ToggleCheckConfig)
@@ -469,7 +500,7 @@ class ChecksConfig(StrictModel):
     cmdi: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
     xpath_injection: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
     csrf: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
-    idor: ParamProbeCheckConfig = Field(default_factory=ParamProbeCheckConfig)
+    idor: IDORConfig = Field(default_factory=IDORConfig)
     multi_account_idor: MultiAccountIDORConfig = Field(default_factory=MultiAccountIDORConfig)
     cloud_config: CloudConfigConfig = Field(default_factory=CloudConfigConfig)
     llm_security: LLMSecurityConfig = Field(default_factory=LLMSecurityConfig)
@@ -485,7 +516,6 @@ class ChecksConfig(StrictModel):
     @field_validator(
         "ssti", "lfi", "crlf_injection", "jwt_security", "nosqli",
         "host_header_injection", "xxe", "cmdi", "xpath_injection", "csrf",
-        "idor",
         mode="before",
     )
     @classmethod
@@ -494,6 +524,17 @@ class ChecksConfig(StrictModel):
             return ParamProbeCheckConfig(enabled=v)
         if isinstance(v, ToggleCheckConfig):
             return ParamProbeCheckConfig(enabled=v.enabled)
+        return v
+
+    @field_validator("idor", mode="before")
+    @classmethod
+    def coerce_idor(cls, v: object) -> object:
+        if isinstance(v, bool):
+            return IDORConfig(enabled=v)
+        if isinstance(v, ToggleCheckConfig):
+            return IDORConfig(enabled=v.enabled)
+        if isinstance(v, ParamProbeCheckConfig) and not isinstance(v, IDORConfig):
+            return IDORConfig(enabled=v.enabled, parameters=list(v.parameters))
         return v
 
     @field_validator("prober", mode="before")
@@ -689,25 +730,50 @@ class KillChainConfig(StrictModel):
         return value
 
 
-class AuthConfig(StrictModel):
-    """Form-login session bootstrap for crawling (opt-in).
+class AuthIdentityConfig(StrictModel):
+    """Single authenticated identity configuration supporting form, CSRF, JSON, and browser capture.
 
     Credentials support the ${ENV:VAR} substitution performed at config load,
-    so config templates can be committed without embedding secrets. Cookie
-    values obtained at login are never written to observations or reports.
+    so config templates can be committed without embedding secrets. Tokens and
+    cookie values obtained at login remain in RAM only and are never written to
+    observations, reports, or SQLite.
     """
 
     enabled: bool = False
+    mode: Literal["auto", "form", "json"] = "auto"
     login_url: str = ""
+    method: Literal["POST", "PUT", "PATCH"] = "POST"
     username: str = ""
     password: str = ""
     username_field: str = "email"
     password_field: str = "password"
-    extra_fields: dict[str, str] = Field(default_factory=dict)
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+    body_template: str | dict[str, Any] | None = None
+    token_json_path: str | None = None
+    token_response_header: str | None = None
+    token_header_name: str = "Authorization"
+    token_prefix: str = "Bearer "
+    csrf_field: str | None = None
+    csrf_url: str | None = None
+    csrf_header_name: str | None = None
+    storage_keys: list[str] = Field(
+        default_factory=lambda: ["token", "access_token", "jwt", "authToken"]
+    )
     # When set, login success requires this regex against the post-login
-    # response body or final URL. When unset, any received session cookie
-    # counts as success.
+    # response body or final URL. When unset, JSON token/cookie or session
+    # cookies determine success.
     success_regex: str | None = None
+
+    def effective_mode(self) -> Literal["form", "json"]:
+        if self.mode in ("form", "json"):
+            return self.mode
+        if (
+            self.body_template is not None
+            or self.token_json_path is not None
+            or self.token_response_header is not None
+        ):
+            return "json"
+        return "form"
 
     @model_validator(mode="after")
     def validate_auth(self):
@@ -719,8 +785,15 @@ class AuthConfig(StrictModel):
             raise ValueError("auth.username and auth.password are required when auth is enabled")
         if not self.username_field.strip() or not self.password_field.strip():
             raise ValueError("auth field names must be non-empty")
+        for hdr_attr in ("token_header_name", "token_prefix", "csrf_header_name"):
+            val = getattr(self, hdr_attr, None)
+            if val is not None and any(c in val for c in "\r\n\0"):
+                raise ValueError(f"invalid auth.{hdr_attr}: contains CR/LF/NUL")
+        if not self.token_header_name.strip():
+            raise ValueError("auth.token_header_name must be non-empty")
         for key, val in self.extra_fields.items():
-            if any(c in key for c in "\r\n=&") or any(c in val for c in "\r\n"):
+            sval = str(val)
+            if any(c in str(key) for c in "\r\n=&") or any(c in sval for c in "\r\n"):
                 raise ValueError(f"invalid auth.extra_fields entry {key!r}")
         if self.success_regex is not None:
             try:
@@ -728,6 +801,12 @@ class AuthConfig(StrictModel):
             except re.error as exc:
                 raise ValueError(f"invalid auth.success_regex: {exc}") from exc
         return self
+
+
+class AuthConfig(AuthIdentityConfig):
+    """Primary authentication config with optional multi-identity secondary accounts (e.g. account_b)."""
+
+    secondary_accounts: dict[str, AuthIdentityConfig] = Field(default_factory=dict)
 
 
 class CrawlerConfig(StrictModel):
@@ -886,6 +965,7 @@ class AppConfig(StrictModel):
     reporting: ReportingConfig = Field(default_factory=ReportingConfig)
     kill_chain: KillChainConfig = Field(default_factory=KillChainConfig)
     crawler: CrawlerConfig = Field(default_factory=CrawlerConfig)
+    auth: AuthConfig | None = None
     ai: AIConfig = Field(default_factory=AIConfig)
     intel: IntelConfig = Field(default_factory=IntelConfig)
     verification: VerificationConfig = Field(default_factory=VerificationConfig)

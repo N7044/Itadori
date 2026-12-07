@@ -1,0 +1,33 @@
+id: werkzeug-console-exposure
+info:
+  name: Exposed Werkzeug interactive debug console
+  severity: critical
+  description: Flask/Werkzeug interactive Python debugger console is accessible publicly.
+  tags:
+  - debug
+  - rce-surface
+  - exposure
+  references:
+  - CWE-489
+  cwe_id: CWE-489
+phase: delivery
+max_requests: 1
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/console'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Werkzeug
+  - type: word
+    part: body
+    words:
+    - Interactive Console
+    - EVALEX
+    condition: or

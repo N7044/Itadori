@@ -103,6 +103,50 @@ def _find_tokens(resp) -> list[dict]:
     return found
 
 
+def _find_session_tokens(ctx: CheckContext) -> list[dict]:
+    """Pull real JWTs captured from a completed login session for ctx.target.origin."""
+    registry = getattr(ctx, "sessions", None)
+    if registry is None or not hasattr(registry, "session_for"):
+        return []
+    session = registry.session_for(ctx.target.origin)
+    if session is None or not getattr(session, "success", False):
+        return []
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    captured = getattr(session, "captured_token", None) or ""
+    if captured and _JWT_RE.match(captured.encode()):
+        seen.add(captured)
+        auth_headers = getattr(session, "auth_headers", None) or {}
+        hdr_name = next(iter(auth_headers.keys()), "Authorization")
+        src_label = getattr(session, "token_source", None) or "login"
+        found.append(
+            {
+                "token": captured,
+                "source": f"login:{src_label}",
+                "location": ("authorization_header", hdr_name, auth_headers.get(hdr_name, "")),
+            }
+        )
+
+    cookie_hdr = getattr(session, "cookie_header", "") or ""
+    for seg in cookie_hdr.split(";"):
+        part = seg.strip()
+        if "=" not in part:
+            continue
+        cname, cval = part.split("=", 1)
+        cname, cval = cname.strip(), cval.strip()
+        if cname and _JWT_RE.match(cval.encode()) and cval not in seen:
+            seen.add(cval)
+            found.append(
+                {
+                    "token": cval,
+                    "source": f"login_cookie:{cname}",
+                    "location": ("cookie", cname),
+                }
+            )
+    return found
+
+
 class JWTSecurityCheck(Check):
     """JWT exploitability confirmation check.
 
@@ -123,7 +167,13 @@ class JWTSecurityCheck(Check):
         if err is not None:
             return err
 
-        tokens = _find_tokens(baseline)
+        tokens: list[dict] = []
+        seen_digests: set[str] = set()
+        for entry in (*_find_session_tokens(ctx), *_find_tokens(baseline)):
+            dig = hashlib.sha256(entry["token"].encode("utf-8", errors="replace")).hexdigest()
+            if dig not in seen_digests:
+                seen_digests.add(dig)
+                tokens.append(entry)
         if not tokens:
             return CheckResult()
 
@@ -192,19 +242,85 @@ class JWTSecurityCheck(Check):
                     )
 
             # --- Test 2: alg=none replay (only for replayable locations) ---
-            if entry["location"] in ("authorization",) or (
-                isinstance(entry["location"], tuple) and entry["location"][0] == "cookie"
+            loc = entry["location"]
+            if loc in ("authorization",) or (
+                isinstance(loc, tuple) and loc[0] in ("cookie", "authorization_header")
             ):
                 none_header = _b64url_encode(json.dumps({"alg": "none", "typ": "JWT"}).encode())
                 forged = f"{none_header}.{payload_seg}."
 
-                if entry["location"] == "authorization":
+                if loc == "authorization":
+                    orig_headers = [("Authorization", f"Bearer {token}")]
                     replay_headers = [("Authorization", f"Bearer {forged}")]
+                elif isinstance(loc, tuple) and loc[0] == "authorization_header":
+                    hdr_name = loc[1]
+                    orig_val = loc[2] or f"Bearer {token}"
+                    prefix = orig_val[: len(orig_val) - len(token)] if orig_val.endswith(token) else "Bearer "
+                    orig_headers = [(hdr_name, f"{prefix}{token}")]
+                    replay_headers = [(hdr_name, f"{prefix}{forged}")]
                 else:
-                    replay_headers = [("Cookie", f"{entry['location'][1]}={forged}")]
+                    cname = loc[1]
+                    orig_headers = [("Cookie", f"{cname}={token}")]
+                    replay_headers = [("Cookie", f"{cname}={forged}")]
 
                 try:
-                    replay_resp = ctx.transport.request("GET", ctx.target, headers=replay_headers)
+                    anon_resp = ctx.unauthenticated_request("GET", ctx.target, headers=[])
+                    orig_resp = ctx.unauthenticated_request("GET", ctx.target, headers=orig_headers)
+                except Exception as exc:
+                    findings.append(
+                        make_error_finding(
+                            ctx,
+                            check_name=self.name,
+                            reason_code="probe_request_failed",
+                            message=f"alg=none auth control check failed: {exc}",
+                        )
+                    )
+                    continue
+
+                anon_rejected = anon_resp.status_code in (401, 403)
+                orig_accepted = 200 <= orig_resp.status_code < 300
+                if not (anon_rejected and orig_accepted):
+                    obs = Observation(
+                        id=obs_id + "-none",
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        kind="jwt_none_alg_replay",
+                        evidence={
+                            "token_source": entry["source"],
+                            "anon_status": anon_resp.status_code,
+                            "original_token_status": orig_resp.status_code,
+                            "forged_status": None,
+                            "auth_enforced": False,
+                        },
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                    observations.append(obs)
+                    findings.append(
+                        Finding(
+                            id=f"{ctx.run_id}-find-jwtsec-none-{tok_id}",
+                            run_id=ctx.run_id,
+                            check=self.name,
+                            status=FindingStatus.inconclusive,
+                            severity=None,
+                            confidence=Confidence.low,
+                            rationale=(
+                                f"Cannot prove alg=none acceptance on this endpoint: anonymous "
+                                f"request returned HTTP {anon_resp.status_code} (expected 401/403) "
+                                f"and original token returned HTTP {orig_resp.status_code}."
+                            ),
+                            verification_predicate="anon_rejected_401_403 AND original_token_accepted",
+                            observation_ids=[obs.id],
+                            reason_code="none_alg_unauthenticated_endpoint",
+                            timestamp=ctx.current_iso_timestamp,
+                            rule_id="jwt_none_alg_accepted",
+                            target_origin=ctx.target.origin,
+                            stable_key=stable_key,
+                        )
+                    )
+                    continue
+
+                try:
+                    replay_resp = ctx.unauthenticated_request("GET", ctx.target, headers=replay_headers)
                 except Exception as exc:
                     findings.append(
                         make_error_finding(
@@ -216,11 +332,18 @@ class JWTSecurityCheck(Check):
                     )
                     continue
 
+                soft404 = ctx.get_soft404_baseline()
+                is_soft404 = soft404.available and soft404.matches_response(
+                    replay_resp.status_code,
+                    replay_resp.body or b"",
+                    probed_path=ctx.target.path or "/",
+                )
                 same_success = (
-                    replay_resp.status_code == baseline.status_code
-                    and 200 <= baseline.status_code < 300
-                    and abs(len(replay_resp.body or b"") - len(baseline.body or b""))
-                    <= max(100, int(len(baseline.body or b"") * 0.1))
+                    not is_soft404
+                    and replay_resp.status_code == orig_resp.status_code
+                    and 200 <= orig_resp.status_code < 300
+                    and abs(len(replay_resp.body or b"") - len(orig_resp.body or b""))
+                    <= max(100, int(len(orig_resp.body or b"") * 0.1))
                 )
 
                 obs = Observation(
@@ -230,8 +353,10 @@ class JWTSecurityCheck(Check):
                     kind="jwt_none_alg_replay",
                     evidence={
                         "token_source": entry["source"],
-                        "original_status": baseline.status_code,
+                        "anon_status": anon_resp.status_code,
+                        "original_token_status": orig_resp.status_code,
                         "forged_status": replay_resp.status_code,
+                        "auth_enforced": True,
                     },
                     timestamp=ctx.current_iso_timestamp,
                 )
@@ -269,11 +394,13 @@ class JWTSecurityCheck(Check):
                             severity=Severity.critical,
                             confidence=Confidence.high,
                             rationale=(
-                                f"Unsigned (alg=none) JWT replay received the same success-class response "
-                                f"(HTTP {replay_resp.status_code}) as the genuine token: the server accepts "
-                                "unsigned tokens. Claims were not modified. (CWE-347)"
+                                f"Endpoint rejected anonymous requests (HTTP {anon_resp.status_code}) "
+                                f"and accepted the genuine token (HTTP {orig_resp.status_code}), yet "
+                                f"unsigned (alg=none) JWT replay also received HTTP "
+                                f"{replay_resp.status_code}: the server accepts unsigned tokens. "
+                                "Claims were not modified. (CWE-347)"
                             ),
-                            verification_predicate="unsigned_token_accepted == True",
+                            verification_predicate="anon_rejected_401_403 AND original_token_accepted AND unsigned_token_accepted",
                             observation_ids=[obs.id],
                             reason_code="none_alg_accepted",
                             timestamp=ctx.current_iso_timestamp,
@@ -292,9 +419,8 @@ class JWTSecurityCheck(Check):
                             severity=None,
                             confidence=Confidence.low,
                             rationale=(
-                                f"alg=none replay returned HTTP {replay_resp.status_code} vs baseline "
-                                f"{baseline.status_code}; outcome is ambiguous (endpoint may not consume "
-                                "the token on this path)."
+                                f"alg=none replay returned HTTP {replay_resp.status_code} vs original "
+                                f"{orig_resp.status_code}; outcome is ambiguous."
                             ),
                             verification_predicate="unsigned_token_accepted == UNKNOWN",
                             observation_ids=[obs.id],

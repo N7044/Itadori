@@ -1,0 +1,28 @@
+id: symfony-profiler-exposure
+info:
+  name: Exposed Symfony web debug profiler
+  severity: medium
+  description: Symfony Profiler or web debug toolbar endpoint is publicly accessible.
+  tags:
+  - symfony
+  - php
+  - debug
+  references:
+  - CWE-489
+  cwe_id: CWE-489
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/_profiler/'
+  - '{{BaseURL}}/_profiler/latest'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(body, 'Symfony Profiler') or (contains(body, '_wdt') and contains(body,
+      'sf-toolbar'))

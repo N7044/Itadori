@@ -329,3 +329,174 @@ def test_runner_no_enrichment_by_default(tmp_path: Path):
     config, transport = _runner_config(tmp_path, intel_enabled=False)
     report = run_scan(config, transport=transport)
     assert report.enrichment is None
+
+
+def test_promote_tech_exposures_exact_cpe_top5_and_candidate_only(tmp_path: Path):
+    """Item 2.4: Exact CPE+version promotes 1 candidate finding with top-5 CVEs ranked KEV > EPSS > CVSS."""
+    from challenger.intel.enrich import promote_tech_exposures_to_findings
+    from challenger.intel.models import CVERecord, IntelReport, TechExposure
+
+    report = ScanReport(
+        run_id="run-promo",
+        started_at="2026-11-30T00:00:00Z",
+        finished_at="2026-11-30T00:00:01Z",
+        targets_scanned=["https://lab.test/"],
+        observations=[
+            Observation(
+                id="obs-fp-1",
+                run_id="run-promo",
+                check="fingerprint_tech",
+                kind="technology_fingerprint",
+                timestamp="2026-11-30T00:00:00Z",
+                target_url="https://lab.test/",
+                evidence={
+                    "detected_technologies": ["Nginx", "Apache HTTP Server", "ObscureTech"],
+                    "categories": {
+                        "web_servers": ["Nginx (nginx/1.18.0)", "Apache HTTP Server"],
+                        "frameworks_runtimes": ["ObscureTech 2.0"],
+                    },
+                },
+            )
+        ],
+        findings=[],
+        unsupported_checks=[],
+        policy_blocks=[],
+        audit_events=[],
+        limitations=[],
+        config_summary={},
+    )
+
+    cves = [
+        CVERecord(cve_id="CVE-2020-0001", cvss_score=9.8, epss_score=0.10, in_kev=False),
+        CVERecord(cve_id="CVE-2020-0002", cvss_score=5.0, epss_score=0.95, in_kev=False),
+        CVERecord(cve_id="CVE-2020-0003", cvss_score=6.5, epss_score=0.20, in_kev=True),
+        CVERecord(cve_id="CVE-2020-0004", cvss_score=7.5, epss_score=0.50, in_kev=False),
+        CVERecord(cve_id="CVE-2020-0005", cvss_score=8.0, epss_score=0.50, in_kev=False),
+        CVERecord(cve_id="CVE-2020-0006", cvss_score=9.0, epss_score=0.05, in_kev=False),
+        CVERecord(cve_id="CVE-2020-0007", cvss_score=4.0, epss_score=0.01, in_kev=False),
+    ]
+    intel = IntelReport(
+        generated_at="2026-11-30T00:00:00Z",
+        tech_exposures=[
+            # Exact CPE + version -> SHOULD promote 1 candidate finding (top 5 ranked)
+            TechExposure(
+                tech_name="Nginx (nginx/1.18.0)",
+                version="1.18.0",
+                cpe="cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*",
+                match_method="cpe",
+                cves=cves,
+            ),
+            # Wildcard versionless CPE -> must stay in enrichment only
+            TechExposure(
+                tech_name="Apache HTTP Server",
+                version=None,
+                cpe="cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*",
+                match_method="cpe",
+                cves=[CVERecord(cve_id="CVE-2021-9999", cvss_score=9.8, in_kev=True)],
+            ),
+            # Keyword-only match -> must stay in enrichment only
+            TechExposure(
+                tech_name="ObscureTech 2.0",
+                version="2.0",
+                cpe=None,
+                match_method="keyword",
+                cves=[CVERecord(cve_id="CVE-2022-8888", cvss_score=9.8, in_kev=True)],
+            ),
+        ],
+    )
+
+    promoted = promote_tech_exposures_to_findings(report, intel)
+    assert len(promoted) == 1
+    f = promoted[0]
+    assert f.status == FindingStatus.candidate
+    assert f.reason_code == "known_vulnerable_version_candidate"
+    assert f.auth_context == "unauthenticated"
+    assert "inferred" in f.rationale.lower()
+    assert "backported" in f.rationale.lower()
+    assert "spoofed" in f.rationale.lower()
+    assert "high priority" in f.rationale.lower()
+
+    # Exact top 5 order: KEV first (0003), then EPSS (0002=0.95, 0005=0.50/cvss 8.0, 0004=0.50/cvss 7.5, 0001=0.10)
+    assert "CVE-2020-0003" in f.rationale
+    assert "CVE-2020-0002" in f.rationale
+    assert "CVE-2020-0005" in f.rationale
+    assert "CVE-2020-0004" in f.rationale
+    assert "CVE-2020-0001" in f.rationale
+    assert "CVE-2020-0006" not in f.rationale
+    assert "CVE-2020-0007" not in f.rationale
+    assert f.rationale.index("CVE-2020-0003") < f.rationale.index("CVE-2020-0002") < f.rationale.index("CVE-2020-0005")
+    assert "CVE-2021-9999" not in f.rationale
+    assert "CVE-2022-8888" not in f.rationale
+
+
+def test_runner_intel_offline_promotes_candidate_finding_from_cache(tmp_path: Path):
+    """Item 2.4 offline scan: cached CPE/KEV/EPSS becomes candidate finding; unversioned target yields zero."""
+    from unittest.mock import MagicMock
+    from challenger.config import (
+        AppConfig,
+        AuthorizationConfig,
+        ChecksConfig,
+        FingerprintTechConfig,
+        IntelConfig,
+        ScopeConfig,
+        ToggleCheckConfig,
+    )
+    from challenger.net.transport import NetworkResponse, PinnedTransport
+    from challenger.runner import run_scan
+
+    cache = IntelCache(tmp_path / "intel-cache", ttl_hours=24.0)
+    cpe = "cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"
+    cache.put(
+        f"nvd:cpe:{cpe}",
+        [
+            {
+                "cve_id": "CVE-2021-23017",
+                "description": "DNS resolver off-by-one",
+                "cvss_score": 7.7,
+                "cvss_severity": "HIGH",
+                "cwe_ids": ["CWE-193"],
+                "published": "2021-06-01",
+                "references": [],
+            }
+        ],
+    )
+    cache.put("kev:catalog", {"CVE-2021-23017": {"due_date": "2021-11-03"}})
+    cache.put("epss:CVE-2021-23017", {"CVE-2021-23017": {"epss_score": 0.91, "epss_percentile": 0.99}})
+
+    def _run_with_server_header(headers):
+        cfg = AppConfig(
+            authorization=AuthorizationConfig(acknowledged=True),
+            scope=ScopeConfig(allowed_hosts=["lab.test"], allowed_schemes=["https"], allowed_ports_by_scheme={"https": [443]}),
+            checks=ChecksConfig(
+                cookies=ToggleCheckConfig(enabled=False),
+                cors=ToggleCheckConfig(enabled=False),
+                tls_certificate=ToggleCheckConfig(enabled=False),
+                fingerprint_tech=FingerprintTechConfig(enabled=True),
+            ),
+            intel=IntelConfig(enabled=True, offline=True, cache_dir=str(tmp_path / "intel-cache")),
+            targets=["https://lab.test/"],
+        )
+        t = MagicMock(spec=PinnedTransport)
+        t.audit_log = MagicMock(events=[])
+        t.ssl_context_factory = None
+        t.request.return_value = NetworkResponse(
+            status_code=200,
+            headers=headers,
+            body=b"<html><body><div id='root'>SPA</div></body></html>",
+            final_url="https://lab.test/",
+        )
+        return run_scan(cfg, transport=t)
+
+    # Positive: Server: nginx/1.18.0 promotes cached CVE as candidate
+    rep_pos = _run_with_server_header([("Content-Type", "text/html"), ("Server", "nginx/1.18.0")])
+    cands = [f for f in rep_pos.findings if f.reason_code == "known_vulnerable_version_candidate"]
+    assert len(cands) == 1
+    assert cands[0].status == FindingStatus.candidate
+    assert "CVE-2021-23017" in cands[0].rationale
+    assert "backported or spoofed" in cands[0].rationale.lower()
+    assert rep_pos.kill_chain["phases"]["reconnaissance"]["findings"]["candidate"] == 1
+
+    # Negative (catch-all without versioned Server header): zero candidate CVE findings
+    rep_neg = _run_with_server_header([("Content-Type", "text/html")])
+    assert [f for f in rep_neg.findings if f.reason_code == "known_vulnerable_version_candidate"] == []
+

@@ -290,68 +290,21 @@ def audit_manifest(facts: ManifestFacts) -> list[dict]:
 
 # ---------------------------------------------------------------- lens 3: endpoints
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>)\\]{4,}", re.IGNORECASE)
-_IP_RE = re.compile(r"\b(?!(?:0|127|255)\.)\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b")
-_PRIVATE_IP_RE = re.compile(r"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)")
-# version-number shapes (x.y.0.0) masquerade as IPs in string tables
-_VERSION_LIKE_IP_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.0\.0(?::\d+)?$")
-
-_MAX_ENDPOINTS = 300
-
-# XML-namespace / schema hosts bundled libs embed as constants — never real
-# backend endpoints; keeping them out kills the classic apkleaks noise class.
-_BENIGN_ENDPOINT_HOSTS = {
-    "schema.org", "w3.org", "www.w3.org", "schemas.android.com",
-    "schemas.microsoft.com", "ns.adobe.com", "purl.org", "apache.org",
-    "www.apache.org", "localhost", "example.com", "example.org",
-    "android.com", "www.android.com", "opensource.google.com",
-    "googleapis.com", "www.googleapis.com", "gooogle.com",
-}
-
-
-def _endpoint_host(url: str) -> str:
-    from urllib.parse import urlsplit
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+from challenger.shared.endpoints import (
+    APK_BENIGN_HOSTS as _BENIGN_ENDPOINT_HOSTS,
+    extract_endpoints as _shared_extract_endpoints,
+)
 
 
 def extract_endpoints(corpus: list[SourceFile]) -> tuple[list[dict], list[str]]:
     """Hardcoded URLs/hosts from DEX strings. Returns (findings, inventory)."""
-    urls: set[str] = set()
-    ips: set[str] = set()
-    for f in corpus:
-        for m in _URL_RE.finditer(f.text):
-            url = m.group(0).rstrip(".,;:!?]\"'")
-            host = _endpoint_host(url)
-            if len(url) < 200 and host and host not in _BENIGN_ENDPOINT_HOSTS:
-                urls.add(url)
-            if len(urls) >= _MAX_ENDPOINTS:
-                break
-        for m in _IP_RE.finditer(f.text):
-            ip = m.group(0)
-            if not _PRIVATE_IP_RE.match(ip) and not _VERSION_LIKE_IP_RE.match(ip):
-                ips.add(ip)
-
-    findings: list[dict] = []
-    cleartext = sorted(u for u in urls if u.lower().startswith("http://"))
-    for url in cleartext[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "apk.endpoint.cleartext-http",
-            "severity": "low", "confidence": "high",
-            "description": "Hardcoded cleartext HTTP endpoint — traffic interceptable (CWE-319)",
-            "file": "dex-strings", "line": 0, "excerpt": url[:240],
-        })
-    for ip in sorted(ips)[:50]:
-        findings.append({
-            "kind": "endpoint", "rule": "apk.endpoint.hardcoded-ip",
-            "severity": "low", "confidence": "medium",
-            "description": "Hardcoded IP address in DEX strings — possible pinned backend/C2 (CWE-798)",
-            "file": "dex-strings", "line": 0, "excerpt": ip,
-        })
-    inventory = sorted(urls) + sorted(ips)
-    return findings, inventory[:_MAX_ENDPOINTS]
+    return _shared_extract_endpoints(
+        corpus,
+        rule_prefix="apk",
+        file_label="dex-strings",
+        ip_description="Hardcoded IP address in DEX strings — possible pinned backend/C2 (CWE-798)",
+        benign_hosts=_BENIGN_ENDPOINT_HOSTS,
+    )
 
 
 # ---------------------------------------------------------------- lens 4: api sinks
@@ -441,7 +394,15 @@ def scan_api_sinks(corpus: list[SourceFile]) -> list[dict]:
 
 # ---------------------------------------------------------------- report
 
-_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+from challenger.shared.reports import (
+    SEV_ORDER as _SEV_ORDER,
+    format_severity_counts as _format_sev_counts,
+    render_endpoints_section as _render_endpoints_section,
+    render_findings_table as _render_findings_table,
+    severity_summary_bullet as _sev_bullet,
+    tally_findings as _tally_findings,
+    write_weapon_reports as _write_weapon_reports,
+)
 
 
 def build_report(*, target: str, facts: ManifestFacts, stats: dict,
@@ -449,13 +410,10 @@ def build_report(*, target: str, facts: ManifestFacts, stats: dict,
                  secret_findings: list[dict], endpoint_findings: list[dict],
                  endpoints: list[str], sink_findings: list[dict]) -> dict:
     findings = manifest_findings + secret_findings + endpoint_findings + sink_findings
-    findings.sort(key=lambda f: (_SEV_ORDER.get(f["severity"], 9),
-                                 f.get("file", ""), f.get("rule", "")))
-    by_sev: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    for f in findings:
-        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
-        by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
+    by_sev, by_kind = _tally_findings(
+        findings,
+        sort_key=lambda f: (_SEV_ORDER.get(f["severity"], 9), f.get("file", ""), f.get("rule", "")),
+    )
     return {
         "tool": TOOL,
         "target": target,
@@ -488,48 +446,29 @@ def render_markdown(report: dict) -> str:
         f"dex files: {report['stats']['dex_files']} · "
         f"dex strings: {report['stats']['dex_strings']:,} · "
         f"duration: {report['stats']['duration_seconds']}s",
-        f"- findings by severity: "
-        + ", ".join(f"{k}={v}" for k, v in sorted(report["counts_by_severity"].items(),
-                                                 key=lambda kv: _SEV_ORDER.get(kv[0], 9)))
-        if report["counts_by_severity"] else "- findings: none",
+        _sev_bullet(report["counts_by_severity"]),
         "",
         "> Static APK findings are candidates for review, not confirmed exploits.",
         "",
     ]
-    if report["findings"]:
-        lines += ["| severity | kind | rule | detail |",
-                  "|---|---|---|---|"]
-        for f in report["findings"]:
-            loc = f["file"] + (f":{f['line']}" if f.get("line") else "")
-            detail = f"{f['description']} — `{f['excerpt']}`" if f.get("excerpt") else f["description"]
-            lines.append(f"| {f['severity']} | {f['kind']} | {f['rule']} | {loc}: {detail} |")
-    else:
-        lines.append("No findings.")
-    if report.get("endpoints"):
-        lines += ["", f"## Hardcoded endpoints ({len(report['endpoints'])})", ""]
-        lines += [f"- `{e}`" for e in report["endpoints"][:100]]
+    lines += _render_findings_table(report["findings"], include_kind=True, include_location=True)
+    lines += _render_endpoints_section(report.get("endpoints"))
     lines.append("")
     return "\n".join(lines)
 
 
 def write_reports(report: dict, out_dir: Path) -> dict[str, str]:
-    import json as _json
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / report["report_id"]
-    paths = {}
-    (p := base.with_suffix(".json")).write_text(_json.dumps(report, indent=2), encoding="utf-8")
-    paths["json"] = str(p)
-    (p := base.with_suffix(".md")).write_text(render_markdown(report), encoding="utf-8")
-    paths["markdown"] = str(p)
-    (p := base.with_suffix(".txt")).write_text(
-        f"apk scan {report['report_id']} — {report['target']}\n"
-        f"app {report['app']['package']} v{report['app']['version_name']} · "
-        f"findings {len(report['findings'])} "
-        f"({', '.join(f'{k}:{v}' for k, v in report['counts_by_severity'].items()) or 'clean'})\n",
-        encoding="utf-8")
-    paths["txt"] = str(p)
-    return paths
+    sev_txt = _format_sev_counts(report["counts_by_severity"], sep=":", sort=False) or "clean"
+    return _write_weapon_reports(
+        report,
+        out_dir,
+        render_markdown=render_markdown,
+        txt_summary=(
+            f"apk scan {report['report_id']} — {report['target']}\n"
+            f"app {report['app']['package']} v{report['app']['version_name']} · "
+            f"findings {len(report['findings'])} ({sev_txt})\n"
+        ),
+    )
 
 
 # ---------------------------------------------------------------- orchestrate

@@ -24,6 +24,12 @@ class StubTransport:
         q = target.query or ""
         if self.mode == "error" and q.endswith("%27"):
             return _resp(b"XPathException: Invalid expression near '''", 500)
+        if self.mode == "generic_error" and q.endswith("%27"):
+            return _resp(b"ValidationError: invalid expression syntax", 400)
+        if self.mode == "always_error":
+            if "alice" not in q:
+                return _resp(b"XPathException: evaluation failed", 500)
+            return _resp(BASE_BODY, 200)
         if self.mode == "boolean":
             if "%27+or+%271%27%3D%271" in q:
                 return _resp(BASE_BODY, 200)  # true probe matches baseline
@@ -79,13 +85,27 @@ def test_authorization_required():
     assert res.findings[0].reason_code == "authorization_required"
 
 
-def test_confirmed_on_error_signature():
+def test_parser_error_alone_is_candidate_not_confirmed():
     res = XPathInjectionCheck().run(_ctx(_cfg(), StubTransport("error")))
     f = next(f for f in res.findings if f.rule_id == "xpath_error_injection")
-    assert f.status == FindingStatus.confirmed
-    assert f.severity.value == "high"
+    assert f.status == FindingStatus.candidate
+    assert f.severity is None
     assert f.reason_code == "xpath_error_signature"
     assert "CWE-643" in f.references
+
+
+def test_generic_invalid_expression_is_rejected():
+    res = XPathInjectionCheck().run(_ctx(_cfg(), StubTransport("generic_error")))
+    f = next(f for f in res.findings if f.rule_id == "xpath_error_injection")
+    assert f.status == FindingStatus.rejected
+    assert f.severity is None
+
+
+def test_xpath_refute_gate_downgrades_when_neutral_triggers_error():
+    res = XPathInjectionCheck().run(_ctx(_cfg(), StubTransport("always_error")))
+    f = next(f for f in res.findings if f.rule_id == "xpath_error_injection")
+    assert f.status == FindingStatus.rejected
+    assert f.severity is None
 
 
 def test_confirmed_on_boolean_differential():

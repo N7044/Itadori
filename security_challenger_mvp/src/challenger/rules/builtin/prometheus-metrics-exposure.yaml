@@ -1,0 +1,32 @@
+id: prometheus-metrics-exposure
+info:
+  name: Exposed Prometheus metrics endpoint
+  severity: medium
+  description: Prometheus exposition text metrics are publicly readable, revealing
+    internal service telemetry and routes.
+  tags:
+  - metrics
+  - prometheus
+  - exposure
+  references:
+  - CWE-200
+  cwe_id: CWE-200
+phase: delivery
+max_requests: 2
+requests:
+- method: GET
+  paths:
+  - '{{BaseURL}}/metrics'
+  - '{{BaseURL}}/metrics.txt'
+  matchers_condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - (?m)^# (HELP|TYPE) [a-zA-Z_:][a-zA-Z0-9_:]*
+  - type: dsl
+    dsl:
+    - not contains(tolower(body), '<html')

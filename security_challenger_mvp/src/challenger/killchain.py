@@ -64,6 +64,7 @@ CHECK_PHASES: dict[str, KillChainPhase] = {
     "csrf": KillChainPhase.delivery,
     "session_security": KillChainPhase.delivery,
     "grpc_security": KillChainPhase.delivery,
+    "websocket_injection": KillChainPhase.delivery,
     # Exploitation confirmation: controlled proof that a weakness is real.
     "xss": KillChainPhase.exploitation_confirmation,
     "sqli": KillChainPhase.exploitation_confirmation,
@@ -80,7 +81,6 @@ CHECK_PHASES: dict[str, KillChainPhase] = {
     "multi_account_idor": KillChainPhase.exploitation_confirmation,
     "cloud_config": KillChainPhase.exploitation_confirmation,
     "llm_security": KillChainPhase.exploitation_confirmation,
-    "websocket_injection": KillChainPhase.exploitation_confirmation,
     "iast_correlation": KillChainPhase.exploitation_confirmation,
     "request_smuggling": KillChainPhase.exploitation_confirmation,
     "race_condition": KillChainPhase.exploitation_confirmation,

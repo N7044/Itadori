@@ -28,13 +28,20 @@ import uuid
 
 from challenger.checks.base import Check, CheckContext, CheckResult, make_error_finding
 from challenger.checks.injection_common import (
-    candidate_params,
     get_baseline_response,
     injection_gates,
+    iter_probe_points,
+    send_probe,
+)
+from challenger.checks.probe_helpers import (
+    get_point_baseline,
+    is_root_query_point,
+    refute_point,
+    slug_for_point,
 )
 from challenger.models import Confidence, Finding, FindingStatus, Observation, Severity
-from challenger.net.transport import Target
-from challenger.verification.refute import apply_outcome, refute_gate
+from challenger.net.transport import NetworkResponse, Target
+from challenger.verification.refute import apply_outcome
 
 _MARKER_HEADER = "x-challenger-crlf"
 
@@ -45,6 +52,12 @@ _PAYLOADS: list[tuple[str, str]] = [
     ("encoded_crlf", "%0d%0aX-Challenger-CRLF: {token}"),
     ("encoded_crlf_upper", "%0D%0AX-Challenger-CRLF: {token}"),
     ("double_encoded_crlf", "%250d%250aX-Challenger-CRLF: {token}"),
+    ("encoded_crlf_sp", "%0d%0aX-Challenger-CRLF:%20{token}"),
+    ("encoded_crlf_upper_sp", "%0D%0AX-Challenger-CRLF:%20{token}"),
+]
+_BODY_PAYLOADS: list[tuple[str, str]] = [
+    ("raw_crlf", "challenger\r\nX-Challenger-CRLF: {token}"),
+    ("encoded_crlf", "%0d%0aX-Challenger-CRLF:%20{token}"),
 ]
 
 
@@ -98,8 +111,12 @@ class CRLFInjectionCheck(Check):
         if gated is not None:
             return gated
 
-        params = candidate_params(ctx, getattr(cfg, "parameters", None))
-        if not params:
+        points = iter_probe_points(
+            ctx,
+            getattr(cfg, "parameters", None),
+            include_locations=("query", "json", "form", "multipart"),
+        )
+        if not points:
             return CheckResult()
 
         baseline, err = get_baseline_response(ctx, self.name)
@@ -108,23 +125,72 @@ class CRLFInjectionCheck(Check):
 
         observations: list[Observation] = []
         findings: list[Finding] = []
+        baseline_cache: dict[tuple[str, str, str], NetworkResponse] = {}
 
-        for param in params:
+        for endpoint, location, param in points:
+            ep_base, base_exc = get_point_baseline(
+                ctx, endpoint, location, param, baseline, baseline_cache
+            )
+            tag, skey_suffix, target_url = slug_for_point(ctx, endpoint, location, param)
+            extra_finding_kwargs: dict = {"target_url": target_url} if target_url else {}
+            if ep_base is None:
+                err_obs = Observation(
+                    id=f"{ctx.run_id}-obs-crlf-{tag}-{uuid.uuid4().hex[:6]}",
+                    run_id=ctx.run_id,
+                    check=self.name,
+                    kind="crlf_probe_error",
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                        "error": str(base_exc),
+                    },
+                    timestamp=ctx.current_iso_timestamp,
+                )
+                observations.append(err_obs)
+                findings.append(
+                    make_error_finding(
+                        ctx,
+                        check_name=self.name,
+                        reason_code="probe_request_failed",
+                        message=f"CRLF baseline for {location} parameter '{param}' failed: {base_exc}",
+                        observation_ids=[err_obs.id],
+                    )
+                )
+                continue
+
             token = uuid.uuid4().hex[:10]
             hit_family: str | None = None
+            probe_failed = False
+            payload_list = _PAYLOADS if location == "query" else _BODY_PAYLOADS
 
-            for family, template in _PAYLOADS:
+            for family, template in payload_list:
                 payload = template.format(token=token)
-                probe_target = _build_raw_probe_target(ctx, param, payload)
                 try:
-                    probe_resp = ctx.transport.request("GET", probe_target)
+                    if is_root_query_point(ctx, endpoint, location):
+                        probe_target = _build_raw_probe_target(ctx, param, payload)
+                        probe_resp = ctx.transport.request("GET", probe_target)
+                    else:
+                        probe_resp = send_probe(
+                            ctx,
+                            endpoint,
+                            location,
+                            param,
+                            payload,
+                            raw_query=(location == "query"),
+                        )
                 except Exception as exc:
                     err_obs = Observation(
-                        id=f"{ctx.run_id}-obs-crlf-{param}-{uuid.uuid4().hex[:6]}",
+                        id=f"{ctx.run_id}-obs-crlf-{tag}-{uuid.uuid4().hex[:6]}",
                         run_id=ctx.run_id,
                         check=self.name,
                         kind="crlf_probe_error",
-                        evidence={"parameter": param, "error": str(exc)},
+                        evidence={
+                            "parameter": param,
+                            "location": location,
+                            "endpoint": endpoint.url,
+                            "error": str(exc),
+                        },
                         timestamp=ctx.current_iso_timestamp,
                     )
                     observations.append(err_obs)
@@ -133,21 +199,25 @@ class CRLFInjectionCheck(Check):
                             ctx,
                             check_name=self.name,
                             reason_code="probe_request_failed",
-                            message=f"CRLF probe for parameter '{param}' failed: {exc}",
+                            message=f"CRLF probe for {location} parameter '{param}' failed: {exc}",
                             observation_ids=[err_obs.id],
                         )
                     )
+                    probe_failed = True
                     break
 
                 if _header_carries_token(probe_resp, token) and not _header_carries_token(
-                    baseline, token
+                    ep_base, token
                 ):
                     hit_family = family
                     break
 
-            obs_id = f"{ctx.run_id}-obs-crlf-{param}-{uuid.uuid4().hex[:6]}"
-            finding_id = f"{ctx.run_id}-find-crlf-{param}"
-            stable_key = f"crlf_{param}"
+            if probe_failed and hit_family is None:
+                continue
+
+            obs_id = f"{ctx.run_id}-obs-crlf-{tag}-{uuid.uuid4().hex[:6]}"
+            finding_id = f"{ctx.run_id}-find-crlf-{tag}"
+            stable_key = f"crlf_{skey_suffix}"
 
             if hit_family is not None:
                 obs = Observation(
@@ -157,6 +227,8 @@ class CRLFInjectionCheck(Check):
                     kind="crlf_header_injected",
                     evidence={
                         "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
                         "payload_family": hit_family,
                         "injected_header": "X-Challenger-CRLF",
                     },
@@ -168,16 +240,25 @@ class CRLFInjectionCheck(Check):
                 severity = Severity.medium
                 reason_code = "crlf_header_injected"
                 rationale = (
-                    f"CRLF sequence in parameter '{param}' (family: {hit_family}) split the "
+                    f"CRLF sequence in {location} parameter '{param}' (family: {hit_family}) split the "
                     "HTTP response: a new attacker-controlled header appeared in the probe "
                     "response and not in baseline. Only an inert marker header was injected. (CWE-113)"
                 )
-                outcome = refute_gate(
+                outcome, benign_reproduced = refute_point(
                     ctx,
-                    param=param,
-                    signal_fn=lambda r: _header_carries_token(r, token),
+                    endpoint,
+                    location,
+                    param,
+                    signal_fn=lambda r, tok=token: _header_carries_token(r, tok),
                 )
-                if outcome is not None:
+                if benign_reproduced:
+                    status = FindingStatus.rejected
+                    severity = None
+                    reason_code = "crlf_benign_reproduced"
+                    rationale = (
+                        f"Header marker reproduced on benign control input for {location} parameter '{param}'; CRLF refuted."
+                    )
+                elif outcome is not None:
                     obs.evidence["refute_votes"] = [
                         {"name": v.name, "reproduced_signal": v.reproduced_signal, "detail": v.detail}
                         for v in outcome.votes
@@ -202,6 +283,7 @@ class CRLFInjectionCheck(Check):
                         rule_id="crlf_header_injection",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
             else:
@@ -210,7 +292,11 @@ class CRLFInjectionCheck(Check):
                     run_id=ctx.run_id,
                     check=self.name,
                     kind="crlf_no_injection",
-                    evidence={"parameter": param},
+                    evidence={
+                        "parameter": param,
+                        "location": location,
+                        "endpoint": endpoint.url,
+                    },
                     timestamp=ctx.current_iso_timestamp,
                 )
                 observations.append(obs)
@@ -223,7 +309,7 @@ class CRLFInjectionCheck(Check):
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            f"No CRLF response splitting observed for parameter '{param}' across all "
+                            f"No CRLF response splitting observed for {location} parameter '{param}' across all "
                             "payload families; this does not show the parameter is safe."
                         ),
                         verification_predicate="injected_header_present_in_probe_and_absent_in_baseline == False",
@@ -233,6 +319,7 @@ class CRLFInjectionCheck(Check):
                         rule_id="crlf_header_injection",
                         target_origin=ctx.target.origin,
                         stable_key=stable_key,
+                        **extra_finding_kwargs,
                     )
                 )
 

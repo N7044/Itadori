@@ -106,3 +106,28 @@ def test_delay_cap_validation():
 
     with pytest.raises(ValueError, match="timing_delay_seconds"):
         SQLiCheckConfig(enabled=True, timing_probe_enabled=True, timing_delay_seconds=30.0)
+
+
+def test_confirmed_on_sqlite_randomblob_delay():
+    class SQLiteTimingTransport:
+        def request(self, method, target, *, headers=None, body=None, follow_redirects=False):
+            q = target.query or ""
+            is_delay = "RANDOMBLOB" in q
+            return NetworkResponse(
+                status_code=200,
+                headers=[("Content-Type", "text/html")],
+                body=b"<html>results</html>",
+                final_url="https://lab.test/",
+                elapsed_ms=2500.0 if is_delay else 40.0,
+            )
+
+        def inspect_tls(self, target):
+            return None
+
+    cfg = _cfg(timing_probe_enabled=True)
+    res = SQLiErrorBasedCheck().run(_ctx(cfg, SQLiteTimingTransport()))
+    tf = next(f for f in res.findings if f.rule_id == "sqli_time_based")
+    assert tf.status == FindingStatus.confirmed
+    assert tf.severity.value == "high"
+    obs = next(o for o in res.observations if o.kind == "sqli_time_differential")
+    assert obs.evidence["db_family"] == "sqlite"

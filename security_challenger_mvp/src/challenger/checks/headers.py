@@ -7,6 +7,31 @@ from challenger.models import Confidence, Finding, FindingStatus, Observation, S
 MIN_HSTS_MAX_AGE = 15_552_000  # 180 days
 
 
+def _weak_csp_reasons(raw_csp: str) -> list[str]:
+    """Identify weak CSP directives/sources (wildcard, unsafe-inline, unsafe-eval, data:/http:)."""
+    reasons: list[str] = []
+    watched = {"default-src", "script-src", "script-src-elem"}
+    for part in (raw_csp or "").split(";"):
+        tokens = [t.strip().lower() for t in part.strip().split() if t.strip()]
+        if not tokens:
+            continue
+        directive = tokens[0]
+        if directive not in watched:
+            continue
+        sources = tokens[1:]
+        has_strict = "'strict-dynamic'" in sources
+        for tok in sources:
+            if tok == "*":
+                reasons.append(f"{directive}:*")
+            elif tok == "'unsafe-inline'" and not has_strict:
+                reasons.append(f"{directive}:'unsafe-inline'")
+            elif tok == "'unsafe-eval'":
+                reasons.append(f"{directive}:'unsafe-eval'")
+            elif tok in ("data:", "http:"):
+                reasons.append(f"{directive}:{tok}")
+    return list(dict.fromkeys(reasons))
+
+
 class HeadersCheck:
     """Evaluates security headers against baseline defense recommendations."""
 
@@ -65,12 +90,19 @@ class HeadersCheck:
         csp_headers = ctx.response.get_all("Content-Security-Policy")
         csp_count = len(csp_headers)
         csp_sanitized = [sanitize_val(v) for v in csp_headers]
+        weak_csp = (
+            _weak_csp_reasons(csp_headers[0])
+            if csp_count > 0 and len(set(v.strip().lower() for v in csp_headers)) == 1
+            else []
+        )
 
         obs_csp_evidence: dict[str, Any] = {
             "header": "Content-Security-Policy",
             "count": csp_count,
             "values": csp_sanitized,
         }
+        if weak_csp:
+            obs_csp_evidence["weak_directives"] = weak_csp
         if non_200_note:
             obs_csp_evidence["status_note"] = non_200_note
 
@@ -114,12 +146,25 @@ class HeadersCheck:
                 )
             )
         else:
-            result.findings.append(
-                cand_csp.transition(
-                    FindingStatus.rejected,
-                    rationale="Configuration finding: Content-Security-Policy header is present",
+            if weak_csp and "content-security-policy" not in accepted_absent and not non_200_note:
+                result.findings.append(
+                    cand_csp.transition(
+                        FindingStatus.confirmed,
+                        severity=Severity.low,
+                        rationale=(
+                            "Configuration finding: Content-Security-Policy header is present but "
+                            f"contains weak directive value(s): {', '.join(weak_csp)}"
+                        ),
+                        reason_code="weak_csp",
+                    )
                 )
-            )
+            else:
+                result.findings.append(
+                    cand_csp.transition(
+                        FindingStatus.rejected,
+                        rationale="Configuration finding: Content-Security-Policy header is present",
+                    )
+                )
 
         # -------------------------------------------------------------
         # Rule 2: Strict-Transport-Security (HSTS)

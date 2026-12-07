@@ -52,6 +52,7 @@ class RequestSmugglingCheck:
 
         timeout = float(getattr(cfg, "timeout_seconds", 6.0))
         threshold = float(getattr(cfg, "delay_threshold_seconds", 3.0))
+        repetitions = max(2, int(getattr(cfg, "repetitions", 2)))
         use_tls = ctx.target.scheme == "https"
         port = ctx.target.port or (443 if use_tls else 80)
         path = ctx.target.path or "/"
@@ -83,7 +84,7 @@ class RequestSmugglingCheck:
                 ]
             )
 
-        obs = self._probe(ctx, pinned_ip, port, use_tls, path, timeout, threshold)
+        obs = self._probe(ctx, pinned_ip, port, use_tls, path, timeout, threshold, repetitions)
         findings = self._verdict(ctx, obs, threshold)
         return CheckResult(observations=[obs], findings=findings)
 
@@ -96,10 +97,12 @@ class RequestSmugglingCheck:
         request: bytes,
         timeout: float,
     ) -> RawResponse:
+        ssl_factory = getattr(ctx.transport, "ssl_context_factory", None)
+        ssl_context = ssl_factory() if callable(ssl_factory) else getattr(ctx.transport, "ssl_context", None)
         try:
             sock = open_raw_socket(
                 host=ctx.target.hostname, ip=ip, port=port,
-                use_tls=use_tls, timeout=timeout,
+                use_tls=use_tls, timeout=timeout, ssl_context=ssl_context,
             )
         except (ConnectionError, OSError, TimeoutError) as exc:
             return RawResponse(
@@ -123,6 +126,7 @@ class RequestSmugglingCheck:
         path: str,
         timeout: float,
         threshold: float,
+        repetitions: int = 2,
     ) -> Observation:
         # Baseline: ordinary well-formed POST.
         baseline_req = build_http_request(
@@ -134,7 +138,6 @@ class RequestSmugglingCheck:
             ],
             body=b"a=1",
         )
-        baseline = self._send(ctx, ip, port, use_tls, baseline_req, timeout)
 
         # CL.TE hang probe: CL covers a complete chunked message.
         clte_body = b"1\r\nZ\r\n"
@@ -148,7 +151,6 @@ class RequestSmugglingCheck:
             ],
             body=clte_body,
         )
-        clte = self._send(ctx, ip, port, use_tls, clte_req, timeout)
 
         # TE.CL hang probe: de-chunked body (5 bytes) shorter than CL (15).
         tecl_body = b"5\r\nABCDE\r\n0\r\n\r\n"
@@ -162,7 +164,25 @@ class RequestSmugglingCheck:
             ],
             body=tecl_body,
         )
-        tecl = self._send(ctx, ip, port, use_tls, tecl_req, timeout)
+
+        rounds: list[dict] = []
+        for idx in range(repetitions):
+            base_clte = _resp_dict(self._send(ctx, ip, port, use_tls, baseline_req, timeout))
+            clte = _resp_dict(self._send(ctx, ip, port, use_tls, clte_req, timeout))
+            base_tecl = _resp_dict(self._send(ctx, ip, port, use_tls, baseline_req, timeout))
+            tecl = _resp_dict(self._send(ctx, ip, port, use_tls, tecl_req, timeout))
+            rounds.append({
+                "round": idx + 1,
+                "baseline_clte": base_clte,
+                "clte": clte,
+                "baseline_tecl": base_tecl,
+                "tecl": tecl,
+                "clte_hang": _hangs(clte, base_clte, threshold),
+                "tecl_hang": _hangs(tecl, base_tecl, threshold),
+            })
+
+        clte_hang_count = sum(1 for r in rounds if r["clte_hang"])
+        tecl_hang_count = sum(1 for r in rounds if r["tecl_hang"])
 
         obs_id = f"{ctx.run_id}-obs-smuggle-{uuid.uuid4().hex[:8]}"
         return Observation(
@@ -172,9 +192,13 @@ class RequestSmugglingCheck:
             timestamp=ctx.current_iso_timestamp,
             kind="request_smuggling_probe",
             evidence={
-                "baseline": _resp_dict(baseline),
-                "clte": _resp_dict(clte),
-                "tecl": _resp_dict(tecl),
+                "repetitions": repetitions,
+                "baseline": rounds[-1]["baseline_clte"],
+                "clte": rounds[-1]["clte"],
+                "tecl": rounds[-1]["tecl"],
+                "rounds": rounds,
+                "clte_hang_count": clte_hang_count,
+                "tecl_hang_count": tecl_hang_count,
                 "delay_threshold_seconds": threshold,
             },
             body_truncated=False,
@@ -187,11 +211,35 @@ class RequestSmugglingCheck:
         threshold: float,
     ) -> list[Finding]:
         ev = obs.evidence
-        base_ok = ev["baseline"]["error"] is None and not ev["baseline"]["timed_out"]
-        clte_hang = _hangs(ev["clte"], ev["baseline"], threshold)
-        tecl_hang = _hangs(ev["tecl"], ev["baseline"], threshold)
+        rounds = ev.get("rounds") or []
+        if not rounds:
+            rounds = [{
+                "baseline_clte": ev["baseline"],
+                "clte": ev["clte"],
+                "baseline_tecl": ev["baseline"],
+                "tecl": ev["tecl"],
+                "clte_hang": _hangs(ev["clte"], ev["baseline"], threshold),
+                "tecl_hang": _hangs(ev["tecl"], ev["baseline"], threshold),
+            }]
 
-        if not base_ok:
+        all_baselines_ok = all(
+            r["baseline_clte"]["error"] is None
+            and not r["baseline_clte"]["timed_out"]
+            and r["baseline_tecl"]["error"] is None
+            and not r["baseline_tecl"]["timed_out"]
+            for r in rounds
+        )
+        clte_consistent = all(bool(r["clte_hang"]) for r in rounds)
+        tecl_consistent = all(bool(r["tecl_hang"]) for r in rounds)
+        clte_any = any(bool(r["clte_hang"]) for r in rounds)
+        tecl_any = any(bool(r["tecl_hang"]) for r in rounds)
+        both_edge_rejected = all(
+            (r["clte"]["status_code"] or 0) >= 400
+            and (r["tecl"]["status_code"] or 0) >= 400
+            for r in rounds
+        )
+
+        if not all_baselines_ok:
             status = FindingStatus.inconclusive
             reason = "baseline_unreliable"
             rationale = (
@@ -199,53 +247,58 @@ class RequestSmugglingCheck:
                 "detection is not meaningful against an unresponsive target."
             )
             severity = None
-        elif clte_hang and tecl_hang:
-            status = FindingStatus.confirmed
+            confidence = Confidence.high
+        elif clte_consistent and tecl_consistent:
+            # Timing-only probes never yield 'confirmed' directly; only serial
+            # re-verification (concurrency 1) promotes candidate -> confirmed.
+            status = FindingStatus.candidate
             reason = "desync_timing_differential"
             rationale = (
-                "Both CL.TE and TE.CL hang probes stalled while the baseline "
-                "answered promptly — front-end and back-end disagree on request "
-                "framing (HTTP request smuggling surface)."
+                f"Both CL.TE and TE.CL probes stalled without a response across all {len(rounds)} "
+                "interleaved repetitions while baselines answered promptly; marked candidate pending "
+                "serial timing re-verification."
             )
-            severity = "high"
-        elif clte_hang or tecl_hang:
-            both_edge_rejected = (
-                (ev["clte"]["status_code"] or 0) >= 400
-                and (ev["tecl"]["status_code"] or 0) >= 400
+            severity = None
+            confidence = Confidence.medium
+        elif clte_consistent or tecl_consistent:
+            status = FindingStatus.inconclusive
+            which = "CL.TE" if clte_consistent else "TE.CL"
+            reason = f"single_direction_hang_{'clte' if clte_consistent else 'tecl'}"
+            rationale = (
+                f"The {which} probe consistently stalled across repetitions while the other did not; "
+                "single-direction timing evidence is not conclusive."
             )
-            if both_edge_rejected:
-                # Observed on all three production targets behind Cloudflare:
-                # baseline 308 redirect, CL.TE 400 in ~5s, TE.CL 400 in ~0.15s.
-                # Both probes were rejected at the EDGE with 4xx — the request
-                # never reached a back-end, so there is no front/back framing
-                # split to detect. The slow direction is request-filtering
-                # latency, not a desync.
-                status = FindingStatus.rejected
-                reason = "edge_rejected_both_probes"
-                rationale = (
-                    "Both desync probes were rejected at the edge with 4xx "
-                    f"(CL.TE={ev['clte']['status_code']}, TE.CL={ev['tecl']['status_code']}); "
-                    "the slower direction reflects CDN request-filtering latency, "
-                    "not a front/back framing disagreement."
-                )
-                severity = None
-            else:
-                status = FindingStatus.inconclusive
-                which = "CL.TE" if clte_hang else "TE.CL"
-                reason = f"single_direction_hang_{'clte' if clte_hang else 'tecl'}"
-                rationale = (
-                    f"The {which} probe stalled but the other did not; possible "
-                    "desync, but single-direction timing evidence is not conclusive."
-                )
-                severity = None
+            severity = None
+            confidence = Confidence.low
+        elif clte_any or tecl_any:
+            status = FindingStatus.inconclusive
+            reason = "inconsistent_timing_across_repetitions"
+            rationale = (
+                "Desync probe hung in one repetition but answered in another; "
+                "transient timing jitter is treated as inconclusive rather than a vulnerability."
+            )
+            severity = None
+            confidence = Confidence.low
+        elif both_edge_rejected:
+            # Edge rejected both probes with HTTP 4xx/5xx: no front/back framing split.
+            status = FindingStatus.rejected
+            reason = "edge_rejected_both_probes"
+            rationale = (
+                "Both desync probes were rejected with HTTP error responses across all repetitions "
+                f"(CL.TE={ev['clte']['status_code']}, TE.CL={ev['tecl']['status_code']}); "
+                "no front/back framing disagreement detected."
+            )
+            severity = None
+            confidence = Confidence.high
         else:
             status = FindingStatus.rejected
             reason = "no_desync_observed"
             rationale = (
-                "Neither desync probe stalled relative to baseline; no "
+                "Neither desync probe stalled consistently relative to baseline; no "
                 "front/back framing disagreement observed."
             )
             severity = None
+            confidence = Confidence.high
 
         return [
             Finding(
@@ -255,10 +308,10 @@ class RequestSmugglingCheck:
                 rule_id="request_smuggling_desync",
                 status=status,
                 severity=severity,
-                confidence=Confidence.medium if status == FindingStatus.confirmed else Confidence.high,
+                confidence=confidence,
                 rationale=rationale,
                 reason_code=reason,
-                verification_predicate="clte_hang and tecl_hang and baseline_responsive",
+                verification_predicate="clte_consistent_hang and tecl_consistent_hang and all_baselines_responsive and serial_reverified",
                 references=["CWE-444", "OWASP-A05:2021"],
                 target_origin=ctx.target.origin,
                 stable_key=f"smuggling_{ctx.target.origin}",
@@ -278,10 +331,13 @@ def _resp_dict(resp: RawResponse) -> dict:
 
 
 def _hangs(probe: dict, baseline: dict, threshold: float) -> bool:
-    """A probe 'hangs' when it stalls far beyond the baseline: either the read
-    timed out entirely, or it took threshold seconds longer than baseline."""
-    if probe["error"] is not None:
+    """A probe 'hangs' only when it stalls with no complete HTTP response."""
+    if probe.get("error") is not None:
         return False
-    if probe["timed_out"]:
+    if probe.get("status_code") is not None:
+        # Any complete HTTP response (e.g. a slow 500 or 400) means the peer
+        # responded rather than stalling mid-framing.
+        return False
+    if probe.get("timed_out"):
         return True
     return (probe["elapsed_seconds"] - baseline["elapsed_seconds"]) >= threshold
