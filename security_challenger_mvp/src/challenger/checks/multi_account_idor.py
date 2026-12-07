@@ -19,6 +19,8 @@ inconclusive — some APIs legitimately scope responses per caller.
 from __future__ import annotations
 
 import difflib
+import re
+import urllib.parse
 import uuid
 
 from challenger.checks.base import CheckContext, CheckResult
@@ -26,13 +28,93 @@ from challenger.models import Confidence, Finding, FindingStatus, Observation
 from challenger.net.transport import Target
 
 _SIMILARITY_THRESHOLD = 0.9
+_TEMPLATE_PARAM_RE = re.compile(r"\{[^}]+\}")
+
+
+def _path_pattern(path_only: str) -> str:
+    segs = [s for s in path_only.strip("/").split("/") if s]
+    norm = ["<id>" if (s.isdigit() or _TEMPLATE_PARAM_RE.fullmatch(s)) else s for s in segs]
+    return "/" + "/".join(norm)
+
+
+def _has_numeric_id(path_only: str, query: str) -> bool:
+    for seg in path_only.strip("/").split("/"):
+        if seg.isdigit() and 0 < int(seg) < 10_000_000:
+            return True
+    if query:
+        for _, v in urllib.parse.parse_qsl(query, keep_blank_values=True):
+            if v.isdigit() and 0 < int(v) < 10_000_000:
+                return True
+    return False
 
 
 class MultiAccountIDORCheck:
-    """Prove cross-account object access with two credential sets."""
+    """Prove cross-account object access with two credential sets or live AuthSessions."""
 
     name = "multi_account_idor"
     required = False
+
+    def _resolve_credentials(
+        self, ctx: CheckContext, cfg
+    ) -> tuple[dict[str, str], dict[str, str], str | None]:
+        """Return ``(headers_a, headers_b, account_b_failure_detail)``."""
+        headers_a = dict(getattr(cfg, "account_a_headers", None) or {})
+        headers_b = dict(getattr(cfg, "account_b_headers", None) or {})
+        sessions = getattr(ctx, "sessions", None)
+        if sessions is not None:
+            if not headers_a:
+                sess_a = sessions.session_for(ctx.target.origin, "account_a", include_failed=True)
+                if sess_a is not None and sess_a.success:
+                    headers_a = sess_a.request_headers()
+            if not headers_b:
+                sess_b = sessions.session_for(ctx.target.origin, "account_b", include_failed=True)
+                if sess_b is not None:
+                    if not sess_b.success:
+                        return headers_a, {}, sess_b.detail
+                    headers_b = sess_b.request_headers()
+        return headers_a, headers_b, None
+
+    def _discover_paths(self, ctx: CheckContext, cfg, *, max_paths: int = 12) -> list[str]:
+        explicit = getattr(cfg, "path", None)
+        if explicit:
+            return [explicit]
+
+        candidates: list[str] = []
+        seen_paths: set[str] = set()
+        seen_patterns: set[str] = set()
+        target_origin = ctx.target.origin.rstrip("/")
+
+        def _maybe_add(raw_url: str, *, allow_template: bool = False) -> None:
+            if len(candidates) >= max_paths:
+                return
+            p = urllib.parse.urlsplit(raw_url)
+            ep_path = p.path or "/"
+            if allow_template and _TEMPLATE_PARAM_RE.search(ep_path):
+                pat = _path_pattern(ep_path)
+                if pat in seen_patterns:
+                    return
+                ep_path = _TEMPLATE_PARAM_RE.sub("1", ep_path)
+            elif not _has_numeric_id(ep_path, p.query):
+                return
+            full_path = f"{ep_path}?{p.query}" if p.query else ep_path
+            if full_path in seen_paths:
+                return
+            seen_paths.add(full_path)
+            seen_patterns.add(_path_pattern(ep_path))
+            candidates.append(full_path)
+
+        for u in getattr(ctx, "discovered_urls", ()) or ():
+            if u.rstrip("/").startswith(target_origin):
+                _maybe_add(u, allow_template=False)
+
+        for ep in getattr(ctx, "endpoints", ()) or ():
+            if (getattr(ep, "method", "GET") or "GET").upper() != "GET":
+                continue
+            if not ep.url.rstrip("/").startswith(target_origin):
+                continue
+            _maybe_add(ep.url, allow_template=bool(getattr(ep, "path_params", None)))
+
+        return candidates
 
     def run(self, ctx: CheckContext) -> CheckResult:
         cfg = getattr(ctx.config.checks, "multi_account_idor", None)
@@ -41,11 +123,47 @@ class MultiAccountIDORCheck:
         if ctx.transport is None or not ctx.target:
             return CheckResult()
 
-        path = getattr(cfg, "path", None)
-        headers_a = dict(getattr(cfg, "account_a_headers", None) or {})
-        headers_b = dict(getattr(cfg, "account_b_headers", None) or {})
+        headers_a, headers_b, b_failure_detail = self._resolve_credentials(ctx, cfg)
+        if b_failure_detail is not None:
+            obs_id = f"{ctx.run_id}-obs-bola-bfail-{uuid.uuid4().hex[:6]}"
+            obs = Observation(
+                id=obs_id,
+                run_id=ctx.run_id,
+                check=self.name,
+                timestamp=ctx.current_iso_timestamp,
+                kind="multi_account_bola_login_failed",
+                evidence={"identity": "account_b", "detail": b_failure_detail},
+                body_truncated=False,
+            )
+            return CheckResult(
+                observations=[obs],
+                findings=[
+                    Finding(
+                        id=f"{ctx.run_id}-find-bola-b-login-failed",
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        rule_id="bola_cross_account",
+                        status=FindingStatus.inconclusive,
+                        severity=None,
+                        confidence=Confidence.high,
+                        rationale=(
+                            "Multi-account BOLA testing degraded to single-account mode because "
+                            f"secondary account 'account_b' login failed: {b_failure_detail}."
+                        ),
+                        reason_code="account_b_login_failed",
+                        verification_predicate="account_b_session_active == True",
+                        auth_context="authenticated",
+                        references=["CWE-639"],
+                        observation_ids=[obs_id],
+                        target_origin=ctx.target.origin,
+                        stable_key="bola_account_b_login_failed",
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                ],
+            )
 
-        if not path or not headers_a or not headers_b:
+        explicit_path = getattr(cfg, "path", None)
+        if not headers_a or not headers_b:
             return CheckResult(
                 findings=[
                     Finding(
@@ -57,8 +175,9 @@ class MultiAccountIDORCheck:
                         severity=None,
                         confidence=Confidence.high,
                         rationale=(
-                            "Multi-account BOLA testing requires checks.multi_account_idor."
-                            "path plus account_a_headers and account_b_headers."
+                            "Multi-account BOLA testing requires either auth primary + "
+                            "secondary_accounts.account_b sessions OR checks.multi_account_idor."
+                            "account_a_headers and account_b_headers."
                         ),
                         reason_code="accounts_not_configured",
                         verification_predicate="accounts_configured == False",
@@ -70,59 +189,97 @@ class MultiAccountIDORCheck:
                 ]
             )
 
-        resp_a = self._fetch(ctx, path, headers_a)
-        resp_b = self._fetch(ctx, path, headers_b)
-        resp_anon = self._fetch(ctx, path, {})
+        paths = self._discover_paths(ctx, cfg)
+        if not paths:
+            return CheckResult(
+                findings=[
+                    Finding(
+                        id=f"{ctx.run_id}-find-bola-nopath",
+                        run_id=ctx.run_id,
+                        check=self.name,
+                        rule_id="bola_cross_account",
+                        status=FindingStatus.inconclusive,
+                        severity=None,
+                        confidence=Confidence.high,
+                        rationale=(
+                            "No checks.multi_account_idor.path configured and no ID-bearing GET "
+                            "endpoints were discovered to test cross-account object access."
+                        ),
+                        reason_code="accounts_not_configured" if not explicit_path and not getattr(ctx, "sessions", None) else "no_id_bearing_paths_discovered",
+                        verification_predicate="id_bearing_target_path_available == False",
+                        auth_context="authenticated",
+                        references=["CWE-639"],
+                        target_origin=ctx.target.origin,
+                        stable_key="bola_config",
+                        timestamp=ctx.current_iso_timestamp,
+                    )
+                ]
+            )
 
-        body_a = resp_a.body.decode("utf-8", errors="replace") if resp_a else ""
-        body_b = resp_b.body.decode("utf-8", errors="replace") if resp_b else ""
-        body_anon = resp_anon.body.decode("utf-8", errors="replace") if resp_anon else ""
+        observations: list[Observation] = []
+        findings: list[Finding] = []
+        for path in paths:
+            resp_a = self._fetch(ctx, path, headers_a)
+            resp_b = self._fetch(ctx, path, headers_b)
+            resp_anon = self._fetch(ctx, path, {})
 
-        similarity_ab = (
-            difflib.SequenceMatcher(None, body_a[:5000], body_b[:5000]).ratio()
-            if body_a and body_b
-            else 0.0
-        )
-        anon_exposed = (
-            resp_anon is not None
-            and resp_anon.status_code == 200
-            and body_anon
-            and difflib.SequenceMatcher(None, body_a[:5000], body_anon[:5000]).ratio()
-            >= _SIMILARITY_THRESHOLD
-        )
+            body_a = resp_a.body.decode("utf-8", errors="replace") if resp_a else ""
+            body_b = resp_b.body.decode("utf-8", errors="replace") if resp_b else ""
+            body_anon = resp_anon.body.decode("utf-8", errors="replace") if resp_anon else ""
 
-        obs_id = f"{ctx.run_id}-obs-bola-{uuid.uuid4().hex[:8]}"
-        obs = Observation(
-            id=obs_id,
-            run_id=ctx.run_id,
-            check=self.name,
-            timestamp=ctx.current_iso_timestamp,
-            kind="multi_account_bola_probe",
-            evidence={
-                "path": path,
-                "account_a_status": resp_a.status_code if resp_a else None,
-                "account_b_status": resp_b.status_code if resp_b else None,
-                "anonymous_status": resp_anon.status_code if resp_anon else None,
-                "body_similarity_ab": round(similarity_ab, 3),
-                "anonymous_exposed": anon_exposed,
-            },
-            body_truncated=False,
-        )
+            similarity_ab = (
+                difflib.SequenceMatcher(None, body_a[:5000], body_b[:5000]).ratio()
+                if body_a and body_b
+                else 0.0
+            )
+            anon_exposed = (
+                resp_anon is not None
+                and resp_anon.status_code == 200
+                and body_anon
+                and difflib.SequenceMatcher(None, body_a[:5000], body_anon[:5000]).ratio()
+                >= _SIMILARITY_THRESHOLD
+            )
 
-        finding = self._verdict(
-            ctx, path, resp_a, resp_b, similarity_ab, anon_exposed, obs_id
-        )
-        return CheckResult(observations=[obs], findings=[finding])
+            obs_id = f"{ctx.run_id}-obs-bola-{uuid.uuid4().hex[:8]}"
+            obs = Observation(
+                id=obs_id,
+                run_id=ctx.run_id,
+                check=self.name,
+                timestamp=ctx.current_iso_timestamp,
+                kind="multi_account_bola_probe",
+                evidence={
+                    "path": path,
+                    "account_a_status": resp_a.status_code if resp_a else None,
+                    "account_b_status": resp_b.status_code if resp_b else None,
+                    "anonymous_status": resp_anon.status_code if resp_anon else None,
+                    "body_similarity_ab": round(similarity_ab, 3),
+                    "anonymous_exposed": anon_exposed,
+                },
+                body_truncated=False,
+            )
+            observations.append(obs)
+            findings.append(
+                self._verdict(
+                    ctx, path, resp_a, resp_b, similarity_ab, anon_exposed, obs_id
+                )
+            )
+
+        return CheckResult(observations=observations, findings=findings)
 
     def _fetch(self, ctx: CheckContext, path: str, headers: dict[str, str]):
+        p = urllib.parse.urlsplit(path)
+        clean_path = p.path or "/"
+        if not clean_path.startswith("/"):
+            clean_path = "/" + clean_path
         target = Target(
             scheme=ctx.target.scheme,
             hostname=ctx.target.hostname,
             port=ctx.target.port,
-            path=path,
+            path=clean_path,
+            query=p.query,
         )
         try:
-            return ctx.transport.request("GET", target, headers=headers or None)
+            return ctx.unauthenticated_request("GET", target, headers=headers or None)
         except Exception:
             return None
 
@@ -136,11 +293,25 @@ class MultiAccountIDORCheck:
         anon_exposed: bool,
         obs_id: str,
     ) -> Finding:
+        p = urllib.parse.urlsplit(path)
+        norm_path = p.path or "/"
+        if not norm_path.startswith("/"):
+            norm_path = f"/{norm_path}"
+        is_default_port = (ctx.target.scheme == "http" and ctx.target.port == 80) or (
+            ctx.target.scheme == "https" and ctx.target.port == 443
+        )
+        netloc = (
+            ctx.target.hostname
+            if (is_default_port or not ctx.target.port)
+            else f"{ctx.target.hostname}:{ctx.target.port}"
+        )
+        canonical_url = urllib.parse.urlunsplit((ctx.target.scheme, netloc, norm_path, p.query, ""))
         base = dict(
             run_id=ctx.run_id,
             check=self.name,
             rule_id="bola_cross_account",
             target_origin=ctx.target.origin,
+            target_url=canonical_url,
             stable_key=f"bola_{path}",
             observation_ids=[obs_id],
             timestamp=ctx.current_iso_timestamp,
