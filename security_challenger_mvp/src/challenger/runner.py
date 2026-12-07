@@ -1073,12 +1073,59 @@ def run_scan(
         - Promotes request_smuggling timing candidates ONLY if serial
           re-verification reproduces the desync differential cleanly; otherwise
           downgrades them to rejected.
+        - Caps serial re-runs per (check, rule_id) at 8 distinct targets so
+          rate-limiter/CDN contention across large crawls cannot hang the scan.
         """
         vcfg = getattr(config, "verification", None)
         if not getattr(vcfg, "timing_reverify_enabled", False):
             return items
+        _max_reverify_per_rule = 8
+        eligible_keys: set[tuple] = set()
+        for f in items:
+            is_smuggling = (
+                f.check == "request_smuggling"
+                and f.status == FindingStatus.candidate
+                and f.rule_id in _TIMING_REVERIFY_RULES
+                and f.reason_code == "desync_timing_differential"
+            )
+            is_parallel_timing = (
+                max_workers > 1
+                and f.status == FindingStatus.confirmed
+                and f.rule_id in _TIMING_REVERIFY_RULES
+                and f.check in _TIMING_REVERIFY_CHECKS
+            )
+            if is_smuggling or is_parallel_timing:
+                eligible_keys.add((f.check, f.rule_id, f.stable_key, f.target_url))
+        if eligible_keys:
+            _emit({"event": "stage", "stage": "timing_reverify", "candidates": len(eligible_keys)})
+
         result: list[Finding] = []
-        cache: dict[tuple, bool] = {}
+        cache: dict[tuple, bool | None] = {}
+        attempts_by_rule: dict[tuple[str, str], int] = {}
+        reproduced_by_rule: dict[tuple[str, str], bool] = {}
+
+        def _check_reproduced(f: Finding) -> bool | None:
+            key = (f.check, f.rule_id, f.stable_key, f.target_url)
+            if key in cache:
+                return cache[key]
+            rule_pair = (f.check, str(f.rule_id or ""))
+            attempts = attempts_by_rule.get(rule_pair, 0)
+            if attempts < _max_reverify_per_rule:
+                attempts_by_rule[rule_pair] = attempts + 1
+                _emit({"event": "stage", "stage": "timing_reverify_probe", "check": f.check, "target": f.target_url})
+                ok = _rerun_timing_check(f)
+                cache[key] = ok
+                if ok:
+                    reproduced_by_rule[rule_pair] = True
+                return ok
+            # Budget exhausted for this (check, rule_id): if every prior probe failed,
+            # treat remaining triggers on this scan as load noise; otherwise mark inconclusive.
+            if not reproduced_by_rule.get(rule_pair, False):
+                cache[key] = False
+                return False
+            cache[key] = None
+            return None
+
         for f in items:
             if (
                 f.check == "request_smuggling"
@@ -1086,12 +1133,8 @@ def run_scan(
                 and f.rule_id in _TIMING_REVERIFY_RULES
                 and f.reason_code == "desync_timing_differential"
             ):
-                key = (f.check, f.rule_id, f.stable_key, f.target_url)
-                reproduced = cache.get(key)
-                if reproduced is None:
-                    reproduced = _rerun_timing_check(f)
-                    cache[key] = reproduced
-                if reproduced:
+                reproduced = _check_reproduced(f)
+                if reproduced is True:
                     f = f.transition(
                         FindingStatus.confirmed,
                         severity="high",
@@ -1104,7 +1147,7 @@ def run_scan(
                         reason_code="desync_timing_differential",
                         timestamp=get_time().isoformat(),
                     )
-                else:
+                elif reproduced is False:
                     f = f.transition(
                         FindingStatus.rejected,
                         severity=None,
@@ -1123,12 +1166,8 @@ def run_scan(
                 and f.rule_id in _TIMING_REVERIFY_RULES
                 and f.check in _TIMING_REVERIFY_CHECKS
             ):
-                key = (f.check, f.rule_id, f.stable_key, f.target_url)
-                reproduced = cache.get(key)
-                if reproduced is None:
-                    reproduced = _rerun_timing_check(f)
-                    cache[key] = reproduced
-                if not reproduced:
+                reproduced = _check_reproduced(f)
+                if reproduced is False:
                     f = f.transition(
                         FindingStatus.rejected,
                         severity=None,
@@ -1139,6 +1178,17 @@ def run_scan(
                             "so the parallel-run differential was load noise."
                         ),
                         reason_code=f"{f.reason_code or 'timing'}_reverify_failed",
+                        timestamp=get_time().isoformat(),
+                    )
+                elif reproduced is None:
+                    f = f.transition(
+                        FindingStatus.inconclusive,
+                        severity=None,
+                        rationale=(
+                            f.rationale
+                            + " Marked INCONCLUSIVE: serial timing re-verification cap reached."
+                        ),
+                        reason_code="timing_reverify_budget_exceeded",
                         timestamp=get_time().isoformat(),
                     )
                 else:
@@ -1208,6 +1258,7 @@ def run_scan(
     # Run passive JS bundle inspection (secrets_scan + js_dependency_scan) on
     # same-origin crawled JS bodies WITHOUT adding .js URLs to targets_to_scan.
     if crawled_js_bundles:
+        _emit({"event": "stage", "stage": "post_pool_js_scan", "bundles": len(crawled_js_bundles)})
         js_bundle_checks: list[tuple[str, Any]] = []
         if getattr(config.checks, "secrets", None) and config.checks.secrets.enabled:
             from challenger.secrets.engine import SecretsScanCheck
@@ -1250,6 +1301,7 @@ def run_scan(
     # the pool drained = concurrency 1). Non-reproducing differentials are
     # downgraded to rejected before dedupe/reporting.
     findings = _reverify_timing_confirmations(findings)
+    _emit({"event": "stage", "stage": "finalizing_report", "findings_pre_dedupe": len(findings)})
 
     finished_at = get_time().isoformat()
 
