@@ -41,8 +41,10 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
+import yaml
 
 from challenger.auth_store import AuthError, AuthStore, Principal
+from challenger.config import normalize_hostname
 from challenger.storage import Storage
 from challenger.ui_forge import (
     DEFAULT_MAX_UPLOAD_BYTES,
@@ -149,6 +151,114 @@ def _report_files(report_dir: Path, run_id: str) -> dict[str, bool]:
     }
 
 
+def _format_duration_short(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    if sec < 60:
+        return f"{sec}s"
+    mins, rem_sec = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m {rem_sec}s" if rem_sec else f"{mins}m"
+    hours, rem_mins = divmod(mins, 60)
+    return f"{hours}h {rem_mins}m" if rem_mins else f"{hours}h"
+
+
+def _extract_hosts_from_config_text(text: str) -> set[str]:
+    """Extract normalized target/scope hostnames from a Challenger YAML config."""
+    hosts: set[str] = set()
+    try:
+        raw = yaml.safe_load(text)
+    except Exception:
+        return hosts
+    if not isinstance(raw, dict):
+        return hosts
+    for raw_url in raw.get("targets") or []:
+        if not isinstance(raw_url, str):
+            continue
+        parsed = urlsplit(raw_url.strip())
+        candidate = parsed.hostname or raw_url.strip().split("/", 1)[0].split(":", 1)[0]
+        try:
+            norm = normalize_hostname(candidate)
+        except ValueError:
+            norm = ""
+        if norm:
+            hosts.add(norm)
+    scope = raw.get("scope") or {}
+    if isinstance(scope, dict):
+        for h in scope.get("allowed_hosts") or []:
+            if not isinstance(h, str):
+                continue
+            try:
+                norm = normalize_hostname(h)
+            except ValueError:
+                norm = ""
+            if norm:
+                hosts.add(norm)
+    return hosts
+
+
+def _estimate_job_eta(
+    started_epoch: float,
+    elapsed_seconds: float,
+    progress: dict | None,
+) -> tuple[float | None, str | None, str]:
+    """Return ``(estimated_remaining_seconds, expected_finish_at_iso, summary_phrase)``."""
+    pct = (progress or {}).get("pct")
+    if isinstance(pct, (int, float)) and 0 < pct < 100 and elapsed_seconds >= 0.5:
+        est_rem = round(elapsed_seconds * (100.0 - float(pct)) / float(pct), 1)
+        finish_iso = datetime.fromtimestamp(time.time() + est_rem, timezone.utc).isoformat()
+        phrase = f"~{_format_duration_short(est_rem)} remaining (ETA {finish_iso}, {pct:.0f}% done)"
+        return est_rem, finish_iso, phrase
+    if progress and progress.get("targets_total"):
+        done_t = progress.get("targets_done", 0)
+        tot_t = progress["targets_total"]
+        return None, None, f"elapsed {_format_duration_short(elapsed_seconds)}, {done_t}/{tot_t} targets (ETA estimating)"
+    return None, None, f"elapsed {_format_duration_short(elapsed_seconds)}, crawling / initializing (ETA estimating)"
+
+
+class ActiveTargetConflictError(Exception):
+    """Raised when launching a scan against a host already actively scanned."""
+
+    def __init__(
+        self,
+        *,
+        conflicting_job_id: str,
+        host: str,
+        started_epoch: float,
+        elapsed_seconds: float,
+        estimated_remaining_seconds: float | None,
+        expected_finish_at: str | None,
+        eta_phrase: str,
+        conflicting_job: dict | None = None,
+    ) -> None:
+        msg = (
+            f"Scan refused: active job '{conflicting_job_id}' is already scanning host '{host}' "
+            f"({eta_phrase}). Wait for job '{conflicting_job_id}' to finish or abort it before "
+            f"starting another scan against '{host}'."
+        )
+        super().__init__(msg)
+        self.message = msg
+        self.conflicting_job_id = conflicting_job_id
+        self.host = host
+        self.started_epoch = started_epoch
+        self.elapsed_seconds = elapsed_seconds
+        self.estimated_remaining_seconds = estimated_remaining_seconds
+        self.expected_finish_at = expected_finish_at
+        self.conflicting_job = conflicting_job
+
+    def to_dict(self) -> dict:
+        return {
+            "error": self.message,
+            "code": "active_target_conflict",
+            "conflicting_job_id": self.conflicting_job_id,
+            "host": self.host,
+            "started_epoch": self.started_epoch,
+            "elapsed_seconds": self.elapsed_seconds,
+            "estimated_remaining_seconds": self.estimated_remaining_seconds,
+            "expected_finish_at": self.expected_finish_at,
+            "conflicting_job": self.conflicting_job,
+        }
+
+
 class ScanJobManager:
     """Tracks background scan subprocesses launched from the dashboard."""
 
@@ -169,36 +279,107 @@ class ScanJobManager:
             if _CONFIG_NAME_RE.match(p.name)
         )
 
-    def start(self, config_name: str, *, owner: str = "system") -> dict:
+    def _resolve_target_hosts(
+        self,
+        config_name: str,
+        *,
+        config_text: str | None = None,
+        target_hosts: set[str] | None = None,
+    ) -> set[str]:
+        if target_hosts is not None:
+            return {normalize_hostname(h) for h in target_hosts if h}
+        if config_text is not None:
+            return _extract_hosts_from_config_text(config_text)
+        cfg_path = self.cwd / config_name
+        if cfg_path.is_file():
+            try:
+                return _extract_hosts_from_config_text(cfg_path.read_text(encoding="utf-8"))
+            except OSError:
+                return set()
+        return set()
+
+    def _find_conflict_locked(self, target_hosts: set[str]) -> ActiveTargetConflictError | None:
+        if not target_hosts:
+            return None
+        for job in self.jobs.values():
+            proc: subprocess.Popen = job["proc"]
+            if proc.poll() is not None:
+                continue
+            job_hosts = set(job.get("target_hosts") or ())
+            overlap = sorted(job_hosts & target_hosts)
+            if not overlap:
+                continue
+            desc = self._describe_job(job)
+            _, _, eta_phrase = _estimate_job_eta(
+                desc["started_epoch"], desc["elapsed_seconds"], desc.get("progress")
+            )
+            return ActiveTargetConflictError(
+                conflicting_job_id=desc["job_id"],
+                host=overlap[0],
+                started_epoch=desc["started_epoch"],
+                elapsed_seconds=desc["elapsed_seconds"],
+                estimated_remaining_seconds=desc.get("estimated_remaining_seconds"),
+                expected_finish_at=desc.get("expected_finish_at"),
+                eta_phrase=eta_phrase,
+                conflicting_job=desc,
+            )
+        return None
+
+    def find_conflict(self, target_hosts: set[str]) -> ActiveTargetConflictError | None:
+        norm = {normalize_hostname(h) for h in target_hosts if h}
+        with self._lock:
+            return self._find_conflict_locked(norm)
+
+    def start(
+        self,
+        config_name: str,
+        *,
+        owner: str = "system",
+        config_text: str | None = None,
+        target_hosts: set[str] | None = None,
+    ) -> dict:
         if not _CONFIG_NAME_RE.match(config_name):
             raise ValueError("invalid config name")
-        if not (self.cwd / config_name).is_file():
+        cfg_path = self.cwd / config_name
+        if config_text is None and not cfg_path.is_file():
             raise FileNotFoundError(f"config '{config_name}' not found in {self.cwd}")
 
-        job_id = uuid.uuid4().hex[:12]
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = self.log_dir / f"scan-job-{job_id}.log"
-        log_fh = open(log_path, "ab")
-
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "challenger", "scan", config_name, "--progress"],
-            cwd=str(self.cwd),
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
+        hosts = self._resolve_target_hosts(
+            config_name, config_text=config_text, target_hosts=target_hosts
         )
-        job = {
-            "job_id": job_id,
-            "config": config_name,
-            "owner": owner,
-            "pid": proc.pid,
-            "started_epoch": time.time(),
-            "log_file": str(log_path),
-            "proc": proc,
-            "log_fh": log_fh,
-        }
+
         with self._lock:
+            conflict = self._find_conflict_locked(hosts)
+            if conflict is not None:
+                raise conflict
+
+            if config_text is not None:
+                cfg_path.write_text(config_text, encoding="utf-8")
+
+            job_id = uuid.uuid4().hex[:12]
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = self.log_dir / f"scan-job-{job_id}.log"
+            log_fh = open(log_path, "ab")
+
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "challenger", "scan", config_name, "--progress"],
+                cwd=str(self.cwd),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+            job = {
+                "job_id": job_id,
+                "config": config_name,
+                "owner": owner,
+                "pid": proc.pid,
+                "target_hosts": sorted(hosts),
+                "started_epoch": time.time(),
+                "log_file": str(log_path),
+                "proc": proc,
+                "log_fh": log_fh,
+            }
             self.jobs[job_id] = job
-        return self.describe(job_id)
+            return self._describe_job(job)
 
     def abort(self, job_id: str) -> dict | None:
         with self._lock:
@@ -253,14 +434,21 @@ class ScanJobManager:
             _report_files(self.log_dir.parent, run_id)
             if run_id and rc is not None else None
         )
+        elapsed_seconds = round(time.time() - job["started_epoch"], 1)
+        est_rem, expected_finish_at, _ = _estimate_job_eta(
+            job["started_epoch"], elapsed_seconds, progress if rc is None else None
+        )
         return {
             "job_id": job["job_id"],
             "config": job["config"],
             "owner": job.get("owner") or "system",
+            "target_hosts": list(job.get("target_hosts") or []),
             "status": "aborted" if (job.get("killed") and rc is not None) else status,
             "exit_code": rc,
             "started_epoch": job["started_epoch"],
-            "elapsed_seconds": round(time.time() - job["started_epoch"], 1),
+            "elapsed_seconds": elapsed_seconds,
+            "estimated_remaining_seconds": est_rem,
+            "expected_finish_at": expected_finish_at,
             "log_tail": log_tail,
             "progress": progress,
             "run_id": run_id,
@@ -823,7 +1011,16 @@ const post = (p, body) => fetch(p + (p.includes('?') ? '&' : '?') + qs(), {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', 'X-Challenger-Client': 'challenger-dashboard' },
   body: JSON.stringify(body || {}),
-}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.status); return d; });
+}).then(async r => {
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(d.error || r.status);
+    err.status = r.status;
+    err.payload = d;
+    throw err;
+  }
+  return d;
+});
 
 const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 };
 const STATUS_ORDER = { confirmed: 0, candidate: 1, inconclusive: 2, error: 3, rejected: 4 };
@@ -1229,7 +1426,21 @@ $('#launch-btn').onclick = async () => {
     toast('scan launched: ' + job.job_id);
     renderJobs();
     startJobPolling();
-  } catch (e) { toast('launch failed: ' + e.message); }
+  } catch (e) {
+    if (e && e.payload && e.payload.code === 'active_target_conflict') {
+      const p = e.payload;
+      const eta = p.expected_finish_at ? ('ETA ' + p.expected_finish_at) : (p.estimated_remaining_seconds != null ? ('~' + Math.round(p.estimated_remaining_seconds) + 's') : 'ETA estimating');
+      toast('Blocked — active job ' + p.conflicting_job_id + ' on ' + p.host + ' (' + eta + ')');
+      const box = $('#jobs-list');
+      if (box) {
+        box.insertAdjacentHTML('afterbegin',
+          `<div class="job-card exit"><div class="job-head"><span class="job-id">Conflict · ${esc(p.conflicting_job_id)}</span><span class="job-status exit">409 refused</span></div><div class="job-meta">host: ${esc(p.host)} · ${esc(eta)}</div><div class="job-log">${esc(p.error)}</div></div>`
+        );
+      }
+    } else {
+      toast('launch failed: ' + e.message);
+    }
+  }
   finally { $('#launch-btn').disabled = false; }
 };
 
@@ -2169,8 +2380,15 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 except ForgeError as exc:
                     self._json({"error": str(exc)}, 400)
                     return
-                (self.scan_jobs.cwd / fname).write_text(yaml_text, encoding="utf-8")
-                job = self.scan_jobs.start(fname, owner=principal.username)
+                try:
+                    job = self.scan_jobs.start(
+                        fname,
+                        owner=principal.username,
+                        config_text=yaml_text,
+                    )
+                except ActiveTargetConflictError as exc:
+                    self._json(exc.to_dict(), 409)
+                    return
                 job["config"] = fname
                 job["warnings"] = custom_config_warnings(
                     str(body.get("target") or ""),
@@ -2350,6 +2568,9 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 config_name = str(body.get("config", ""))
                 try:
                     job = self.scan_jobs.start(config_name, owner=principal.username)
+                except ActiveTargetConflictError as exc:
+                    self._json(exc.to_dict(), 409)
+                    return
                 except FileNotFoundError:
                     self._json({"error": "config not found"}, 404)
                     return

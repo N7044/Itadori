@@ -64,12 +64,15 @@ async function get(path) {
   });
   if (!r.ok) {
     let detail = '';
+    let payload = null;
     try {
       const d = await r.json();
+      payload = d;
       if (d && d.error) detail = ': ' + d.error;
     } catch (_) { /* ignore */ }
     const err = new Error(path + ' -> HTTP ' + r.status + detail);
     err.status = r.status;
+    err.payload = payload;
     throw err;
   }
   return r.json();
@@ -86,12 +89,15 @@ async function post(path, body) {
   });
   if (!r.ok) {
     let detail = '';
+    let payload = null;
     try {
       const d = await r.json();
+      payload = d;
       if (d && d.error) detail = ': ' + d.error;
     } catch (_) { /* ignore non-JSON error body */ }
     const err = new Error(path + ' -> HTTP ' + r.status + detail);
     err.status = r.status;
+    err.payload = payload;
     throw err;
   }
   return r.json();

@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Literal
 import re
 import socket
@@ -107,11 +108,25 @@ class PinnedTransport:
         self.ssl_context_factory = ssl_context_factory
         self.connect_observer = connect_observer
         self.clock = clock or time.monotonic
-        self.rate_limiter = rate_limiter or TokenBucketRateLimiter(
-            requests_per_second=config.limits.requests_per_second,
-            burst=config.limits.burst,
-            clock=self.clock,
-        )
+        if rate_limiter is not None:
+            self.rate_limiter = rate_limiter
+        else:
+            global_rps = getattr(config.limits, "global_requests_per_second", None)
+            storage_db = str(getattr(getattr(config, "storage", None), "database", "./data/scans.sqlite3") or "./data/scans.sqlite3")
+            use_shared = (
+                global_rps is not None
+                and (not getattr(config.lab, "enabled", False) or storage_db != "./data/scans.sqlite3")
+            )
+            shared_db = Path(storage_db).parent / "rate_limits.sqlite3" if use_shared else None
+            shared_burst = max(1, min(config.limits.burst, max(1, int(round(global_rps))))) if global_rps else None
+            self.rate_limiter = TokenBucketRateLimiter(
+                requests_per_second=config.limits.requests_per_second,
+                burst=config.limits.burst,
+                clock=self.clock,
+                shared_db_path=shared_db,
+                shared_rate=global_rps if use_shared else None,
+                shared_burst=shared_burst,
+            )
         self.audit_log = audit_log or AuditLog()
 
     def resolve_pinned_ip(self, target: Target) -> str:

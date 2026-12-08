@@ -101,6 +101,9 @@ class LimitsConfig(StrictModel):
     max_redirects: int = Field(default=5, ge=0, le=10)
     requests_per_second: float = Field(default=2.0, gt=0, le=100)
     burst: int = Field(default=3, ge=1, le=100)
+    # Combined cross-process req/s ceiling per registrable target host/port
+    # coordinated via SQLite in the storage directory.
+    global_requests_per_second: float | None = Field(default=16.0, gt=0, le=100)
     # How many targets may be scanned concurrently. 1 = serial (original
     # behavior). The per-endpoint rate limiter remains the real governor.
     max_concurrent_targets: int = Field(default=1, ge=1, le=64)

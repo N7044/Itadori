@@ -708,11 +708,33 @@ export default function Scan() {
       } catch (e) {
         running = false;
         clearInterval(elapsedTimer);
+        document.getElementById('abortBtn').style.display = 'none';
+        sealPhases(false);
+        const p = e && e.payload;
+        if (e.status === 409 || (p && p.code === 'active_target_conflict')) {
+          const cid = (p && p.conflicting_job_id) || 'unknown';
+          const chost = (p && p.host) || target;
+          const etaTxt = p && p.expected_finish_at
+            ? `expected finish ${new Date(p.expected_finish_at).toLocaleTimeString()} (~${Math.round(p.estimated_remaining_seconds || 0)}s remaining)`
+            : p && p.estimated_remaining_seconds != null
+              ? `~${Math.round(p.estimated_remaining_seconds)}s remaining`
+              : `elapsed ${Math.round((p && p.elapsed_seconds) || 0)}s · ETA estimating`;
+          const msg = (p && p.error) || `Active job ${cid} is already scanning ${chost} (${etaTxt}).`;
+          log('m-warn', '!', msg);
+          document.getElementById('overallEta').textContent = `blocked by job ${cid} (${etaTxt})`;
+          const body = document.getElementById('findingsBody');
+          if (body) {
+            body.innerHTML = `<div class="fn inconclusive"><div class="fn-top"><span class="stamp">refused · 409</span><span class="fn-t">Active scan in progress for ${chost}</span></div><div class="fn-m"><span>running job: ${cid}</span><span>${etaTxt}</span></div></div>`;
+          }
+          document.getElementById('doneTitle').textContent = 'Scan refused — target already active.';
+          document.getElementById('doneSub').textContent = msg;
+          document.getElementById('doneBanner').style.display = 'block';
+          return;
+        }
         log('m-hit', '✕', `live launch failed: ${e.message}`);
         if (/HTTP 404/.test(e.message)) {
           log('m-warn', '!', 'scan-forge endpoint missing — restart the vite dev server (config forging lives in vite.config.js); nothing was scanned');
         }
-        document.getElementById('abortBtn').style.display = 'none';
         setTimeout(resetAll, 2200);
       }
     }

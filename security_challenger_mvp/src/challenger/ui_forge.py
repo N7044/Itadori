@@ -288,6 +288,7 @@ def build_custom_config(
         "  max_redirects: 5",
         f"  requests_per_second: {lim['rate']}",
         f"  burst: {lim['burst']}",
+        "  global_requests_per_second: 16.0",
         f"  max_concurrent_targets: {lim['concurrency']}",
         "",
         "kill_chain:",
