@@ -13,7 +13,7 @@ import urllib.request
 
 import pytest
 
-from challenger.config import AppConfig, AuthorizationConfig, LimitsConfig, ScopeConfig, StorageConfig
+from challenger.config import AppConfig, AuthorizationConfig, LabConfig, LimitsConfig, ScopeConfig, StorageConfig
 from challenger.dashboard import make_server
 from challenger.net.ratelimit import TokenBucketRateLimiter
 from challenger.net.resolver import FakeResolver
@@ -248,6 +248,102 @@ def test_pinned_transport_wires_global_rate_limit_db_next_to_scans_db(tmp_path):
     transport = PinnedTransport(cfg, resolver=FakeResolver({"lab.test": ["127.0.0.1"]}))
     assert transport.rate_limiter.shared_db_path == tmp_path / "data" / "rate_limits.sqlite3"
     assert transport.rate_limiter.shared_rate == 5.0
+
+
+def test_shared_ceiling_sqlite_failure_fails_open_visibly(tmp_path, caplog):
+    """A broken shared DB must not break or throttle the scan, but MUST be visible:
+    degraded flag + failure counter + last error + a rate-limited WARNING log."""
+    import logging
+
+    bad_db = tmp_path / "rate_limits.sqlite3"
+    bad_db.write_bytes(b"NOTASQLITEDATABASE" * 64)  # garbage: not a SQLite file
+    limiter = TokenBucketRateLimiter(
+        requests_per_second=50.0,
+        burst=5,
+        shared_db_path=bad_db,
+        shared_rate=4.0,
+        shared_burst=1,
+    )
+    with caplog.at_level(logging.WARNING, logger="challenger.net.ratelimit"):
+        t0 = time.monotonic()
+        limiter.acquire(("https", "example.com", 443), timeout=5.0)  # must NOT raise
+        assert time.monotonic() - t0 < 1.0  # failed open: no phantom throttling
+
+    assert limiter.shared_degraded is True
+    assert limiter.shared_failure_count == 1
+    assert limiter.shared_last_error and "init" in limiter.shared_last_error
+    health = limiter.shared_health()
+    assert health["enabled"] is True
+    assert health["degraded"] is True
+    assert health["failure_count"] == 1
+    assert health["last_error"]
+    assert health["db_path"] == str(bad_db)
+    degrade_logs = [
+        r for r in caplog.records
+        if r.levelno >= logging.WARNING and "DEGRADED" in r.getMessage()
+    ]
+    assert len(degrade_logs) == 1, "fail-open must emit exactly one WARNING (rate-limited)"
+
+    # Backoff window: immediate retries neither hammer the broken DB nor recount.
+    limiter.acquire(("https", "example.com", 443), timeout=5.0)
+    assert limiter.shared_failure_count == 1
+
+    # After the backoff window a fresh attempt is made (and counted) again.
+    limiter._shared_retry_after = 0.0
+    limiter.acquire(("https", "example.com", 443), timeout=5.0)
+    assert limiter.shared_failure_count == 2
+
+
+def test_lab_mode_shared_ceiling_scoping_is_explicit(tmp_path):
+    """Lab mode + DEFAULT storage path intentionally disables the cross-process
+    ceiling (localhost fixtures); the reason is recorded for report surfacing.
+    Lab mode with a CUSTOM storage path keeps the ceiling enabled."""
+
+    def _cfg(storage: StorageConfig, lab: LabConfig) -> AppConfig:
+        return AppConfig(
+            authorization=AuthorizationConfig(acknowledged=True),
+            scope=ScopeConfig(allowed_hosts=["lab.test"]),
+            storage=storage,
+            limits=LimitsConfig(requests_per_second=10.0, burst=2, global_requests_per_second=5.0),
+            lab=lab,
+            targets=["https://lab.test/"],
+        )
+
+    resolver = FakeResolver({"lab.test": ["127.0.0.1"]})
+
+    # 1. Lab + default ./data/scans.sqlite3 -> ceiling OFF, reason recorded.
+    rl_lab_default = PinnedTransport(
+        _cfg(StorageConfig(), LabConfig(enabled=True)), resolver=resolver
+    ).rate_limiter
+    assert rl_lab_default.shared_db_path is None
+    assert rl_lab_default.shared_rate is None
+    assert rl_lab_default.shared_disabled_reason == "lab_mode_default_storage"
+    health = rl_lab_default.shared_health()
+    assert health["enabled"] is False
+    assert health["disabled_reason"] == "lab_mode_default_storage"
+
+    # 2. Lab + CUSTOM storage path -> ceiling stays ON (may share a data dir
+    #    with real scans); no disabled reason.
+    custom_db = tmp_path / "data" / "scans.sqlite3"
+    rl_lab_custom = PinnedTransport(
+        _cfg(
+            StorageConfig(directory=tmp_path / "data", database=custom_db),
+            LabConfig(enabled=True),
+        ),
+        resolver=resolver,
+    ).rate_limiter
+    assert rl_lab_custom.shared_db_path == tmp_path / "data" / "rate_limits.sqlite3"
+    assert rl_lab_custom.shared_rate == 5.0
+    assert rl_lab_custom.shared_disabled_reason is None
+
+    # 3. Non-lab + default storage -> ceiling ON (guards the Path-normalized
+    #    comparison: str(Path("./data/...")) never equals "./data/..." literally).
+    rl_default = PinnedTransport(
+        _cfg(StorageConfig(), LabConfig()), resolver=resolver
+    ).rate_limiter
+    assert rl_default.shared_db_path == Path("./data/scans.sqlite3").parent / "rate_limits.sqlite3"
+    assert rl_default.shared_rate == 5.0
+    assert rl_default.shared_disabled_reason is None
 
 
 def test_ui_surfaces_conflict_job_host_and_eta():

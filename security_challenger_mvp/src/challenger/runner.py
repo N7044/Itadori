@@ -1454,6 +1454,30 @@ def run_scan(
         observations=observations,
         targets_scanned=targets_scanned,
     )
+    # Cross-process rate-ceiling health: a limiter that silently stopped
+    # working must be as visible as partial check coverage or crawler warnings.
+    rate_limiter = getattr(transport, "rate_limiter", None)
+    rate_ceiling_health: dict | None = None
+    if rate_limiter is not None and hasattr(rate_limiter, "shared_health"):
+        try:
+            rate_ceiling_health = rate_limiter.shared_health()
+        except Exception:
+            rate_ceiling_health = None
+    if rate_ceiling_health and rate_ceiling_health.get("degraded"):
+        crawl_warnings.append(
+            {
+                "url": rate_ceiling_health.get("db_path") or "rate_limits.sqlite3",
+                "error_class": "RateCeilingDegraded",
+                "stage": "rate_limit",
+                "message": (
+                    "Cross-process rate ceiling DEGRADED to per-process limiting "
+                    f"after {rate_ceiling_health.get('failure_count')} SQLite failure(s): "
+                    f"{rate_ceiling_health.get('last_error')}. Combined req/s across "
+                    "concurrent Itadori processes was NOT enforced for part of this scan."
+                ),
+            }
+        )
+
     config_summary = {
         "storage_directory": str(config.storage.directory),
         "timeout_seconds": config.limits.timeout_seconds,
@@ -1467,6 +1491,8 @@ def run_scan(
         "check_coverage": check_coverage,
         "warnings": crawl_warnings,
     }
+    if rate_ceiling_health is not None:
+        config_summary["rate_ceiling"] = rate_ceiling_health
 
     trust_source = "custom" if transport.ssl_context_factory else "system"
 

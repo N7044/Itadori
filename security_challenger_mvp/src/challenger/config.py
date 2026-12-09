@@ -101,8 +101,12 @@ class LimitsConfig(StrictModel):
     max_redirects: int = Field(default=5, ge=0, le=10)
     requests_per_second: float = Field(default=2.0, gt=0, le=100)
     burst: int = Field(default=3, ge=1, le=100)
-    # Combined cross-process req/s ceiling per registrable target host/port
-    # coordinated via SQLite in the storage directory.
+    # Combined cross-process req/s ceiling per registrable target host/port,
+    # coordinated via SQLite (rate_limits.sqlite3) in the storage directory.
+    # Best-effort: SQLite failures degrade to per-process limiting with a
+    # visible warning (config_summary.rate_ceiling), never silently.
+    # Intentionally disabled in lab mode when storage.database is the default
+    # ./data/scans.sqlite3 (localhost fixtures; see PinnedTransport).
     global_requests_per_second: float | None = Field(default=16.0, gt=0, le=100)
     # How many targets may be scanned concurrently. 1 = serial (original
     # behavior). The per-endpoint rate limiter remains the real governor.

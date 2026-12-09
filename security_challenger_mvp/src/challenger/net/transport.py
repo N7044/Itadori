@@ -113,10 +113,22 @@ class PinnedTransport:
         else:
             global_rps = getattr(config.limits, "global_requests_per_second", None)
             storage_db = str(getattr(getattr(config, "storage", None), "database", "./data/scans.sqlite3") or "./data/scans.sqlite3")
-            use_shared = (
-                global_rps is not None
-                and (not getattr(config.lab, "enabled", False) or storage_db != "./data/scans.sqlite3")
+            # INTENTIONAL: the cross-process ceiling is disabled in lab mode when
+            # the default ./data/scans.sqlite3 path is in use. Lab targets are
+            # localhost/internal fixtures where concurrent real-world pressure on
+            # an external host cannot occur, and the ceiling would only slow
+            # benchmark/test runs. Lab mode with a CUSTOM storage path keeps the
+            # ceiling (such runs may share a data dir with real scans). The
+            # reason is recorded on the limiter so reports can state it.
+            # NOTE: compare as Path, not str — str(Path("./data/scans.sqlite3"))
+            # normalizes to "data\scans.sqlite3" (win) / "data/scans.sqlite3"
+            # (posix), so a literal string comparison against "./data/..." never
+            # matches and would silently never disable the ceiling in lab mode.
+            lab_disables_shared = (
+                getattr(config.lab, "enabled", False)
+                and Path(storage_db) == Path("./data/scans.sqlite3")
             )
+            use_shared = global_rps is not None and not lab_disables_shared
             shared_db = Path(storage_db).parent / "rate_limits.sqlite3" if use_shared else None
             shared_burst = max(1, min(config.limits.burst, max(1, int(round(global_rps))))) if global_rps else None
             self.rate_limiter = TokenBucketRateLimiter(
@@ -127,6 +139,8 @@ class PinnedTransport:
                 shared_rate=global_rps if use_shared else None,
                 shared_burst=shared_burst,
             )
+            if lab_disables_shared and global_rps is not None:
+                self.rate_limiter.shared_disabled_reason = "lab_mode_default_storage"
         self.audit_log = audit_log or AuditLog()
 
     def resolve_pinned_ip(self, target: Target) -> str:

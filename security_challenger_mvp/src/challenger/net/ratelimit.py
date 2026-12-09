@@ -1,8 +1,15 @@
 from collections.abc import Callable
 from pathlib import Path
+import logging
 import sqlite3
 import threading
 import time
+
+logger = logging.getLogger("challenger.net.ratelimit")
+
+# After a shared-ceiling failure, skip retrying the SQLite path for this long
+# so a broken database cannot add a connect attempt to every request.
+_SHARED_RETRY_BACKOFF_SECONDS = 5.0
 
 
 class RateLimitExceeded(Exception):
@@ -52,6 +59,15 @@ class TokenBucketRateLimiter:
     token bucket inside SQLite (``BEGIN IMMEDIATE``) coordinates across all
     concurrent Itadori processes sharing that directory so combined traffic to
     a target or its related subdomains cannot exceed ``shared_rate`` req/s.
+
+    The shared ceiling is BEST-EFFORT coordination: if the SQLite database is
+    locked past its busy timeout, full, corrupted, read-only or otherwise
+    unusable, acquisition FAILS OPEN (the per-process bucket above remains the
+    hard governor) — but never silently: every failure increments
+    ``shared_failure_count``, sets ``shared_degraded``/``shared_last_error``,
+    and logs a WARNING (rate-limited). Runners surface ``shared_health()`` in
+    the report's ``config_summary`` the same way ``crawler_warning`` and
+    ``check_coverage`` make partial coverage visible.
     """
 
     def __init__(
@@ -82,6 +98,45 @@ class TokenBucketRateLimiter:
         self.shared_key_fn = shared_key_fn or _default_shared_bucket_key
         self._shared_initialized = False
         self._shared_init_lock = threading.Lock()
+        # Degradation visibility: a shared ceiling that silently stops working
+        # is a security-relevant event, so failures are counted, remembered and
+        # logged; runners surface shared_health() in the scan report.
+        self.shared_degraded = False
+        self.shared_failure_count = 0
+        self.shared_last_error: str | None = None
+        # Set by the transport wiring when the ceiling is intentionally off
+        # (e.g. "lab_mode_default_storage") so the report can say WHY.
+        self.shared_disabled_reason: str | None = None
+        self._shared_retry_after = 0.0
+
+    def _record_shared_failure(self, phase: str, exc: BaseException) -> None:
+        self.shared_degraded = True
+        self.shared_failure_count += 1
+        self.shared_last_error = f"{type(exc).__name__} during {phase}: {exc}"
+        self._shared_retry_after = float(self.wall_clock()) + _SHARED_RETRY_BACKOFF_SECONDS
+        if self.shared_failure_count == 1 or self.shared_failure_count % 100 == 0:
+            logger.warning(
+                "Cross-process rate ceiling DEGRADED (%s failure #%d) for %s: %s. "
+                "Failing open — only the per-process limit (%.3g req/s) is enforced until the "
+                "shared database recovers.",
+                phase,
+                self.shared_failure_count,
+                self.shared_db_path,
+                exc,
+                self.rate,
+            )
+
+    def shared_health(self) -> dict:
+        """Structured snapshot of the cross-process ceiling for report surfacing."""
+        return {
+            "enabled": self.shared_db_path is not None and self.shared_rate is not None,
+            "db_path": str(self.shared_db_path) if self.shared_db_path is not None else None,
+            "shared_requests_per_second": self.shared_rate,
+            "degraded": self.shared_degraded,
+            "failure_count": self.shared_failure_count,
+            "last_error": self.shared_last_error,
+            "disabled_reason": self.shared_disabled_reason,
+        }
 
     def _ensure_shared_schema(self) -> None:
         if self.shared_db_path is None:
@@ -110,9 +165,18 @@ class TokenBucketRateLimiter:
     def _reserve_shared(self, key: tuple[str, str, int], timeout: float | None) -> float:
         if self.shared_db_path is None or self.shared_rate is None or self.shared_rate <= 0:
             return 0.0
-        self._ensure_shared_schema()
+        if float(self.wall_clock()) < self._shared_retry_after:
+            # Recently failed: stay failed-open without hammering a broken DB.
+            return 0.0
         bucket_key = self.shared_key_fn(key)
-        conn = sqlite3.connect(str(self.shared_db_path), timeout=10.0, isolation_level=None)
+        try:
+            self._ensure_shared_schema()
+            conn = sqlite3.connect(str(self.shared_db_path), timeout=10.0, isolation_level=None)
+        except Exception as exc:
+            # Schema/connect failures (missing dir, permissions, not-a-database,
+            # CANTOPEN) degrade exactly like mid-transaction failures below.
+            self._record_shared_failure("init", exc)
+            return 0.0
         try:
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("BEGIN IMMEDIATE")
@@ -154,11 +218,15 @@ class TokenBucketRateLimiter:
             return wait_seconds
         except RateLimitExceeded:
             raise
-        except Exception:
+        except Exception as exc:
+            # database is locked (busy timeout), disk full, disk I/O error,
+            # malformed/not-a-database, readonly, WAL checkpoint BUSY, corrupt
+            # row data — fail open, but visibly (log + degraded state).
             try:
                 conn.execute("ROLLBACK")
             except sqlite3.Error:
                 pass
+            self._record_shared_failure("reserve", exc)
             return 0.0
         finally:
             conn.close()
