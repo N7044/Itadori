@@ -1,0 +1,681 @@
+﻿........................................................................ [  5%]
+........................................................................ [ 10%]
+........................................................................ [ 15%]
+........................................................................ [ 20%]
+........................................................................ [ 26%]
+........................................................................ [ 31%]
+........................................................................ [ 36%]
+.\.venv\Scripts\python.exe : Windows fatal exception: access violation
+At line:1 char:1
++ .\.venv\Scripts\python.exe -m pytest -q -rf --tb=short 2>&1 | Out-Fil ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Windows fatal e...ccess violation:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 133 in __setup_gdt
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 126 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 91 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_emuscan.py", line 379 in 
+test_pe_exitprocess_typed_params
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+Windows fatal exception: access violation
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 133 in __setup_gdt
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 126 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 91 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_emuscan.py", line 414 in 
+test_pe_network_events
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+Windows fatal exception: access violation
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 133 in __setup_gdt
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 126 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\windows\
+windows.py", line 91 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_emuscan.py", line 457 in 
+test_pe_injection_and_key_read
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+Windows fatal exception: access violation
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 91 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 51 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_emuscan.py", line 474 in 
+test_elf64_static_exit
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+Windows fatal exception: access violation
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 91 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 51 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_emuscan.py", line 488 in 
+test_elf64_network_events
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+........................................................................ [ 41%]
+........................................................................ [ 46%]
+........................................................................ [ 52%]
+........................................................................ [ 57%]
+........................................................................ [ 62%]
+........................................................................ [ 67%]
+........................................................................ [ 72%]
+........................................................................ [ 78%]
+........................................................................ [ 83%]
+........................................................................ [ 88%]
+........................................................................ [ 93%]
+........................................................................ [ 98%]
+Windows fatal exception: access violation
+
+Current thread 0x00002a14 (most recent call first):
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
+3\unicorn.py", line 831 in mem_map
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\memory.py", 
+line 612 in map
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\arch\x86_ut
+ils.py", line 58 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 91 in load
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\os\linux\li
+nux.py", line 51 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\qiling\core.py", 
+line 184 in __init__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 723 in 
+collect_events
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\src\challenger\emuscan.py", line 1328 in 
+run_emu_scan
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\tests\test_weapons_golden.py", line 159 
+in test_golden_emu_scan
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+167 in pytest_pyfunc_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\python.py", line 
+1707 in runtest
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+184 in pytest_runtest_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+250 in <lambda>
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+361 in from_call
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+249 in call_and_report
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+139 in runtestprotocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\runner.py", line 
+118 in pytest_runtest_protocol
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 408 in pytest_runtestloop
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 384 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 330 in wrap_session
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\main.py", 
+line 377 in pytest_cmdline_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_execution.py", 
+line 147 in _multicall
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_manager.py", 
+line 183 in _hookexec
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pluggy\_caller.py", line 
+197 in __call__
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 229 in _main
+  File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\_pytest\config\__i
+nit__.py", line 253 in _console_main
+  File 
+"D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\pytest\__main__.py", 
+line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+..............                                                           [100%]
+1382 passed in 811.89s (0:13:31)
