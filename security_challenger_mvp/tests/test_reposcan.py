@@ -228,6 +228,43 @@ def test_scan_sinks_java_hardcoded_crypto_key():
                    if f["file"] == "Clean.java")
 
 
+def test_scan_sinks_java_weak_crypto():
+    files = [
+        SourceFile("WeakCrypto.java", Path("u"),
+                   'Cipher c1 = Cipher.getInstance("AES/ECB/PKCS5Padding");\n'
+                   'Cipher c2 = Cipher.getInstance("DES/CBC/PKCS5Padding");\n'
+                   'MessageDigest md = MessageDigest.getInstance("MD5");\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");\n'
+                   'MessageDigest sha = MessageDigest.getInstance("SHA-256");\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.weak-crypto" in rules
+    assert any(f["file"] == "WeakCrypto.java"
+               for f in findings if f["rule"] == "sink.java.weak-crypto")
+    assert not any(f["rule"] == "sink.java.weak-crypto" for f in findings
+                   if f["file"] == "Clean.java")
+
+
+def test_scan_sinks_java_sqlite_concat():
+    files = [
+        SourceFile("Sqli.java", Path("u"),
+                   'Cursor c = db.rawQuery("SELECT * FROM users WHERE id=" + userId, null);\n'
+                   'db.execSQL("DELETE FROM logs WHERE ts=" + ts);\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'Cursor c = db.rawQuery("SELECT * FROM users WHERE id=?", new String[]{id});\n'
+                   'db.execSQL("DROP TABLE IF EXISTS names");\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.sqlite-concat" in rules
+    assert any(f["file"] == "Sqli.java"
+               for f in findings if f["rule"] == "sink.java.sqlite-concat")
+    assert not any(f["rule"] == "sink.java.sqlite-concat" for f in findings
+                   if f["file"] == "Clean.java")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
