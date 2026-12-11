@@ -265,6 +265,43 @@ def test_scan_sinks_java_sqlite_concat():
                    if f["file"] == "Clean.java")
 
 
+def test_scan_sinks_java_ssl_proceed():
+    files = [
+        SourceFile("CustomWebViewClient.java", Path("u"),
+                   'public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n'
+                   '    handler.proceed();\n'
+                   '}\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n'
+                   '    handler.cancel();\n'
+                   '}\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.ssl-proceed" in rules
+    assert any(f["file"] == "CustomWebViewClient.java"
+               for f in findings if f["rule"] == "sink.java.ssl-proceed")
+    assert not any(f["rule"] == "sink.java.ssl-proceed" for f in findings
+                   if f["file"] == "Clean.java")
+
+
+def test_scan_sinks_java_weak_root_detection():
+    files = [
+        SourceFile("PostLogin.java", Path("u"),
+                   'boolean isrooted = doesSuperuserApkExist("/system/app/Superuser.apk") || doesSUexist();\n'
+                   'process = Runtime.getRuntime().exec(new String[]{"/system/xbin/which", "su"});\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'if (SafetyNetApi.attest(...) == success) { /* proper check */ }\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.weak-root-detection" in rules
+    assert any(f["file"] == "PostLogin.java"
+               for f in findings if f["rule"] == "sink.java.weak-root-detection")
+    assert not any(f["rule"] == "sink.java.weak-root-detection" for f in findings
+                   if f["file"] == "Clean.java")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
