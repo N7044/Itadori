@@ -184,6 +184,50 @@ def test_scan_sinks_caps_matches_per_file():
     assert len(findings) == 10
 
 
+# ---------------------------------------------------------------- Java sinks (recovered Android source)
+
+def test_scan_sinks_java_hardcoded_password():
+    files = [
+        SourceFile("Util.java", Path("u"),
+                   'private final HashMap<String, String> getUserCreds() {\n'
+                   '    HashMap<String, String> map = new HashMap<>();\n'
+                   '    map.put("shopuser", "!ns3csh0p");\n'
+                   '    return map;\n'
+                   '}\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'String label = "hello world";\n'
+                   'map.put("username", "john");\n'
+                   'String PASSWORD_PATTERN = "((?=.*\\\\d).{6,20})";\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.hardcoded-password" in rules
+    assert any(f["file"] == "Util.java" and f["line"] == 3
+               for f in findings if f["rule"] == "sink.java.hardcoded-password")
+    assert not any(f["rule"] == "sink.java.hardcoded-password" for f in findings
+                   if f["file"] == "Clean.java")
+
+
+def test_scan_sinks_java_hardcoded_crypto_key():
+    files = [
+        SourceFile("CryptoClass.java", Path("u"),
+                   'public class CryptoClass {\n'
+                   '    String key = "This is the super secret key 123";\n'
+                   '    byte[] ivBytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};\n'
+                   '}\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'String DEFAULT_KEY = "android:menu:actionviewstates";\n'
+                   'byte[] buffer = new byte[16];\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.hardcoded-crypto-key" in rules
+    assert any(f["file"] == "CryptoClass.java" and f["line"] == 2
+               for f in findings if f["rule"] == "sink.java.hardcoded-crypto-key")
+    assert not any(f["rule"] == "sink.java.hardcoded-crypto-key" for f in findings
+                   if f["file"] == "Clean.java")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
