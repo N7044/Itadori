@@ -1,8 +1,8 @@
-﻿..................................................F..................... [  5%]
+﻿........................................................................ [  5%]
 ........................................................................ [ 10%]
 ........................................................................ [ 15%]
 ........................................................................ [ 20%]
-........................................................................ [ 25%]
+........................................................................ [ 26%]
 ........................................................................ [ 31%]
 ........................................................................ [ 36%]
 .\.venv\Scripts\python.exe : Windows fatal exception: access violation
@@ -13,7 +13,7 @@ At line:1 char:1
     + FullyQualifiedErrorId : NativeCommandError
  
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -123,7 +123,7 @@ line 9 in <module>
   File "<frozen runpy>", line 198 in _run_module_as_main
 Windows fatal exception: access violation
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -233,7 +233,7 @@ line 9 in <module>
   File "<frozen runpy>", line 198 in _run_module_as_main
 Windows fatal exception: access violation
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -343,7 +343,7 @@ line 9 in <module>
   File "<frozen runpy>", line 198 in _run_module_as_main
 Windows fatal exception: access violation
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -451,7 +451,7 @@ line 9 in <module>
   File "<frozen runpy>", line 198 in _run_module_as_main
 Windows fatal exception: access violation
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -559,19 +559,19 @@ line 9 in <module>
   File "<frozen runpy>", line 198 in _run_module_as_main
 ........................................................................ [ 41%]
 ........................................................................ [ 46%]
-........................................................................ [ 51%]
+........................................................................ [ 52%]
 ........................................................................ [ 57%]
 ........................................................................ [ 62%]
 ........................................................................ [ 67%]
 ........................................................................ [ 72%]
-........................................................................ [ 77%]
+........................................................................ [ 78%]
 ........................................................................ [ 83%]
 ........................................................................ [ 88%]
 ........................................................................ [ 93%]
 ........................................................................ [ 98%]
 Windows fatal exception: access violation
 
-Current thread 0x00001904 (most recent call first):
+Current thread 0x00002a14 (most recent call first):
   File "D:\Downloads\security_challenger_mvp_starter\security_challenger_mvp\.venv\Lib\site-packages\unicorn\unicorn_py
 3\unicorn.py", line 831 in mem_map
   File 
@@ -677,14 +677,5 @@ nit__.py", line 253 in _console_main
 line 9 in <module>
   File "<frozen runpy>", line 88 in _run_code
   File "<frozen runpy>", line 198 in _run_module_as_main
-...................                                                      [100%]
-================================== FAILURES ===================================
-_ test_headless_browser_login_captures_local_and_session_storage_without_leaking _
-tests\test_auth_sessions_e2e.py:368: in test_headless_browser_login_captures_local_and_session_storage_without_leaking
-    assert f"sid={spa_cookie}" in res.auth_session.cookie_header
-E   AssertionError: assert 'sid=spa_sid_55123' in ''
-E    +  where '' = AuthSession(success=True, detail='success indicator matched', mode='browser', origin='https://lab.test:16077', cookie_...=['localStorage:token', 'sessionStorage:session_flag'], status_code=None, final_url='https://lab.test:16077/spa-login').cookie_header
-E    +    where AuthSession(success=True, detail='success indicator matched', mode='browser', origin='https://lab.test:16077', cookie_...=['localStorage:token', 'sessionStorage:session_flag'], status_code=None, final_url='https://lab.test:16077/spa-login') = CrawlResult(seed_url='https://lab.test:16077/', pages=[CrawledPage(url='https://lab.test:16077/', target=Target(scheme...1ed1783d101e5f0643a13873140969a1593420a83888b00684224d80', 'length': 105}}, js_bundles=[], script_urls=[], warnings=[]).auth_session
-=========================== short test summary info ===========================
-FAILED tests/test_auth_sessions_e2e.py::test_headless_browser_login_captures_local_and_session_storage_without_leaking
-1 failed, 1386 passed in 777.47s (0:12:57)
+..............                                                           [100%]
+1382 passed in 811.89s (0:13:31)
