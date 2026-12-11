@@ -343,6 +343,18 @@ API_SINK_RULES: list[ApiSinkRule] = [
                 "JavascriptInterface bridge marker — WebView JS-to-native bridge exposes "
                 "app code to web content (CWE-749)",
                 r"addJavascriptInterface|JavascriptInterface", "CWE-749"),
+    ApiSinkRule("apk.api.webview-js-enabled", "medium", "low",
+                "setJavaScriptEnabled referenced — WebView JavaScript execution enabled; "
+                "verify loaded content is trusted (CWE-749)",
+                r"(?<![A-Za-z0-9])setJavaScriptEnabled(?![A-Za-z0-9])", "CWE-749"),
+    ApiSinkRule("apk.api.webview-file-universal-access", "medium", "medium",
+                "setAllowUniversalAccessFromFileURLs / setAllowFileAccessFromFileURLs "
+                "referenced — file-origin pages can read cross-origin data (CWE-200)",
+                r"setAllow(?:Universal|File)AccessFromFileURLs", "CWE-200"),
+    ApiSinkRule("apk.api.webview-ssl-error-handler", "low", "low",
+                "onReceivedSslError overridden — verify the handler does not call "
+                "proceed(), which would disable TLS validation (CWE-295)",
+                r"(?<![A-Za-z0-9])onReceivedSslError(?![A-Za-z0-9])", "CWE-295"),
     ApiSinkRule("apk.api.runtime-exec", "medium", "low",
                 "Runtime exec marker — app may execute shell commands (CWE-78)",
                 r"java\.lang\.Runtime|getRuntime", "CWE-78"),

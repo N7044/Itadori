@@ -265,3 +265,27 @@ def test_dex_credential_literal_rule_scoped_away_from_repo_paths():
     findings = scan_secrets(corpus, load_builtin_secret_rules())
     hits = [f for f in findings if f["rule"] == "android-dex-credential-literal"]
     assert hits == []
+
+
+# ------------------------------------------- webview settings sinks (audit gap fix)
+# Ground truth: InsecureShop enables dangerous WebView settings but has NO
+# addJavascriptInterface - the bridge rule was right to stay silent; the gap was
+# missing sinks for the settings themselves (present as method-name strings).
+
+def test_api_sinks_webview_settings_rules():
+    corpus = [_sf("setJavaScriptEnabled\nsetAllowUniversalAccessFromFileURLs\n"
+                  "onReceivedSslError\nproceed\n")]
+    rules = {f["rule"] for f in scan_api_sinks(corpus)}
+    assert "apk.api.webview-js-enabled" in rules
+    assert "apk.api.webview-file-universal-access" in rules
+    assert "apk.api.webview-ssl-error-handler" in rules
+    # no bridge marker present - bridge rule must stay silent (no false positive)
+    assert "apk.api.webview-js-bridge" not in rules
+
+
+def test_api_sinks_webview_settings_absent_on_clean_corpus():
+    corpus = [_sf("getString\nfindViewById\nonCreate\n")]
+    rules = {f["rule"] for f in scan_api_sinks(corpus)}
+    assert "apk.api.webview-js-enabled" not in rules
+    assert "apk.api.webview-file-universal-access" not in rules
+    assert "apk.api.webview-ssl-error-handler" not in rules
