@@ -37,6 +37,13 @@ from challenger.shared.reports import (
 TOOL = "challenger-mobile-scan"
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
+_SECURITY_SENSITIVE_PKG_RE = re.compile(
+    r"(?i)(?:bank|finance|wallet|pay|payment|insurance|crypto|broker|trading)"
+)
+_ROOT_DETECTION_PATTERNS_RE = re.compile(
+    r'(?i)(?:Debug\.isDebuggerConnected|Build\.TAGS|test-keys|SafetyNetApi|RootBeer|isRooted|Magisk|superuser|"/system/bin/su"|"/system/xbin/su")'
+)
+
 
 class MobileScanError(Exception):
     """User-facing failure: bad input, unsupported format, or parse failure."""
@@ -160,6 +167,43 @@ _PLATFORMS: dict[str, PlatformPipeline] = {
 }
 
 
+def _audit_root_detection_absence(package: str, rec_out: Path) -> dict[str, Any] | None:
+    """Emit a candidate finding if a security-sensitive app has no root/emulator checks.
+
+    Only runs over recovered app source (framework libraries are ignored). This is
+    intentionally a low-confidence candidate: absence of a control is not proof of
+    vulnerability, but it is worth review for banking/finance apps.
+    """
+    if not _SECURITY_SENSITIVE_PKG_RE.search(package):
+        return None
+    from challenger.reposcan import _JAVA_APP_FILES
+
+    java_re = re.compile(_JAVA_APP_FILES)
+    checked_any = False
+    for p in rec_out.rglob("*.java"):
+        if not java_re.search(str(p.relative_to(rec_out)).replace("\\", "/")):
+            continue
+        checked_any = True
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        if _ROOT_DETECTION_PATTERNS_RE.search(text):
+            return None
+    if not checked_any:
+        return None
+    return {
+        "kind": "coverage",
+        "rule": "mobile.recovery.root-detection-absent",
+        "severity": "low",
+        "confidence": "low",
+        "description": "Security-sensitive app package shows no root/emulator-detection checks in recovered source (candidate — verify)",
+        "file": package,
+        "line": 0,
+        "excerpt": f"package {package}: no Debug.isDebuggerConnected, SafetyNet, root-check library, or su/Superuser probes found in app source",
+    }
+
+
 def run_mobile_scan(
     target: str,
     *,
@@ -218,6 +262,9 @@ def run_mobile_scan(
                 )
                 findings.extend(rec_findings)
                 stats["recovered_files_scanned"] = rec_stats["files_scanned"]
+            root_absence = _audit_root_detection_absence(facts.package, rec_out)
+            if root_absence is not None:
+                findings.append(root_absence)
             if not recovery_coverage["complete_enough_for_clean_verdict"]:
                 findings.append(
                     {
