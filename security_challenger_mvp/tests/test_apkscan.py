@@ -21,7 +21,7 @@ from challenger.apkscan import (
     run_apk_scan,
     scan_api_sinks,
 )
-from challenger.reposcan import SourceFile
+from challenger.reposcan import SourceFile, load_builtin_secret_rules, scan_secrets
 
 
 def _sf(text: str, relpath: str = "dex-strings/classes.dex") -> SourceFile:
@@ -204,3 +204,64 @@ def test_resolve_input_url_fetch_failure(tmp_path):
 
     with pytest.raises(ApkScanError):
         resolve_input("https://example.com/app.apk", tmp_path, get=boom)
+
+
+# ------------------------------------------- dex credential literals (audit gap fix)
+# Ground truth: InsecureShop stores userCreds["shopuser"] = "!ns3csh0p" in Kotlin
+# code; compiled DEX string pools hold such credentials as ISOLATED literals with
+# no assignment context, so context-anchored secret rules can never match them.
+
+_DEX_BENIGN_NOISE = "\n".join([
+    "hijackFocus",                    # camelCase method name, no digit
+    "Lcom/insecureshop/Util;",        # DEX type descriptor
+    "MainActivity$1",                 # synthetic inner-class name
+    "aGVsbG8gd29ybGQ=",               # base64 blob with padding
+    "https://api.example.com/v1",     # URL
+    "welcome_title",                  # resource identifier
+    "setJavaScriptEnabled",           # method name, no digit
+    "%1$s",                           # format string (too short)
+    # shapes observed in a real 51k-string DEX pool audit (all must stay silent):
+    "$i$f$filter-jgv0xPQ",            # Kotlin inline-function metadata
+    "$i$a$-let-StringsKt__StringsJVMKt$repeat$2",
+    "copy-RFiDyg4$default",           # Kotlin mangled function name
+    "$this$component1",               # Kotlin lambda parameter metadata
+    "kotlin.sequences.SequencesKt___SequencesKt$scan$1",
+    "(?:one|[0-9]+([a-z](?=[^a-z]|$)|st|nd|rd|th)?)",  # embedded regex fragment
+    "cpu[0-9]+",                      # bracketed pattern
+    "geo:0,0?q=",                     # URI-scheme shape
+    "\x00\x08\x00\x182\x020\x01B\x15\x12\x06",  # binary proto blob
+    # shapes observed in the InsecureBankv2 40k-string audit:
+    "android.support.v7.mediarouter:MediaRouteChooserDialogFragment",
+    "max-stale=3600",                 # HTTP cache directive
+    "hit_first_send_time=0",          # config key=value pair
+    "&v=a65833898",                   # query-string fragment
+])
+
+
+def test_dex_credential_literal_rule_catches_password_shaped_strings():
+    corpus = [_sf("!ns3csh0p\nJack@123$\n" + _DEX_BENIGN_NOISE)]
+    findings = scan_secrets(corpus, load_builtin_secret_rules())
+    hits = [f for f in findings if f["rule"] == "android-dex-credential-literal"]
+    assert len(hits) == 2, hits
+    assert all(f["file"] == "dex-strings/classes.dex" for f in hits)
+    assert all(f["kind"] == "secret" for f in hits)
+    # raw secrets are never stored - excerpts must be masked
+    joined = " ".join(f["excerpt"] for f in hits)
+    assert "!ns3csh0p" not in joined
+    assert "Jack@123$" not in joined
+
+
+def test_dex_credential_literal_rule_rejects_benign_dex_strings():
+    corpus = [_sf(_DEX_BENIGN_NOISE)]
+    findings = scan_secrets(corpus, load_builtin_secret_rules())
+    hits = [f for f in findings if f["rule"] == "android-dex-credential-literal"]
+    assert hits == [], hits
+
+
+def test_dex_credential_literal_rule_scoped_away_from_repo_paths():
+    # include_paths gate: the rule must never run on normal source files,
+    # where assignment-context rules already apply (FP protection for reposcan).
+    corpus = [_sf("!ns3csh0p\nJack@123$\n", relpath="src/main/java/com/x/Login.java")]
+    findings = scan_secrets(corpus, load_builtin_secret_rules())
+    hits = [f for f in findings if f["rule"] == "android-dex-credential-literal"]
+    assert hits == []
