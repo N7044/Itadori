@@ -302,6 +302,24 @@ def test_scan_sinks_java_weak_root_detection():
                    if f["file"] == "Clean.java")
 
 
+def test_scan_sinks_java_skips_bundled_framework_paths():
+    # Android framework/library code bundled in recovered APKs should not be
+    # reported by app-level Java sink rules.
+    files = [
+        SourceFile("com/google/android/gms/iid/InstanceID.java", Path("u"),
+                   'MessageDigest md = MessageDigest.getInstance("SHA1");\n'),
+        SourceFile("androidx/core/app/NavUtils.java", Path("u"),
+                   'db.rawQuery("SELECT * FROM " + table, null);\n'),
+        SourceFile("com/example/app/Store.java", Path("u"),
+                   'db.rawQuery("SELECT * FROM " + table, null);\n'),
+    ]
+    findings = scan_sinks(files)
+    sql = [f for f in findings if f["rule"] == "sink.java.sqlite-concat"]
+    weak = [f for f in findings if f["rule"] == "sink.java.weak-crypto"]
+    assert all(f["file"] == "com/example/app/Store.java" for f in sql)
+    assert all(f["file"] == "com/example/app/Store.java" for f in weak)
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):

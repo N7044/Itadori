@@ -263,6 +263,11 @@ class SinkRule:
     cwe: str
 
 
+# Java rules target app source only; skip bundled framework libraries that
+# otherwise generate noisy, non-actionable findings (GMS, androidx, support,
+# kotlin runtime).
+_JAVA_APP_FILES = r'^(?!(?:.*/)?(?:com/google/android/gms|androidx|android/support|kotlin|kotlinx)/).*\.java$'
+
 SINK_RULES: list[SinkRule] = [
     # Python
     SinkRule("sink.py.eval-exec", "high", "medium",
@@ -334,34 +339,34 @@ SINK_RULES: list[SinkRule] = [
     # Java
     SinkRule("sink.java.runtime-exec", "medium", "medium",
              "Runtime.exec() — command injection risk (CWE-78)",
-             r"Runtime\.getRuntime\(\)\.exec\s*\(", r"\.java$", "CWE-78"),
+             r"Runtime\.getRuntime\(\)\.exec\s*\(", _JAVA_APP_FILES, "CWE-78"),
     SinkRule("sink.java.statement-concat", "medium", "medium",
              "SQL statement built by concatenation — SQL injection risk (CWE-89)",
-             r"\bexecute(Query|Update)?\s*\([^)]*\+", r"\.java$", "CWE-89"),
+             r"\bexecute(Query|Update)?\s*\([^)]*\+", _JAVA_APP_FILES, "CWE-89"),
     SinkRule("sink.java.hardcoded-password", "high", "medium",
              "Hardcoded credential in Java source (assignment or map put) (CWE-798)",
              r"(?i)(?:String\s+(?!\w*(?:PATTERN|REGEX|VALIDATOR)\b)\w*(?:password|passwd|pwd|secret|token|api[-_]?key|credential|creds?)\w*\s*=\s*\"[^\"]{8,}\"|\.put\(\s*\"[^\"]*(?:user|login|auth|creds?|credential|password|secret|token)[^\"]*\"\s*,\s*\"(?=[^\"]*\d)(?=[^\"]*[^A-Za-z0-9\"])[^\"]{8,}\"\s*\))",
-             r"\.java$", "CWE-798"),
+             _JAVA_APP_FILES, "CWE-798"),
     SinkRule("sink.java.hardcoded-crypto-key", "high", "medium",
              "Hardcoded cryptographic key/IV in Java source (CWE-798)",
              r"String\s+(?![A-Z_]*KEY[A-Z_]*\b)(?i:\w*(?:\bkey\b|\bsecret\b|\biv\b|\bhmac\b|\bsalt\b|\bseed\b)\w*)\s*=\s*\"[^\"]{16,}\"|byte\[\]\s+(?i:\w*(?:\bkey\b|\bsecret\b|\biv\b|\bhmac\b|\bsalt\b|\bseed\b)\w*)\s*=\s*\{[^}]*\}",
-             r"\.java$", "CWE-798"),
+             _JAVA_APP_FILES, "CWE-798"),
     SinkRule("sink.java.weak-crypto", "medium", "medium",
              "Weak/legacy cryptography in Java code (ECB, DES/3DES, RC2/RC4, MD5, SHA1) (CWE-327)",
              r'Cipher\.getInstance\("(?:AES"|AES/ECB|DES|TripleDES|3DES|RC2|RC4|Blowfish)|MessageDigest\.getInstance\("(?:MD5|SHA1)',
-             r"\.java$", "CWE-327"),
+             _JAVA_APP_FILES, "CWE-327"),
     SinkRule("sink.java.sqlite-concat", "high", "medium",
              "SQLite rawQuery/execSQL with string concatenation — SQL injection risk (CWE-89)",
              r"\.(?:rawQuery|execSQL)\s*\([^)]*\+",
-             r"\.java$", "CWE-89"),
+             _JAVA_APP_FILES, "CWE-89"),
     SinkRule("sink.java.ssl-proceed", "high", "high",
              "WebView SSL error handler calls proceed() unconditionally — TLS validation bypass (CWE-295)",
              r"onReceivedSslError[\s\S]{0,400}handler\.proceed\(\)",
-             r"\.java$", "CWE-295"),
+             _JAVA_APP_FILES, "CWE-295"),
     SinkRule("sink.java.weak-root-detection", "medium", "medium",
              "Weak root-detection check (Superuser.apk / su lookup) — easily bypassed (CWE-693)",
              r'(?:new\s+File\s*\(\s*"/system/app/Superuser\.apk"\s*\)|"/system/xbin/which"\s*,\s*"su"|"/system/bin/su")',
-             r"\.java$", "CWE-693"),
+             _JAVA_APP_FILES, "CWE-693"),
     # PHP
     SinkRule("sink.php.eval", "high", "medium",
              "eval() — code execution risk (CWE-95)",
