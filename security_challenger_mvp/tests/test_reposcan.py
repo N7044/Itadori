@@ -355,6 +355,54 @@ def test_scan_sinks_java_sensitive_logging():
                    if f["file"] == "Clean.java")
 
 
+def test_scan_sinks_java_external_storage_write():
+    files = [
+        SourceFile("DoTransfer.java", Path("u"),
+                   'String MYFILE = Environment.getExternalStorageDirectory() + "/Statements_" + username + ".html";\n'
+                   'BufferedWriter out = new BufferedWriter(new FileWriter(MYFILE, true));\n'
+                   'out.write(status);\n'),
+        SourceFile("ChooserActivity.java", Path("u"),
+                   'File externalStorageDirectory = Environment.getExternalStorageDirectory();\n'
+                   'Uri uriFromFile = Uri.fromFile(fileTemp);\n'
+                   'OutputStream outputStream = getContentResolver().openOutputStream(uriFromFile);\n'
+                   'outputStream.write(bArr, 0, it);\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'File external = Environment.getExternalStorageDirectory();\n'
+                   '// just reading\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.external-storage-write" in rules
+    assert any(f["file"] == "DoTransfer.java"
+               for f in findings if f["rule"] == "sink.java.external-storage-write")
+    assert any(f["file"] == "ChooserActivity.java"
+               for f in findings if f["rule"] == "sink.java.external-storage-write")
+    assert not any(f["rule"] == "sink.java.external-storage-write" for f in findings
+                   if f["file"] == "Clean.java")
+
+
+def test_scan_sinks_xml_fileprovider_root_path():
+    files = [
+        SourceFile("res/xml/provider_paths.xml", Path("u"),
+                   '<?xml version="1.0" encoding="utf-8"?>\n'
+                   '<paths>\n'
+                   '    <root-path name="root" path="/"/>\n'
+                   '</paths>\n'),
+        SourceFile("res/xml/safe_paths.xml", Path("u"),
+                   '<?xml version="1.0" encoding="utf-8"?>\n'
+                   '<paths>\n'
+                   '    <files-path name="pics" path="images/"/>\n'
+                   '</paths>\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.xml.fileprovider-root-path" in rules
+    assert any(f["file"] == "res/xml/provider_paths.xml"
+               for f in findings if f["rule"] == "sink.xml.fileprovider-root-path")
+    assert not any(f["rule"] == "sink.xml.fileprovider-root-path" for f in findings
+                   if f["file"] == "res/xml/safe_paths.xml")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
