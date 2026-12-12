@@ -403,6 +403,53 @@ def test_scan_sinks_xml_fileprovider_root_path():
                    if f["file"] == "res/xml/safe_paths.xml")
 
 
+def test_scan_sinks_java_webview_url_no_validation():
+    files = [
+        SourceFile("MyWebViewClient.java", Path("u"),
+                   'public boolean shouldOverrideUrlLoading(WebView view, String url) {\n'
+                   '    view.loadUrl(url);\n'
+                   '    return true;\n'
+                   '}\n'),
+        SourceFile("CleanWebView.java", Path("u"),
+                   'public boolean shouldOverrideUrlLoading(WebView view, String url) {\n'
+                   '    if (URLUtil.isValidUrl(url) && url.startsWith("https://example.com")) {\n'
+                   '        view.loadUrl(url);\n'
+                   '    }\n'
+                   '    return true;\n'
+                   '}\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.webview-url-no-validation" in rules
+    assert any(f["file"] == "MyWebViewClient.java"
+               for f in findings if f["rule"] == "sink.java.webview-url-no-validation")
+    assert not any(f["rule"] == "sink.java.webview-url-no-validation" for f in findings
+                   if f["file"] == "CleanWebView.java")
+
+
+def test_scan_sinks_java_broadcast_receiver_sensitive_extras():
+    files = [
+        SourceFile("MyBroadCastReceiver.java", Path("u"),
+                   'public void onReceive(Context context, Intent intent) {\n'
+                   '    String newpass = intent.getStringExtra("newpass");\n'
+                   '    SharedPreferences settings = context.getSharedPreferences("mySharedPreferences", 1);\n'
+                   '    String password = settings.getString("superSecurePassword", null);\n'
+                   '}\n'),
+        SourceFile("CleanReceiver.java", Path("u"),
+                   'public void onReceive(Context context, Intent intent) {\n'
+                   '    String action = intent.getStringExtra("action");\n'
+                   '    if ("com.example.SYNC".equals(action)) { }\n'
+                   '}\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.broadcast-sensitive-extras" in rules
+    assert any(f["file"] == "MyBroadCastReceiver.java"
+               for f in findings if f["rule"] == "sink.java.broadcast-sensitive-extras")
+    assert not any(f["rule"] == "sink.java.broadcast-sensitive-extras" for f in findings
+                   if f["file"] == "CleanReceiver.java")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
