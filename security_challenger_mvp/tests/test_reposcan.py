@@ -320,6 +320,41 @@ def test_scan_sinks_java_skips_bundled_framework_paths():
     assert all(f["file"] == "com/example/app/Store.java" for f in weak)
 
 
+def test_scan_sinks_java_sharedpreferences_sensitive_key():
+    files = [
+        SourceFile("Prefs.java", Path("u"),
+                   'public void setPassword(String value) {\n'
+                   '    sharedPreferences.edit().putString("password", value).apply();\n'
+                   '}\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'sharedPreferences.edit().putString("theme", "dark").apply();\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.sharedpreferences-sensitive" in rules
+    assert any(f["file"] == "Prefs.java" for f in findings
+               if f["rule"] == "sink.java.sharedpreferences-sensitive")
+    assert not any(f["rule"] == "sink.java.sharedpreferences-sensitive" for f in findings
+                   if f["file"] == "Clean.java")
+
+
+def test_scan_sinks_java_sensitive_logging():
+    files = [
+        SourceFile("LoginActivity.java", Path("u"),
+                   'Log.d("password", password);\n'
+                   'System.out.println("token=" + sessionToken);\n'),
+        SourceFile("Clean.java", Path("u"),
+                   'Log.d("TAG", "user clicked login");\n'),
+    ]
+    findings = scan_sinks(files)
+    rules = {f["rule"] for f in findings}
+    assert "sink.java.sensitive-log" in rules
+    assert any(f["file"] == "LoginActivity.java" for f in findings
+               if f["rule"] == "sink.java.sensitive-log")
+    assert not any(f["rule"] == "sink.java.sensitive-log" for f in findings
+                   if f["file"] == "Clean.java")
+
+
 # ---------------------------------------------------------------- end-to-end
 
 def _populate_fixture(root: Path):
